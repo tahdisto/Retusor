@@ -44,8 +44,8 @@ public actor PhotoDecoder {
 
     public init(device: MTLDevice) { canvas = DecodeCanvas(device: device) }
 
-    /// The preview saved in the file, or a small copy when there's none. Upright.
-    public func preview(_ url: URL, maxPixel: Int) async throws -> CGImage {
+    /// The preview saved in the file, or a small copy when there's none. Upright. Doesn't wait for a photo being decoded.
+    public nonisolated func preview(_ url: URL, maxPixel: Int) async throws -> CGImage {
         let (source, _) = try Self.open(url)
         let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageIfAbsent: true, kCGImageSourceCreateThumbnailWithTransform: true,
                                         kCGImageSourceThumbnailMaxPixelSize: maxPixel]

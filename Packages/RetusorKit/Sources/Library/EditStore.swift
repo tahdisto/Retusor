@@ -89,6 +89,12 @@ public actor EditStore {
         return .besidePhoto(beside)
     }
 
+    /// Where edits of this photo would go now.
+    public func location(of photo: PhotoID) -> SaveLocation {
+        guard let beside = besideCopy(of: photo), files.isWritableFile(atPath: beside.deletingLastPathComponent().path(percentEncoded: false)) else { return .appData }
+        return .besidePhoto(beside)
+    }
+
     // MARK: Files
 
     private func besideCopy(of photo: PhotoID) -> URL? {

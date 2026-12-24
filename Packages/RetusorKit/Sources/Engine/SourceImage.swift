@@ -1,3 +1,4 @@
+import CoreGraphics
 import Edits
 import Foundation
 import Metal
@@ -84,5 +85,21 @@ public final class SourceImage: @unchecked Sendable {
         descriptor.storageMode = .shared
         guard let texture = device.makeTexture(descriptor: descriptor) else { throw EngineError.allocation }
         return texture
+    }
+}
+
+extension SourceImage {
+    /// The mean color of a small square, alpha divided out. Nil off the photo or where it's clear.
+    public func average(around point: CGPoint, radius: Int) -> SIMD3<Float>? {
+        let left = max(0, Int(point.x.rounded(.down)) - radius), top = max(0, Int(point.y.rounded(.down)) - radius)
+        let right = min(size.width, Int(point.x.rounded(.down)) + radius + 1), bottom = min(size.height, Int(point.y.rounded(.down)) + radius + 1)
+        guard left < right, top < bottom else { return nil }
+        let width = right - left, height = bottom - top
+        var pixels = [SIMD4<Float16>](repeating: .zero, count: width * height)
+        pixels.withUnsafeMutableBytes {
+            color.getBytes($0.baseAddress!, bytesPerRow: width * 8, from: MTLRegionMake2D(left, top, width, height), mipmapLevel: 0)
+        }
+        let sum = pixels.reduce(SIMD4<Float>.zero) { $0 + SIMD4<Float>($1) }
+        return sum.w > 0 ? SIMD3(sum.x, sum.y, sum.z) / sum.w : nil
     }
 }

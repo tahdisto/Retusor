@@ -1,0 +1,434 @@
+import CoreGraphics
+import Decode
+import Edits
+import Engine
+import Export
+import Foundation
+import Library
+import Observation
+
+/// The open photo: its settings and their history, what's on the canvas, and keeping it all saved.
+@MainActor @Observable public final class EditorModel {
+    public enum Phase: Equatable {
+        case empty, loading, ready
+        /// With a sentence for the person.
+        case failed(String)
+    }
+
+    public private(set) var phase = Phase.empty
+    public private(set) var photo: DecodedPhoto?
+    /// The picture saved in the file, to look at until the photo is decoded.
+    public private(set) var preview: CGImage?
+    public private(set) var frame: RenderedFrame?
+    public private(set) var histogram: Histogram?
+    /// Something the person should know, until they dismiss it.
+    public var notice: String?
+    public private(set) var isReadOnly = false
+    public private(set) var saveLocation: SaveLocation?
+    /// 0…1 while a file is being written.
+    public private(set) var exportProgress: Double?
+    public private(set) var url: URL?
+
+    public var viewport = Viewport() { didSet { if viewport != oldValue { refresh() } } }
+    /// In the screen's own pixels.
+    public var canvasSize = PixelSize(width: 0, height: 0) { didSet { if canvasSize != oldValue { refresh() } } }
+    public var showsOriginal = false { didSet { if showsOriginal != oldValue { refresh() } } }
+    public var overlay: Overlay? { didSet { if overlay != oldValue { refresh() } } }
+    /// Shows what the crop cuts off as well.
+    public var showsWholeFrame = false { didSet { if showsWholeFrame != oldValue { viewport = Viewport(); refresh() } } }
+    /// Sections left out of the picture on the canvas. Files are written with them.
+    public var hiddenSections: Set<EditSection> = [] { didSet { if hiddenSections != oldValue { settingsVersion += 1; refresh() } } }
+
+    public var settings: EditSettings { history.current }
+    public var canUndo: Bool { history.canUndo && !isReadOnly }
+    public var canRedo: Bool { history.canRedo && !isReadOnly }
+
+    /// Frames drawn since launch, for tests.
+    @ObservationIgnored private(set) var renders = 0
+
+    private var history = EditHistory(EditSettings())
+    @ObservationIgnored private let renderer: Renderer
+    @ObservationIgnored private let decoder: PhotoDecoder
+    @ObservationIgnored private let store: EditStore
+    @ObservationIgnored private let exporter: PhotoExporter
+    @ObservationIgnored private let folders: FolderAccess
+
+    @ObservationIgnored private var id: PhotoID?
+    @ObservationIgnored private var document = EditDocument()
+    /// Goes up with every photo asked for, so work for an earlier one knows that it's late.
+    @ObservationIgnored private var ticket = 0
+    @ObservationIgnored private var decodedWith = DecodeOptions()
+    @ObservationIgnored private var decoding: Task<Void, Never>?
+
+    @ObservationIgnored private var rendering: Task<Void, Never>?
+    @ObservationIgnored private var needsRender = false
+    @ObservationIgnored private var isDragging = false
+    /// Half as many pixels until the drag ends, once a full frame has taken too long.
+    @ObservationIgnored private var drafts = false
+    /// Goes up when the picture changes, but not when it's only moved.
+    @ObservationIgnored private var settingsVersion = 0
+    @ObservationIgnored private var histogramVersion = -1
+
+    @ObservationIgnored private var isDirty = false
+    @ObservationIgnored private var autosave: Task<Void, Never>?
+    @ObservationIgnored private var saving: Task<Void, Never>?
+
+    private static let frameBudget = 16.0
+    private static let autosaveDelay = Duration.milliseconds(500)
+
+    public init(renderer: Renderer, decoder: PhotoDecoder, store: EditStore, exporter: PhotoExporter, folders: FolderAccess) {
+        self.renderer = renderer
+        self.decoder = decoder
+        self.store = store
+        self.exporter = exporter
+        self.folders = folders
+    }
+
+    // MARK: Opening
+
+    /// Saves the photo that's open, then opens another. If yet another is asked for meanwhile, this one is dropped.
+    public func open(_ url: URL, as id: PhotoID) async {
+        ticket += 1
+        let ticket = ticket
+        await flush()
+        guard ticket == self.ticket else { return }
+        // Edits that couldn't be saved are worth more than what there is to say about the next photo.
+        let unsaved = isDirty ? notice : nil
+        close()
+        phase = .loading
+        self.url = url
+        self.id = id
+        if case .file = id { _ = await folders.open(url.deletingLastPathComponent()) }
+        let preview = try? await decoder.preview(url, maxPixel: 2048)
+        guard ticket == self.ticket else { return }
+        self.preview = preview
+        do {
+            await take(try await store.load(id))
+            let options = decodeOptions
+            let photo = try await decoder.decode(url, options: options)
+            guard ticket == self.ticket else { return }
+            decodedWith = options
+            self.photo = photo
+            phase = .ready
+        } catch {
+            guard ticket == self.ticket else { return }
+            close()
+            phase = .failed(Self.words(error))
+        }
+        if let unsaved { notice = unsaved }
+        refresh()
+    }
+
+    private func close() {
+        history = EditHistory(EditSettings())
+        document = EditDocument()
+        (photo, preview, frame, histogram, notice, saveLocation, url, id) = (nil, nil, nil, nil, nil, nil, nil, nil)
+        (isReadOnly, isDirty, isDragging, drafts) = (false, false, false, false)
+        hiddenSections = []
+        viewport = Viewport()
+        overlay = nil
+        settingsVersion += 1
+        phase = .empty
+    }
+
+    private func take(_ edits: LoadedEdits) async {
+        guard let id else { return }
+        switch edits {
+        case .none: break
+        case .edits(let saved):
+            document = saved
+            history = EditHistory(saved.settings)
+        case .newerFormat:
+            isReadOnly = true
+            notice = "This photo was edited with a newer version of Retușor. You can look at it, but not change it."
+        case .damaged(let backup):
+            notice = "The saved edits of this photo were damaged, so it's shown without them. The damaged file is kept as \(backup.lastPathComponent)."
+        }
+        saveLocation = await store.location(of: id)
+        settingsVersion += 1
+    }
+
+    /// The folder to ask the person for, so that edits can be kept beside the photo. Nil when they can be already, or
+    /// when this was asked before.
+    public func folderToAskFor() async -> URL? {
+        guard case .file(let url) = id, saveLocation == .appData else { return nil }
+        let folder = url.deletingLastPathComponent()
+        return await folders.shouldAsk(for: folder) ? folder : nil
+    }
+
+    /// Call with the folder the person has chosen.
+    public func folderWasOpened(_ folder: URL) async {
+        try? await folders.remember(folder)
+        _ = await folders.open(folder)
+        guard let id else { return }
+        await flush()
+        do {
+            let location = try await store.moveBesidePhoto(id)
+            guard id == self.id else { return }
+            saveLocation = location
+            // Edits made earlier may have been out of reach until now.
+            guard !history.canUndo, !history.canRedo else { return }
+            let edits = try await store.load(id)
+            guard id == self.id, !history.canUndo else { return }
+            await take(edits)
+            settingsChanged()
+        } catch {
+            notice = Self.words(error)
+        }
+    }
+
+    // MARK: Changing
+
+    public func change(_ body: (inout EditSettings) -> Void) {
+        guard phase == .ready, !isReadOnly else { return }
+        var settings = settings
+        body(&settings)
+        settings = settings.normalized()
+        guard settings != self.settings else { return }
+        history.update(settings)
+        edited()
+    }
+
+    /// Everything until `endDrag` is undone in one step.
+    public func beginDrag() {
+        guard phase == .ready, !isReadOnly else { return }
+        isDragging = true
+        history.begin()
+    }
+
+    public func endDrag() {
+        guard isDragging else { return }
+        isDragging = false
+        history.end()
+        if drafts {
+            drafts = false
+            refresh()
+        }
+    }
+
+    public func undo() { if canUndo, history.undo() { edited() } }
+    public func redo() { if canRedo, history.redo() { edited() } }
+    public func resetAll() { change { $0 = EditSettings() } }
+    public func reset(_ section: EditSection) { change { section.reset(&$0) } }
+
+    public func autoWhiteBalance() async {
+        guard let photo, let balance = try? await WhiteBalanceMath.auto(photo.source), photo.source.id == self.photo?.source.id else { return }
+        change { $0.color.whiteBalance = balance }
+    }
+
+    /// Makes what's at a point of the picture, in its pixels, neutral gray.
+    public func pickWhite(at output: CGPoint) async {
+        guard let photo else { return }
+        let point = transform(photo.source, settings).sourcePoint(output)
+        guard let color = photo.source.average(around: point, radius: 2) else { return }
+        change { $0.color.whiteBalance = WhiteBalanceMath.neutralizing(color, source: photo.source) }
+    }
+
+    private func edited() {
+        isDirty = true
+        autosave?.cancel()
+        autosave = Task {
+            try? await Task.sleep(for: Self.autosaveDelay)
+            if !Task.isCancelled { await save() }
+        }
+        settingsChanged()
+    }
+
+    private func settingsChanged() {
+        settingsVersion += 1
+        if let photo, photo.format.isRaw, decodeOptions != decodedWith { decodeAgain() }
+        refresh()
+    }
+
+    // MARK: Decoding
+
+    private var decodeOptions: DecodeOptions { DecodeOptions(decoderVersion: document.decoder, lensProfile: settings.optics.lensProfile) }
+
+    /// For a choice the RAW decoder makes. The photo stays on screen as it is until it's done.
+    private func decodeAgain() {
+        guard let url else { return }
+        let ticket = ticket, options = decodeOptions, previous = decoding
+        decoding = Task {
+            await previous?.value
+            guard ticket == self.ticket, options == decodeOptions, options != decodedWith else { return }
+            do {
+                let photo = try await decoder.decode(url, options: options)
+                guard ticket == self.ticket else { return }
+                self.photo = photo
+                decodedWith = options
+                settingsVersion += 1
+                refresh()
+            } catch {
+                guard ticket == self.ticket else { return }
+                notice = Self.words(error)
+            }
+        }
+    }
+
+    /// Gets Apple's newer RAW decoder and shows the photo with it. Only ever called from a button.
+    public func downloadNewerDecoder() async {
+        guard let url, let newer = photo?.newerDecoder else { return }
+        let ticket = ticket
+        do {
+            try await decoder.downloadNewerDecoder(for: url)
+            guard ticket == self.ticket else { return }
+            document.decoder = newer
+            settingsChanged()
+        } catch {
+            if ticket == self.ticket { notice = "Apple's RAW model couldn't be downloaded. \(error.localizedDescription)" }
+        }
+    }
+
+    // MARK: Drawing
+
+    /// The size of what the canvas shows, in pixels.
+    public var pictureSize: PixelSize {
+        guard let photo else { return PixelSize(width: 0, height: 0) }
+        let transform = transform(photo.source, shownSettings)
+        return showsWholeFrame ? transform.frame : transform.outputSize
+    }
+
+    private func transform(_ source: SourceImage, _ settings: EditSettings) -> GeometryTransform {
+        GeometryTransform(settings.geometry, distortion: settings.optics.distortion, source: source.size)
+    }
+
+    private var shownSettings: EditSettings {
+        var shown = settings
+        if showsOriginal {
+            shown = EditSettings()
+            shown.geometry = settings.geometry
+            shown.optics.distortion = settings.optics.distortion
+        } else {
+            for section in hiddenSections { section.reset(&shown) }
+        }
+        return shown
+    }
+
+    /// Draws again, once: changes that come while a frame is on its way wait and go into the next one together.
+    private func refresh() {
+        needsRender = true
+        guard rendering == nil else { return }
+        rendering = Task {
+            while needsRender {
+                needsRender = false
+                await draw()
+            }
+            rendering = nil
+        }
+    }
+
+    private func draw() async {
+        guard phase == .ready, let source = photo?.source else { return }
+        let picture = pictureSize, layout = viewport.layout(canvas: canvasSize, output: picture), isDraft = drafts, version = settingsVersion
+        guard !layout.region.isEmpty else { return }
+        var request = RenderRequest(settings: shownSettings, region: layout.region, scale: min(1, layout.scale) * (isDraft ? 0.5 : 1), overlay: overlay)
+        request.showsWholeFrame = showsWholeFrame
+        do {
+            let frame = try await renderer.render(request, source: source)
+            renders += 1
+            guard source.id == photo?.source.id else { return }
+            self.frame = frame
+            if isDragging, !isDraft, frame.milliseconds > Self.frameBudget { drafts = true }
+            guard histogramVersion != version || histogram == nil else { return }
+            // Of the whole picture, whatever part is on screen, and without what's painted over it.
+            var counted = frame
+            if overlay != nil || showsWholeFrame || layout.region.size != picture.cgSize {
+                let size = renderer.outputSize(request.settings, source: source)
+                var small = RenderRequest(settings: request.settings, region: CGRect(origin: .zero, size: size.cgSize), scale: min(1, 1024 / Double(size.longSide)))
+                small.caches = false
+                counted = try await renderer.render(small, source: source)
+            }
+            let histogram = try await renderer.histogram(counted)
+            guard source.id == photo?.source.id else { return }
+            self.histogram = histogram
+            histogramVersion = version
+        } catch {
+            if source.id == photo?.source.id { notice = "The photo couldn't be drawn. \(error.localizedDescription)" }
+        }
+    }
+
+    /// Waits until everything asked for so far has been drawn.
+    func settle() async {
+        while true {
+            if let decoding {
+                await decoding.value
+                self.decoding = nil
+            } else if let rendering {
+                await rendering.value
+            } else {
+                return
+            }
+        }
+    }
+
+    // MARK: Saving
+
+    /// Writes what hasn't been written yet. For switching photos and for quitting.
+    public func flush() async {
+        autosave?.cancel()
+        autosave = nil
+        if isDirty { await save() }
+        await saving?.value
+    }
+
+    private func save() async {
+        guard isDirty, let id else { return }
+        isDirty = false
+        document.settings = settings
+        document.engine = EditDocument(seed: 0).engine
+        document.decoder = photo?.decoderVersion ?? document.decoder
+        let document = document, previous = saving
+        let task = Task {
+            await previous?.value
+            do {
+                let location = try await store.save(document, for: id)
+                if id == self.id { saveLocation = location }
+            } catch {
+                guard id == self.id else { return }
+                isDirty = true
+                notice = "The edits of \(url?.lastPathComponent ?? "this photo") couldn't be saved. \(error.localizedDescription)"
+            }
+        }
+        saving = task
+        await task.value
+    }
+
+    // MARK: Export
+
+    /// Writes the photo with all of its edits, hidden sections included.
+    public func export(_ options: ExportOptions, to destination: URL, replacing: Bool) async throws {
+        guard let photo, exportProgress == nil else { return }
+        guard !isOriginal(destination) else { throw ExportError.isOriginal }
+        exportProgress = 0
+        defer { exportProgress = nil }
+        try await exporter.export(photo, settings: settings, options: options, to: destination, replacing: replacing) { progress in
+            Task { @MainActor in
+                if let shown = self.exportProgress { self.exportProgress = max(shown, progress) }
+            }
+        }
+    }
+
+    /// By what it is on disk: names can differ in case or go through links.
+    private func isOriginal(_ destination: URL) -> Bool {
+        guard case .file(let original) = id else { return false }
+        func identity(_ url: URL) -> (any NSObjectProtocol)? {
+            try? URL(filePath: url.path(percentEncoded: false)).resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier
+        }
+        if destination.standardizedFileURL == original.standardizedFileURL { return true }
+        guard let one = identity(destination), let other = identity(original) else { return false }
+        return one.isEqual(other)
+    }
+
+    // MARK: Words
+
+    static func words(_ error: any Error) -> String {
+        switch error {
+        case DecodeError.unreadable: "This photo can't be opened. The file may be damaged."
+        case DecodeError.unsupported: "Retușor doesn't open this kind of file."
+        case DecodeError.missing: "The photo isn't there anymore. It may have been moved or deleted."
+        case DecodeError.tooLarge(let size):
+            "This photo is \(size.width.formatted()) × \(size.height.formatted()) pixels. Retușor opens photos of up to \(SourceImage.largestSide.formatted()) pixels on a side."
+        default: error.localizedDescription
+        }
+    }
+}

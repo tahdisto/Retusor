@@ -68,4 +68,6 @@ public enum ExportError: Error, Equatable {
     case cannotWrite(String)
     /// There's a file by that name, and nobody said to replace it.
     case exists
+    /// The destination is the photo itself, which is never written to.
+    case isOriginal
 }
