@@ -115,6 +115,11 @@ The reference is Photomator: dark, calm, the photo takes the main place. One win
 └──────────────┴──────────────────────────────────────┴──────────────────┘
 ```
 
+- **Liquid Glass [user's decision, 2026-12-24]:** the window follows Apple's guidelines for macOS 27.
+  - Glass is only for what floats over the photo: the toolbar, the panel, the zoom control, notices. Controls inside the panel (histogram, curve, sliders) have no glass of their own.
+  - The system's own toolbar, inspector, sheets and popovers are used, without backgrounds of ours.
+  - The photo lies under the toolbar and the panel. Fitted to the window, it takes the part they leave free; enlarged, it runs underneath.
+  - The toolbar holds icons in at most three groups, with one prominent button, Export. Everything in it is also in the menus.
 - **Two center modes:** a thumbnail grid and a single frame with a filmstrip. Space or a double click opens a frame, Esc returns to the grid.
 - **Viewing:** fit to window, 100%, smooth zoom, the `\` key shows the original while held.
 - **Panels are hidden** with keys; `F` leaves only the photo on screen.
@@ -168,6 +173,8 @@ A slide is shown by default as viewed by transmitted light. Of the papers, only 
 
 Crop with aspect ratios, rotation, horizon straightening, flipping, vertical and horizontal perspective, guides.
 
+The whole frame is shown and the crop stays inside it: what perspective pushes out of the frame can't be cropped back in **[my decision]**.
+
 ### The Retouch tab (Retouch)
 
 One brush: size and hardness. Paint over a spot and it is restored from its surroundings. Each stroke is a separate point on the photo, it can be selected and deleted. The app chooses the algorithm itself by the size of the area **[my decision]**.
@@ -215,6 +222,8 @@ Working space: linear Rec.2020, 16-bit floating point, highlights brighter than 
 - When film is on, the tone curve is set by the film and paper, and neutral development is not applied.
 
 ### Speed
+
+The user's Mac, an M4 Pro, is what speed is tuned for **[user's decision, 2026-12-24]**.
 
 - Only the visible area is rendered, at screen resolution. At 100% — the visible portion with a margin for blurs.
 - The result of each stage is cached by the values of its settings. Moving a slider recomputes only the stages after it.

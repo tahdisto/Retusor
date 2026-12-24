@@ -101,6 +101,24 @@ private func distance(_ a: CGPoint, _ b: CGPoint) -> Double { hypot(a.x - b.x, a
         #expect(abs(Double(size.width) / Double(size.height) - 4.0 / 3) < 0.002)
     }
 
+    /// Perspective pushes some of the photo out of the frame, where the Crop tab doesn't show it.
+    @Test func cropsStayInTheFrame() {
+        let size = PixelSize(width: 4000, height: 3000), frame = CGRect(x: 0, y: 0, width: 4000, height: 3000).insetBy(dx: -0.02, dy: -0.02)
+        for (vertical, horizontal, angle) in [(61.0, 0.0, -1.8), (-100, 40, 10), (0, 100, 0)] {
+            var geometry = GeometrySettings()
+            geometry.vertical = vertical
+            geometry.horizontal = horizontal
+            geometry.angle = angle
+            let transform = GeometryTransform(geometry, distortion: 0, source: size)
+            #expect(frame.contains(transform.crop) && transform.contains(transform.crop), "\(transform.crop)")
+            for handle in CropHandle.allCases {
+                let crop = CropInteraction(crop: transform.crop, handle: handle, start: .zero, aspect: nil, transform: transform)
+                    .dragged(to: CGPoint(x: handle.pull.x * 9000, y: handle.pull.y < 0 ? -9000 : 9000), symmetric: false)
+                #expect(frame.contains(crop), "\(handle) \(crop)")
+            }
+        }
+    }
+
     @Test func savedCropOutsideTheFrameIsRepaired() {
         var geometry = GeometrySettings()
         geometry.crop = CGRect(x: 0.9, y: 0.9, width: 0.5, height: 0.5)

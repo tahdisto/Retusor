@@ -1,6 +1,15 @@
 import CoreGraphics
 import Edits
 
+/// How far the toolbar and the panel reach over the canvas from each side, in the screen's own pixels.
+public struct CanvasInsets: Equatable, Sendable {
+    public var top, left, bottom, right: Double
+
+    public init(top: Double = 0, left: Double = 0, bottom: Double = 0, right: Double = 0) {
+        (self.top, self.left, self.bottom, self.right) = (top, left, bottom, right)
+    }
+}
+
 /// Which part of the picture the canvas shows, and how large. Canvas sizes are in the screen's own pixels, from the top left.
 public struct Viewport: Equatable, Sendable {
     public enum Zoom: Equatable, Sendable {
@@ -12,10 +21,18 @@ public struct Viewport: Equatable, Sendable {
     public static let largest = 8.0
 
     public var zoom = Zoom.fit
-    /// The point of the picture in the middle of the canvas, 0…1.
+    /// The point of the picture in the middle of the canvas's free part, 0…1.
     public var center = CGPoint(x: 0.5, y: 0.5)
+    /// Fit and the edges keep to what's left free; an enlarged picture goes on underneath.
+    public var covered = CanvasInsets()
 
     public init() {}
+
+    /// Back to the whole picture.
+    public mutating func showAll() {
+        zoom = .fit
+        center = CGPoint(x: 0.5, y: 0.5)
+    }
 
     /// What to render and where it goes: `region` in whole pixels of the picture, `scale` as shown, `frame` on the canvas.
     public func layout(canvas: PixelSize, output: PixelSize) -> (region: CGRect, scale: Double, frame: CGRect) {
@@ -50,14 +67,15 @@ public struct Viewport: Equatable, Sendable {
         let before = scale(canvas: canvas, output: output), least = fit(canvas: canvas, output: output)
         let after = min(Self.largest, before * factor)
         guard after > least * 1.0001 else {
-            self = Self()
+            showAll()
             return
         }
         let origin = origin(canvas: canvas, output: output)
         let kept = CGPoint(x: (point.x - origin.x) / before, y: (point.y - origin.y) / before)
         zoom = .scale(after)
-        center = CGPoint(x: (Double(canvas.width) / 2 - point.x + kept.x * after) / (Double(output.width) * after),
-                         y: (Double(canvas.height) / 2 - point.y + kept.y * after) / (Double(output.height) * after))
+        let middle = middle(of: canvas)
+        center = CGPoint(x: (middle.x - point.x + kept.x * after) / (Double(output.width) * after),
+                         y: (middle.y - point.y + kept.y * after) / (Double(output.height) * after))
         settle(canvas: canvas, output: output)
     }
 
@@ -72,17 +90,29 @@ public struct Viewport: Equatable, Sendable {
 
     /// Fit never enlarges: a small photo is shown pixel for pixel.
     private func fit(canvas: PixelSize, output: PixelSize) -> Double {
-        min(1, Double(canvas.width) / Double(max(1, output.width)), Double(canvas.height) / Double(max(1, output.height)))
+        let free = free(of: canvas)
+        return min(1, free.width / Double(max(1, output.width)), free.height / Double(max(1, output.height)))
     }
 
-    /// Where the picture's top left corner is on the canvas. A side that fits is centered, a longer one covers it.
+    /// The part of the canvas nothing lies over.
+    private func free(of canvas: PixelSize) -> CGRect {
+        CGRect(x: covered.left, y: covered.top, width: max(1, Double(canvas.width) - covered.left - covered.right),
+               height: max(1, Double(canvas.height) - covered.top - covered.bottom))
+    }
+
+    private func middle(of canvas: PixelSize) -> CGPoint {
+        let free = free(of: canvas)
+        return CGPoint(x: free.midX, y: free.midY)
+    }
+
+    /// Where the picture's top left corner is on the canvas. A side that fits is centered in the free part, a longer one covers it.
     private func origin(canvas: PixelSize, output: PixelSize) -> CGPoint {
-        let scale = scale(canvas: canvas, output: output)
-        func place(_ room: Int, _ pixels: Int, _ center: Double) -> Double {
-            let room = Double(room), length = Double(pixels) * scale
-            return length <= room ? (room - length) / 2 : min(0, max(room - length, room / 2 - center * length))
+        let scale = scale(canvas: canvas, output: output), free = free(of: canvas)
+        func place(_ start: Double, _ room: Double, _ pixels: Int, _ center: Double) -> Double {
+            let length = Double(pixels) * scale
+            return start + (length <= room ? (room - length) / 2 : min(0, max(room - length, room / 2 - center * length)))
         }
-        return CGPoint(x: place(canvas.width, output.width, center.x), y: place(canvas.height, output.height, center.y))
+        return CGPoint(x: place(free.minX, free.width, output.width, center.x), y: place(free.minY, free.height, output.height, center.y))
     }
 
     /// On whole pixels, so that at 100% nothing is resampled.
@@ -93,7 +123,7 @@ public struct Viewport: Equatable, Sendable {
 
     /// Takes the center back to where the edges let it be.
     private mutating func settle(canvas: PixelSize, output: PixelSize) {
-        let scale = scale(canvas: canvas, output: output), origin = origin(canvas: canvas, output: output)
-        center = CGPoint(x: (Double(canvas.width) / 2 - origin.x) / (Double(output.width) * scale), y: (Double(canvas.height) / 2 - origin.y) / (Double(output.height) * scale))
+        let scale = scale(canvas: canvas, output: output), origin = origin(canvas: canvas, output: output), middle = middle(of: canvas)
+        center = CGPoint(x: (middle.x - origin.x) / (Double(output.width) * scale), y: (middle.y - origin.y) / (Double(output.height) * scale))
     }
 }

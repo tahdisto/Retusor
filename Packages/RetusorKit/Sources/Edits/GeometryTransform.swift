@@ -150,9 +150,10 @@ public struct GeometryTransform: Equatable, Sendable {
 
     // MARK: Crop
 
-    /// Whether every part of `rect`, in frame pixels, shows the photo.
+    /// Whether `rect`, in frame pixels, is in the frame and every part of it shows the photo.
     public func contains(_ rect: CGRect) -> Bool {
         let tolerance = 0.01
+        guard CGRect(origin: .zero, size: frame.cgSize).insetBy(dx: -tolerance, dy: -tolerance).contains(rect) else { return false }
         let limit = CGRect(x: -tolerance, y: -tolerance, width: Double(source.width) + 2 * tolerance, height: Double(source.height) + 2 * tolerance)
         // Edges can bend over the photo's, so the points between the corners count too.
         let steps = distortionK == 0 ? 1 : 8
@@ -220,6 +221,29 @@ public struct GeometryTransform: Equatable, Sendable {
 }
 
 extension GeometrySettings {
+    /// `rect` is in frame pixels.
+    public mutating func setCrop(_ rect: CGRect, frame: PixelSize) {
+        let width = Double(max(1, frame.width)), height = Double(max(1, frame.height))
+        crop = CGRect(x: rect.minX / width, y: rect.minY / height, width: rect.width / width, height: rect.height / height)
+    }
+
+    /// Gives the crop another shape, as large as it was and around the same point, or as near to that as the photo
+    /// allows. With no crop set there's none to reshape: it's the largest that fits, unless `always`.
+    public mutating func reshapeCrop(_ rect: CGRect, to shape: Double, frame: PixelSize, always: Bool = false) {
+        guard crop != nil || always, shape > 0 else { return }
+        let room = frame.cgSize
+        var size = CGSize(width: sqrt(rect.width * rect.height * shape), height: sqrt(rect.width * rect.height / shape))
+        let fit = min(1, room.width / size.width, room.height / size.height)
+        size = CGSize(width: size.width * fit, height: size.height * fit)
+        setCrop(CGRect(x: min(room.width - size.width, max(0, rect.midX - size.width / 2)), y: min(room.height - size.height, max(0, rect.midY - size.height / 2)),
+                       width: size.width, height: size.height), frame: frame)
+    }
+
+    /// Turns and tilts the picture so that its guides stand upright or lie level.
+    public mutating func followGuides(frame: PixelSize) {
+        (vertical, horizontal, angle) = GuidedUpright.solve(guides, frame: frame)
+    }
+
     /// Turns the picture by a quarter, crop, perspective and all, so the crop stays on the same part of the photo.
     public mutating func turn(clockwise: Bool) {
         func turned(_ point: CGPoint) -> CGPoint {
@@ -227,7 +251,8 @@ extension GeometrySettings {
         }
         quarterTurns = (quarterTurns + (clockwise ? 1 : 3)) % 4
         swap(&flippedHorizontally, &flippedVertically)
-        (horizontal, vertical) = clockwise ? (-vertical, horizontal) : (vertical, -horizontal)
+        // Taken from zero, as a minus in front would make a negative zero.
+        (horizontal, vertical) = clockwise ? (0 - vertical, horizontal) : (vertical, 0 - horizontal)
         guides = guides.map { PerspectiveGuide(start: turned($0.start), end: turned($0.end)) }
         if case .ratio(let width, let height) = aspect { aspect = .ratio(width: height, height: width) }
         if let rect = crop {
@@ -241,8 +266,8 @@ extension GeometrySettings {
         func flipped(_ point: CGPoint) -> CGPoint {
             horizontally ? CGPoint(x: 1 - point.x, y: point.y) : CGPoint(x: point.x, y: 1 - point.y)
         }
-        if horizontally { flippedHorizontally.toggle(); horizontal = -horizontal } else { flippedVertically.toggle(); vertical = -vertical }
-        angle = -angle
+        if horizontally { flippedHorizontally.toggle(); horizontal = 0 - horizontal } else { flippedVertically.toggle(); vertical = 0 - vertical }
+        angle = 0 - angle
         guides = guides.map { PerspectiveGuide(start: flipped($0.start), end: flipped($0.end)) }
         if let rect = crop {
             crop = horizontally ? CGRect(x: 1 - rect.maxX, y: rect.minY, width: rect.width, height: rect.height)

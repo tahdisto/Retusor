@@ -8,39 +8,47 @@ struct MainWindow: View {
     let model: EditorModel
     @State private var isTargeted = false
 
-    private var showsPanel: Bool { state.showsPanel && !state.photoOnly && model.phase == .ready }
+    /// The panel as it is now: hidden, whatever the person chose, while there's nothing to edit or only the photo is
+    /// shown. The system reports that as the person's choice too.
+    private var showsPanel: Binding<Bool> {
+        let hasPlace = !state.photoOnly && (model.phase == .ready || model.phase == .loading)
+        return Binding(get: { state.showsPanel && hasPlace }, set: { if hasPlace { state.showsPanel = $0 } })
+    }
 
     var body: some View {
-        HStack(spacing: 0) {
-            VStack(spacing: 0) {
-                center
-                if model.phase == .ready, !state.photoOnly { StatusBar(model: model) }
-            }
-            if showsPanel {
-                Divider()
+        center
+            .frame(minWidth: 560, maxWidth: .infinity, minHeight: 600, maxHeight: .infinity)
+            .inspector(isPresented: showsPanel) {
                 SidePanel(state: state, model: model)
-                    .frame(width: 312)
+                    .inspectorColumnWidth(min: 290, ideal: 312, max: 420)
             }
-        }
-        .frame(minWidth: 900, minHeight: 600)
-        .navigationTitle(model.phase == .empty ? "Retușor" : state.title)
-        .toolbar { if !state.photoOnly { toolbar } }
-        .toolbarVisibility(state.photoOnly ? .hidden : .visible, for: .windowToolbar)
-        .overlay { if isTargeted { Rectangle().strokeBorder(Color.accentColor, lineWidth: 3).allowsHitTesting(false) } }
-        .onDrop(of: [.fileURL], isTargeted: $isTargeted) { providers in
-            guard let provider = providers.first else { return false }
-            _ = provider.loadObject(ofClass: URL.self) { url, _ in
-                if let url { Task { @MainActor in state.open(url) } }
+            .navigationTitle(model.phase == .empty ? "" : state.title)
+            .navigationSubtitle(subtitle)
+            .toolbar { if !state.photoOnly { toolbar } }
+            .toolbarVisibility(state.photoOnly ? .hidden : .visible, for: .windowToolbar)
+            .overlay { if isTargeted { Rectangle().strokeBorder(Color.accentColor, lineWidth: 3).allowsHitTesting(false) } }
+            .onDrop(of: [.fileURL], isTargeted: $isTargeted) { providers in
+                guard let provider = providers.first else { return false }
+                _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                    if let url { Task { @MainActor in state.open(url) } }
+                }
+                return true
             }
-            return true
-        }
-        .sheet(isPresented: $state.picksFromPhotos) {
-            PhotosPicker { photo in
-                state.picksFromPhotos = false
-                if let photo { state.open(photo) }
+            .sheet(isPresented: $state.picksFromPhotos) {
+                PhotosPicker { photo in
+                    state.picksFromPhotos = false
+                    if let photo { state.open(photo) }
+                }
+                .frame(width: 900, height: 620)
             }
-            .frame(width: 900, height: 620)
-        }
+    }
+
+    /// How large the photo is, and where its edits go when that isn't beside it.
+    private var subtitle: String {
+        guard model.phase == .ready else { return "" }
+        let size = model.pictureSize
+        return ["\(size.width) × \(size.height)", model.isReadOnly ? "View only" : model.saveLocation == .appData ? "Edits stored in Retușor" : nil]
+            .compactMap(\.self).joined(separator: " · ")
     }
 
     @ViewBuilder private var center: some View {
@@ -52,7 +60,8 @@ struct MainWindow: View {
         case .loading, .ready:
             PhotoCanvas(state: state, model: model)
                 .overlay(alignment: .top) { NoticeBanner(model: model) }
-                .overlay { if model.phase == .loading { ProgressView().controlSize(.small).padding(8).background(.regularMaterial, in: .circle) } }
+                .overlay(alignment: .bottom) { if model.phase == .ready, !state.photoOnly, state.tab != .crop { ZoomControl(state: state, model: model) } }
+                .overlay { if model.phase == .loading { ProgressView().controlSize(.small).padding(10).glassEffect(in: .circle) } }
         }
     }
 
@@ -66,61 +75,73 @@ struct MainWindow: View {
                 .disabled(!model.canUndo).help("Undo (⌘Z)")
             Button("Redo", systemImage: "arrow.uturn.forward") { model.redo() }
                 .disabled(!model.canRedo).help("Redo (⇧⌘Z)")
-            Toggle("Panel", systemImage: "sidebar.right", isOn: $state.showsPanel)
+        }
+        ToolbarSpacer(.fixed, placement: .primaryAction)
+        ToolbarItem(placement: .primaryAction) {
+            Toggle("Panel", systemImage: "sidebar.right", isOn: showsPanel)
                 .disabled(model.phase != .ready).help("Show or hide the panel (⌥⌘I)")
         }
     }
 }
 
-/// The tabs of tools beside the photo.
+/// The tabs of tools beside the photo. The system draws its glass; the tools scroll under the tabs and the histogram.
 struct SidePanel: View {
     @Bindable var state: AppState
     let model: EditorModel
 
     var body: some View {
-        VStack(spacing: 0) {
-            Picker("Tools", selection: $state.tab) {
-                ForEach(PanelTab.allCases) { Text($0.rawValue).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .padding(12)
-            Divider()
+        ScrollView {
             switch state.tab {
             case .edit: EditTab(state: state, model: model)
-            case .crop: Spacer()
+            case .crop: CropTab(state: state, model: model)
             }
         }
-        .background(Appearance.panel)
+        .safeAreaBar(edge: .bottom, spacing: 0) { if state.tab == .crop { CropButtons(state: state, model: model) } }
+        .safeAreaBar(edge: .top, spacing: 0) {
+            VStack(spacing: 12) {
+                Picker("Tools", selection: $state.tab) {
+                    ForEach(PanelTab.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                if state.tab == .edit { HistogramView(model: model) }
+            }
+            .padding(EdgeInsets(top: 10, leading: 14, bottom: 10, trailing: 14))
+        }
     }
 }
 
-/// Under the photo: how large it's shown, and where its edits go when that isn't beside it.
-struct StatusBar: View {
+/// Floats over the photo: how large it's shown, and the way to change that.
+struct ZoomControl: View {
+    let state: AppState
     let model: EditorModel
 
-    private var zoom: Double { model.viewport.scale(canvas: model.canvasSize, output: model.pictureSize) }
-
     var body: some View {
-        HStack(spacing: 12) {
-            let size = model.pictureSize
-            Text(verbatim: "\(size.width) × \(size.height)")
-            if model.isReadOnly { Label("View only", systemImage: "lock") }
-            if model.saveLocation == .appData {
-                Label("Edits are stored in Retușor", systemImage: "internaldrive")
-                    .help("Not in a file beside the photo: its folder can't be written to, or it came from Photos.")
+        HStack(spacing: 0) {
+            Button("Zoom Out", systemImage: "minus") { state.zoom(by: 1 / 1.5) }
+                .disabled(model.viewport.zoom == .fit).help("Zoom out (⌘−)")
+            Button(model.viewport.scale(canvas: model.canvasSize, output: model.pictureSize).formatted(.percent.precision(.fractionLength(0)))) {
+                if model.viewport.zoom == .fit { model.viewport.zoom = .scale(1) } else { model.viewport.showAll() }
             }
-            Spacer()
-            Button(zoom.formatted(.percent.precision(.fractionLength(0)))) {
-                model.viewport = model.viewport.zoom == .fit ? { var view = Viewport(); view.zoom = .scale(1); return view }() : Viewport()
-            }
-            .buttonStyle(.plain).monospacedDigit().help("Switch between the whole photo and 100%")
+            .labelStyle(.titleOnly).monospacedDigit().frame(minWidth: 48).help("Switch between the whole photo and 100%")
+            Button("Zoom In", systemImage: "plus") { state.zoom(by: 1.5) }
+                .help("Zoom in (⌘+)")
         }
-        .font(.callout)
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 12)
-        .frame(height: 26)
-        .background(Appearance.panel)
+        .buttonStyle(ZoomButtonStyle())
+        .labelStyle(.iconOnly)
+        .glassEffect(.regular.interactive(), in: .capsule)
+        .padding(16)
+    }
+
+    private struct ZoomButtonStyle: ButtonStyle {
+        @Environment(\.isEnabled) private var isEnabled
+
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label
+                .frame(minWidth: 32, minHeight: 32)
+                .contentShape(.rect)
+                .opacity(!isEnabled ? 0.35 : configuration.isPressed ? 0.6 : 1)
+        }
     }
 }
 
@@ -135,8 +156,8 @@ struct NoticeBanner: View {
                 Button("Dismiss", systemImage: "xmark") { model.notice = nil }
                     .labelStyle(.iconOnly).buttonStyle(.plain)
             }
-            .padding(10)
-            .background(.regularMaterial, in: .rect(cornerRadius: 8))
+            .padding(12)
+            .glassEffect(in: .rect(cornerRadius: 16))
             .frame(maxWidth: 560)
             .padding(12)
         }

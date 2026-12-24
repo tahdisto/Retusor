@@ -3,6 +3,7 @@ import Edits
 import Editor
 import Metal
 import QuartzCore
+import SwiftUI
 
 /// Puts the engine's frames on screen and turns gestures into the viewport's moves.
 final class CanvasView: NSView, CALayerDelegate {
@@ -13,6 +14,11 @@ final class CanvasView: NSView, CALayerDelegate {
     private let previewLayer = CALayer()
     private let queue: MTLCommandQueue?
     private let pipeline: MTLRenderPipelineState?
+    /// How much of each side the toolbar and the panel lie over.
+    var covered = EdgeInsets() { didSet { if covered != oldValue { resized() } } }
+    /// Where the crop's frame is, for the pointer's shape.
+    var cropFrame: CGRect?
+    private var isToolPressed = false
     private var isHandHeld = false { didSet { window?.invalidateCursorRects(for: self) } }
 
     init(state: AppState, model: EditorModel) {
@@ -80,7 +86,11 @@ final class CanvasView: NSView, CALayerDelegate {
         metal.drawableSize = size.cgSize
         needsDisplay = true
         // Not in the middle of SwiftUI's own layout.
-        Task { model.canvasSize = size }
+        let covered = CanvasInsets(top: covered.top * pixels, left: covered.leading * pixels, bottom: covered.bottom * pixels, right: covered.trailing * pixels)
+        Task {
+            model.canvasSize = size
+            model.viewport.covered = covered
+        }
     }
 
     // MARK: Drawing
@@ -89,7 +99,8 @@ final class CanvasView: NSView, CALayerDelegate {
     func display(_ layer: CALayer) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        previewLayer.frame = bounds
+        previewLayer.frame = CGRect(x: covered.leading, y: covered.top, width: max(0, bounds.width - covered.leading - covered.trailing),
+                                    height: max(0, bounds.height - covered.top - covered.bottom))
         previewLayer.isHidden = model.frame != nil || model.preview == nil
         previewLayer.contents = previewLayer.isHidden ? nil : model.preview
         CATransaction.commit()
@@ -170,17 +181,29 @@ final class CanvasView: NSView, CALayerDelegate {
         if model.viewport.zoom == .fit {
             magnify(by: 1 / model.viewport.scale(canvas: model.canvasSize, output: model.pictureSize), at: point)
         } else {
-            model.viewport = Viewport()
+            model.viewport.showAll()
         }
     }
 
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
-        if !isHandHeld, state.click(place(event)) { return }
+        isToolPressed = !isHandHeld && state.press(at: place(event), reach: Self.reach * pixels)
+        if isToolPressed { return }
         if event.clickCount == 2 { toggleZoom(at: place(event)) }
     }
 
-    override func mouseDragged(with event: NSEvent) { pan(by: event.deltaX, event.deltaY) }
+    override func mouseDragged(with event: NSEvent) {
+        if isToolPressed {
+            state.crop.drag(to: place(event), symmetric: event.modifierFlags.contains(.option), keepsShape: event.modifierFlags.contains(.shift))
+        } else {
+            pan(by: event.deltaX, event.deltaY)
+        }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if isToolPressed { state.crop.release() }
+        isToolPressed = false
+    }
 
     override func keyDown(with event: NSEvent) {
         if CanvasKey(event) == .hand { isHandHeld = true } else { super.keyDown(with: event) }
@@ -193,8 +216,26 @@ final class CanvasView: NSView, CALayerDelegate {
     override func resetCursorRects() {
         if isHandHeld {
             addCursorRect(bounds, cursor: .openHand)
-        } else if state.picksWhite {
+        } else if state.picksWhite || (state.tab == .crop && state.crop.drawsGuides) {
             addCursorRect(bounds, cursor: .crosshair)
+        } else if let cropFrame {
+            addCropCursors(CGRect(x: cropFrame.minX / pixels, y: cropFrame.minY / pixels, width: cropFrame.width / pixels, height: cropFrame.height / pixels))
+        }
+    }
+
+    /// How near a handle counts as on it.
+    private static let reach = 12.0
+
+    private func addCropCursors(_ frame: CGRect) {
+        let across = min(Self.reach, frame.width / 4), down = min(Self.reach, frame.height / 4)
+        let columns = [(frame.minX - Self.reach, frame.minX + across), (frame.minX + across, frame.maxX - across), (frame.maxX - across, frame.maxX + Self.reach)]
+        let rows = [(frame.minY - Self.reach, frame.minY + down), (frame.minY + down, frame.maxY - down), (frame.maxY - down, frame.maxY + Self.reach)]
+        let positions: [[NSCursor.FrameResizePosition?]] = [[.topLeft, .top, .topRight], [.left, nil, .right], [.bottomLeft, .bottom, .bottomRight]]
+        for (row, positions) in zip(rows, positions) {
+            for (column, position) in zip(columns, positions) {
+                addCursorRect(CGRect(x: column.0, y: row.0, width: column.1 - column.0, height: row.1 - row.0).intersection(bounds),
+                              cursor: position.map { .frameResize(position: $0, directions: .all) } ?? .openHand)
+            }
         }
     }
 }

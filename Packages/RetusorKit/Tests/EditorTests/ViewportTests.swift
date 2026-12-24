@@ -78,8 +78,56 @@ import Testing
         #expect(view.place(region, canvas: canvas, output: photo) == CGRect(x: 30, y: -20, width: 1512, height: 982))
     }
 
+    /// The toolbar and the panel lie over the canvas; the whole photo is shown in what they leave free.
+    @Test func fitStaysClearOfWhatCoversTheCanvas() {
+        var view = Viewport()
+        view.covered = CanvasInsets(top: 104, left: 0, bottom: 0, right: 624)
+        let fit = view.layout(canvas: canvas, output: photo), room = CGRect(x: 0, y: 104, width: 1512 - 624, height: 982 - 104)
+        #expect(room.insetBy(dx: -1, dy: -1).contains(fit.frame) && abs(fit.scale - 888.0 / 4032) < 1e-9)
+        #expect(abs(fit.frame.midX - room.midX) <= 1 && abs(fit.frame.midY - room.midY) <= 1)
+    }
+
+    @Test func anEnlargedPhotoRunsUnderWhatCoversTheCanvas() {
+        var view = Viewport()
+        view.covered = CanvasInsets(top: 104, left: 0, bottom: 0, right: 624)
+        view.zoom = .scale(1)
+        #expect(view.layout(canvas: canvas, output: photo).frame == CGRect(origin: .zero, size: canvas.cgSize))
+        // The middle of the photo is in the middle of the free part, and its corners can be brought out from under the cover.
+        let middle = view.outputPoint(CGPoint(x: 444, y: 543), canvas: canvas, output: photo)
+        #expect(abs(middle.x - 2016) <= 1 && abs(middle.y - 1512) <= 1)
+        view.pan(by: CGSize(width: 99_999, height: 99_999), canvas: canvas, output: photo)
+        #expect(view.outputPoint(CGPoint(x: 0, y: 104), canvas: canvas, output: photo) == .zero)
+        view.pan(by: CGSize(width: -99_999, height: -99_999), canvas: canvas, output: photo)
+        #expect(view.outputPoint(CGPoint(x: 888, y: 982), canvas: canvas, output: photo) == CGPoint(x: 4032, y: 3024))
+    }
+
+    @Test func magnifyKeepsThePointUnderTheCursorBesideACover() {
+        var view = Viewport()
+        view.covered = CanvasInsets(top: 104, left: 0, bottom: 0, right: 624)
+        view.zoom = .scale(0.6)
+        let cursor = CGPoint(x: 500, y: 300), start = view.outputPoint(cursor, canvas: canvas, output: photo)
+        view.magnify(by: 1.7, at: cursor, canvas: canvas, output: photo)
+        let now = view.outputPoint(cursor, canvas: canvas, output: photo)
+        #expect(abs(now.x - start.x) < 2 && abs(now.y - start.y) < 2)
+    }
+
+    @Test func showingTheWholePhotoKeepsTheCover() {
+        var view = Viewport()
+        view.covered = CanvasInsets(top: 104, left: 0, bottom: 0, right: 624)
+        let fit = view
+        view.magnify(by: 9, at: CGPoint(x: 300, y: 300), canvas: canvas, output: photo)
+        view.showAll()
+        #expect(view == fit)
+        view.magnify(by: 1.1, at: CGPoint(x: 300, y: 300), canvas: canvas, output: photo)
+        view.magnify(by: 0.01, at: CGPoint(x: 300, y: 300), canvas: canvas, output: photo)
+        #expect(view == fit)
+    }
+
     @Test func nothingToShowIn() {
         let empty = Viewport().layout(canvas: PixelSize(width: 0, height: 0), output: photo)
         #expect(empty.region.isEmpty)
+        var hidden = Viewport()
+        hidden.covered = CanvasInsets(top: 0, left: 0, bottom: 0, right: 2000)
+        #expect(hidden.scale(canvas: canvas, output: photo) > 0)
     }
 }

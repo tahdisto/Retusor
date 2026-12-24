@@ -6,7 +6,7 @@ public enum GuidedUpright {
     /// The perspective and turn that bring every guide closest to its axis. One line only turns the photo; upright
     /// lines set Vertical and level ones Horizontal.
     public static func solve(_ guides: [PerspectiveGuide], frame: PixelSize) -> (vertical: Double, horizontal: Double, angle: Double) {
-        let guides = guides.filter { hypot($0.end.x - $0.start.x, $0.end.y - $0.start.y) > 0.01 }
+        let guides = guides.filter(\.isLongEnough)
         guard !guides.isEmpty else { return (0, 0, 0) }
         let width = Double(frame.width), height = Double(frame.height)
         let isUpright = guides.map { abs($0.end.y - $0.start.y) * height >= abs($0.end.x - $0.start.x) * width }

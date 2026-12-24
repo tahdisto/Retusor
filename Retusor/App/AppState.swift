@@ -17,7 +17,19 @@ enum PanelTab: String, CaseIterable, Identifiable {
     static let shared = AppState()
 
     let model: EditorModel
-    var tab = PanelTab.edit { didSet { picksWhite = false } }
+    let crop: CropTool
+    var tab = PanelTab.edit {
+        didSet {
+            guard tab != oldValue else { return }
+            picksWhite = false
+            if tab == .crop {
+                crop.open()
+                showsPanel = true
+            } else {
+                crop.close()
+            }
+        }
+    }
     /// The next click on the photo picks what should be gray.
     var picksWhite = false
     var showsPanel = true
@@ -38,6 +50,7 @@ enum PanelTab: String, CaseIterable, Identifiable {
             let renderer = try Renderer(device: device)
             model = EditorModel(renderer: renderer, decoder: PhotoDecoder(device: device), store: EditStore(appData: support.appending(path: "Edits", directoryHint: .isDirectory)),
                                 exporter: PhotoExporter(renderer: renderer, device: device), folders: FolderAccess(storage: support.appending(path: "Folders.plist")))
+            crop = CropTool(model: model)
         } catch {
             let alert = NSAlert()
             alert.messageText = "Retușor can't start on this Mac."
@@ -116,17 +129,39 @@ enum PanelTab: String, CaseIterable, Identifiable {
             if isDown { photoOnly.toggle() }
         case .crop:
             if isDown { tab = tab == .crop ? .edit : .crop }
+        case .finish:
+            guard tab == .crop else { return false }
+            if isDown { tab = .edit }
         case .cancel:
-            guard picksWhite || photoOnly else { return false }
-            if isDown { if picksWhite { picksWhite = false } else { photoOnly = false } }
-        case .finish, .hand:
+            guard picksWhite || tab == .crop || photoOnly else { return false }
+            if isDown {
+                if picksWhite {
+                    picksWhite = false
+                } else if tab == .crop {
+                    if crop.drawsGuides { crop.drawsGuides = false } else { cancelCrop() }
+                } else {
+                    photoOnly = false
+                }
+            }
+        case .hand:
             return false
         }
         return true
     }
 
-    /// A click on the photo at a place of the canvas, in the screen's own pixels. Whether it was for a tool.
-    func click(_ place: CGPoint) -> Bool {
+    /// Closes the tab with the crop as it was when it was opened.
+    func cancelCrop() {
+        crop.cancel()
+        tab = .edit
+    }
+
+    /// The mouse button went down on the photo at a place of the canvas, in the screen's own pixels. Whether it was for
+    /// a tool.
+    func press(at place: CGPoint, reach: Double) -> Bool {
+        tab == .crop ? crop.press(at: place, reach: reach) : pickWhite(at: place)
+    }
+
+    private func pickWhite(at place: CGPoint) -> Bool {
         guard picksWhite, model.phase == .ready else { return false }
         let point = model.viewport.outputPoint(place, canvas: model.canvasSize, output: model.pictureSize), size = model.pictureSize
         guard point.x >= 0, point.y >= 0, point.x < Double(size.width), point.y < Double(size.height) else { return true }

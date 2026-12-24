@@ -26,7 +26,6 @@ enum Appearance: String, CaseIterable {
 
     /// Around the photo.
     static let canvas = gray(dark: 0.11, light: 0.86)
-    static let panel = Color(nsColor: gray(dark: 0.16, light: 0.95))
     static let ink = Color(nsColor: gray(dark: 1, light: 0))
     /// Under a graph: a dark well in Dark, a faint gray in Light.
     static let graph = Color(nsColor: NSColor(name: nil) { NSColor(white: 0, alpha: isLight($0) ? 0.06 : 0.35) })

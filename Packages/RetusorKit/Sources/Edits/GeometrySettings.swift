@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 
 /// A line drawn along something that should stand upright or lie level. 0…1 across the photo, from its top left.
 public struct PerspectiveGuide: Codable, Hashable, Sendable {
@@ -9,12 +10,41 @@ public struct PerspectiveGuide: Codable, Hashable, Sendable {
         self.start = start
         self.end = end
     }
+
+    /// Anything shorter is a click, not a line.
+    public var isLongEnough: Bool { hypot(end.x - start.x, end.y - start.y) > 0.01 }
 }
 
 public enum CropAspect: Codable, Hashable, Sendable {
     case free
     case original
     case ratio(width: Double, height: Double)
+
+    /// Width over height, or nil for any shape.
+    public func shape(of frame: PixelSize) -> Double? {
+        switch self {
+        case .free: nil
+        case .original: Double(frame.width) / Double(max(1, frame.height))
+        case .ratio(let width, let height): width / height
+        }
+    }
+
+    public static let presets: [Self] = [.free, .original] + [(1, 1), (4, 3), (3, 2), (16, 9), (4, 5), (9, 16)].map { .ratio(width: $0.0, height: $0.1) }
+
+    public var title: String {
+        switch self {
+        case .free: return "Free"
+        case .original: return "Original"
+        case .ratio(var width, var height):
+            if width == width.rounded(), height == height.rounded(), max(width, height) < 1e6 {
+                var (a, b) = (width, height)
+                while b > 0 { (a, b) = (b, a.truncatingRemainder(dividingBy: b)) }
+                (width, height) = (width / a, height / a)
+            }
+            let format = FloatingPointFormatStyle<Double>.number.grouping(.never).precision(.fractionLength(0...3)).locale(Locale(identifier: "en_US_POSIX"))
+            return "\(width.formatted(format)):\(height.formatted(format))"
+        }
+    }
 }
 
 public struct GeometrySettings: SettingGroup {
@@ -49,8 +79,7 @@ public struct GeometrySettings: SettingGroup {
     public mutating func repair() {
         quarterTurns = ((quarterTurns % 4) + 4) % 4
         guides = Array(guides.filter { guide in
-            [guide.start.x, guide.start.y, guide.end.x, guide.end.y].allSatisfy(\.isFinite)
-                && hypot(guide.end.x - guide.start.x, guide.end.y - guide.start.y) > 0.01
+            [guide.start.x, guide.start.y, guide.end.x, guide.end.y].allSatisfy(\.isFinite) && guide.isLongEnough
         }.prefix(Self.maximumGuides))
         if case .ratio(let width, let height) = aspect,
            !(width.isFinite && height.isFinite && width > 0 && height > 0) { aspect = .free }

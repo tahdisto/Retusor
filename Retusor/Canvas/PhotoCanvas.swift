@@ -2,15 +2,27 @@ import Editor
 import Engine
 import SwiftUI
 
-/// The photo in the window.
+/// The photo in the window, going on under the toolbar and the panel.
 struct PhotoCanvas: View {
     let state: AppState
     let model: EditorModel
 
     var body: some View {
-        // Read here, so that SwiftUI updates the canvas when any of it changes.
-        Canvas(state: state, model: model, frame: model.frame, viewport: model.viewport,
-               hasPreview: model.preview != nil && model.frame == nil, picksWhite: state.picksWhite)
+        GeometryReader { room in
+            // Read here, so that SwiftUI updates the canvas when any of it changes.
+            Canvas(state: state, model: model, frame: model.frame, viewport: model.viewport,
+                   hasPreview: model.preview != nil && model.frame == nil, picksWhite: state.picksWhite, cropFrame: state.tab == .crop ? state.crop.frame : nil,
+                   drawsGuides: state.crop.drawsGuides, covered: covered(room.safeAreaInsets))
+                .ignoresSafeArea()
+        }
+        .overlay { if state.tab == .crop, model.phase == .ready { CropOverlay(tool: state.crop).ignoresSafeArea() } }
+    }
+
+    /// The crop's handles need room around the photo.
+    private func covered(_ insets: EdgeInsets) -> EdgeInsets {
+        guard state.tab == .crop else { return insets }
+        let room = 24.0
+        return EdgeInsets(top: insets.top + room, leading: insets.leading + room, bottom: insets.bottom + room, trailing: insets.trailing + room)
     }
 
     private struct Canvas: NSViewRepresentable {
@@ -20,9 +32,15 @@ struct PhotoCanvas: View {
         let viewport: Viewport
         let hasPreview: Bool
         let picksWhite: Bool
+        let cropFrame: CGRect?
+        let drawsGuides: Bool
+        /// By the toolbar and the panel.
+        let covered: EdgeInsets
 
         func makeNSView(context: Context) -> CanvasView { CanvasView(state: state, model: model) }
         func updateNSView(_ view: CanvasView, context: Context) {
+            view.covered = covered
+            view.cropFrame = cropFrame
             view.needsDisplay = true
             view.window?.invalidateCursorRects(for: view)
         }

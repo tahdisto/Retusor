@@ -44,7 +44,7 @@ import Observation
         peek ?? (showsClippedHighlights || showsClippedShadows ? .clipping(highlights: showsClippedHighlights, shadows: showsClippedShadows) : nil)
     }
     /// Shows what the crop cuts off as well.
-    public var showsWholeFrame = false { didSet { if showsWholeFrame != oldValue { viewport = Viewport(); refresh() } } }
+    public var showsWholeFrame = false { didSet { if showsWholeFrame != oldValue { viewport.showAll(); refresh() } } }
     /// Sections left out of the picture on the canvas. Files are written with them.
     public var hiddenSections: Set<EditSection> = [] { didSet { if hiddenSections != oldValue { settingsVersion += 1; refresh() } } }
 
@@ -137,7 +137,7 @@ import Observation
         (photo, preview, frame, histogram, notice, saveLocation, url, id) = (nil, nil, nil, nil, nil, nil, nil, nil)
         (isReadOnly, isDirty, isDragging, drafts) = (false, false, false, false)
         hiddenSections = []
-        viewport = Viewport()
+        viewport.showAll()
         peek = nil
         settingsVersion += 1
         phase = .empty
@@ -297,6 +297,9 @@ import Observation
         let transform = transform(photo.source, shownSettings)
         return showsWholeFrame ? transform.frame : transform.outputSize
     }
+
+    /// Where the crop and the guides lie on the photo.
+    public var geometry: GeometryTransform? { photo.map { transform($0.source, settings) } }
 
     private func transform(_ source: SourceImage, _ settings: EditSettings) -> GeometryTransform {
         GeometryTransform(settings.geometry, distortion: settings.optics.distortion, source: source.size)

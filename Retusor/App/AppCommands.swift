@@ -10,6 +10,10 @@ struct AppCommands: Commands {
         CommandGroup(replacing: .newItem) { FileItems(state: state) }
         CommandGroup(replacing: .undoRedo) { EditItems(model: model) }
         CommandGroup(before: .toolbar) { ViewItems(state: state, model: model) }
+        CommandMenu("Image") { ImageItems(state: state, model: model) }
+        // The system's own items there have nothing to open.
+        CommandGroup(replacing: .help) {}
+        CommandGroup(replacing: .sidebar) {}
     }
 }
 
@@ -17,9 +21,9 @@ private struct FileItems: View {
     let state: AppState
 
     var body: some View {
-        Button("Open…") { state.openPanel() }
+        Button("Open…", systemImage: "folder") { state.openPanel() }
             .keyboardShortcut("o")
-        Button("Open from Photos…") { state.picksFromPhotos = true }
+        Button("Open from Photos…", systemImage: "photo.on.rectangle") { state.picksFromPhotos = true }
             .keyboardShortcut("o", modifiers: [.command, .shift])
     }
 }
@@ -29,12 +33,12 @@ private struct EditItems: View {
 
     var body: some View {
         // Never disabled: they also undo typing, which the model knows nothing about.
-        Button("Undo") { if !typing(#selector(UndoManager.undo)) { model.undo() } }
+        Button("Undo", systemImage: "arrow.uturn.backward") { if !typing(#selector(UndoManager.undo)) { model.undo() } }
             .keyboardShortcut("z")
-        Button("Redo") { if !typing(#selector(UndoManager.redo)) { model.redo() } }
+        Button("Redo", systemImage: "arrow.uturn.forward") { if !typing(#selector(UndoManager.redo)) { model.redo() } }
             .keyboardShortcut("z", modifiers: [.command, .shift])
         Divider()
-        Button("Reset All Edits") { model.resetAll() }
+        Button("Reset All Edits", systemImage: "arrow.counterclockwise") { model.resetAll() }
             .disabled(model.phase != .ready || model.isReadOnly || model.settings.isIdentity)
     }
 
@@ -52,25 +56,45 @@ private struct EditItems: View {
     }
 }
 
+private struct ImageItems: View {
+    let state: AppState
+    let model: EditorModel
+
+    var body: some View {
+        Group {
+            Button("Crop", systemImage: "crop") { state.tab = .crop }
+                .disabled(state.tab == .crop)
+            Divider()
+            Button("Rotate Left", systemImage: "rotate.left") { state.crop.turn(clockwise: false) }
+                .keyboardShortcut("[")
+            Button("Rotate Right", systemImage: "rotate.right") { state.crop.turn(clockwise: true) }
+                .keyboardShortcut("]")
+            Button("Flip Horizontally", systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right") { state.crop.flip(horizontally: true) }
+            Button("Flip Vertically", systemImage: "arrow.up.and.down.righttriangle.up.righttriangle.down") { state.crop.flip(horizontally: false) }
+        }
+        .disabled(model.phase != .ready || model.isReadOnly)
+    }
+}
+
 private struct ViewItems: View {
     @Bindable var state: AppState
     let model: EditorModel
 
     var body: some View {
         Group {
-            Button("Zoom to Fit") { model.viewport = Viewport() }
+            Button("Zoom to Fit", systemImage: "arrow.up.left.and.down.right.and.arrow.up.right.and.down.left") { model.viewport.showAll() }
                 .keyboardShortcut("0")
-            Button("Zoom to 100%") { model.viewport.zoom = .scale(1) }
+            Button("Zoom to 100%", systemImage: "1.magnifyingglass") { model.viewport.zoom = .scale(1) }
                 .keyboardShortcut("1")
-            Button("Zoom In") { state.zoom(by: 1.5) }
+            Button("Zoom In", systemImage: "plus.magnifyingglass") { state.zoom(by: 1.5) }
                 .keyboardShortcut("+")
-            Button("Zoom Out") { state.zoom(by: 1 / 1.5) }
+            Button("Zoom Out", systemImage: "minus.magnifyingglass") { state.zoom(by: 1 / 1.5) }
                 .keyboardShortcut("-")
             Divider()
-            Toggle("Photo Only", isOn: $state.photoOnly)
+            Toggle("Photo Only", systemImage: "photo", isOn: $state.photoOnly)
         }
         .disabled(model.phase != .ready)
-        Button(state.showsPanel ? "Hide Panel" : "Show Panel") { state.showsPanel.toggle() }
+        Button(state.showsPanel ? "Hide Panel" : "Show Panel", systemImage: "sidebar.right") { state.showsPanel.toggle() }
             .keyboardShortcut("i", modifiers: [.command, .option])
         Divider()
     }

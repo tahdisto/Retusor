@@ -2,24 +2,17 @@ import Edits
 import Editor
 import SwiftUI
 
-/// The histogram and, under it, the sections with everything that changes light and color.
+/// The sections with everything that changes light and color.
 struct EditTab: View {
     let state: AppState
     let model: EditorModel
     @AppStorage("openSections") private var open = "Light,Color"
 
     var body: some View {
-        VStack(spacing: 0) {
-            HistogramView(model: model)
-                .padding(EdgeInsets(top: 12, leading: 14, bottom: 10, trailing: 14))
-            Divider()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(EditSection.allCases.filter { $0 != .geometry }) { section in
-                        SectionView(section: section, model: model, isOpen: isOpen(section)) { controls(section) }
-                        Divider()
-                    }
-                }
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(EditSection.allCases.filter { $0 != .geometry }) { section in
+                Divider().padding(.horizontal, 14)
+                SectionView(section: section, model: model, isOpen: isOpen(section)) { controls(section) }
             }
         }
         .disabled(model.isReadOnly)
