@@ -1,0 +1,18 @@
+import Edits
+
+/// What's saved for one photo.
+public struct EditDocument: Codable, Equatable, Sendable {
+    /// Goes up when a file written by this version could be misread by an older one.
+    public static let currentFormat = 1
+
+    public var format = Self.currentFormat
+    /// The version of the formulas the photo was last edited with.
+    public var engine = 1
+    /// The pattern of the film's grain, chosen once per photo.
+    public var seed: UInt32
+    /// The RAW decoder the photo was edited with, so it goes on looking the same.
+    public var decoder: String?
+    public var settings = EditSettings()
+
+    public init(seed: UInt32 = .random(in: .min ... .max)) { self.seed = seed }
+}

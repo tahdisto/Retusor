@@ -1,0 +1,146 @@
+import CryptoKit
+import Edits
+import Foundation
+
+public enum PhotoID: Hashable, Sendable {
+    case file(URL)
+    /// The identifier Apple Photos knows it by.
+    case photos(String)
+}
+
+public enum LoadedEdits: Equatable, Sendable {
+    case none
+    case edits(EditDocument)
+    /// Written by a later version of the app: the photo can be looked at, not edited.
+    case newerFormat(Int)
+    /// Unreadable; kept at `backup`.
+    case damaged(backup: URL)
+}
+
+public enum SaveLocation: Equatable, Sendable {
+    case besidePhoto(URL)
+    /// The photo's folder can't be written to, or it has none.
+    case appData
+}
+
+public enum EditStoreError: Error, Equatable {
+    case newerFormat(Int)
+}
+
+/// Keeps edits in a file beside each photo, or in the app's own folder where that isn't possible. The photo itself is
+/// never touched.
+public actor EditStore {
+    private let appData: URL
+    private let files = FileManager.default
+
+    public init(appData: URL) { self.appData = appData }
+
+    public func load(_ photo: PhotoID) throws -> LoadedEdits {
+        guard let newest = copies(of: photo).first else { return .none }
+        switch read(newest) {
+        case .damaged: return .damaged(backup: (try? setAside(newest, for: photo)) ?? newest)
+        case let result: return result
+        }
+    }
+
+    /// Settings that change nothing remove the file.
+    @discardableResult public func save(_ document: EditDocument, for photo: PhotoID) throws -> SaveLocation {
+        for copy in copies(of: photo) {
+            switch read(copy) {
+            case .newerFormat(let format): throw EditStoreError.newerFormat(format)
+            case .damaged: _ = try? setAside(copy, for: photo)
+            default: break
+            }
+        }
+        let own = ownCopy(of: photo), beside = besideCopy(of: photo)
+        if document.settings.isIdentity {
+            for copy in copies(of: photo) where copy != beside { try files.removeItem(at: copy) }
+            guard let beside else { return .appData }
+            guard exists(beside) else { return .besidePhoto(beside) }
+            if (try? files.removeItem(at: beside)) != nil { return .besidePhoto(beside) }
+            // It can't be removed, so a newer copy has to say that there's nothing in it.
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        let data = try encoder.encode(document)
+        if let beside, isReadable(beside) || !exists(beside), (try? data.write(to: beside, options: .atomic)) != nil {
+            if exists(own) { try? files.removeItem(at: own) }
+            return .besidePhoto(beside)
+        }
+        try files.createDirectory(at: appData, withIntermediateDirectories: true)
+        try data.write(to: own, options: .atomic)
+        return .appData
+    }
+
+    /// Moves edits kept in the app's folder to the photo's, once that may be written to. Of two copies the newer one
+    /// stays; the other is set aside.
+    @discardableResult public func moveBesidePhoto(_ photo: PhotoID) throws -> SaveLocation {
+        guard let beside = besideCopy(of: photo) else { return .appData }
+        let own = ownCopy(of: photo)
+        guard exists(own) else { return .besidePhoto(beside) }
+        if copies(of: photo).first == beside {
+            guard (try? files.moveItem(at: own, to: backup(for: beside))) != nil else { return .appData }
+            return .besidePhoto(beside)
+        }
+        guard let data = try? Data(contentsOf: own), files.isWritableFile(atPath: beside.deletingLastPathComponent().path(percentEncoded: false)) else { return .appData }
+        if exists(beside), (try? files.moveItem(at: beside, to: backup(for: beside))) == nil { return .appData }
+        guard (try? data.write(to: beside, options: .atomic)) != nil else { return .appData }
+        try files.removeItem(at: own)
+        return .besidePhoto(beside)
+    }
+
+    // MARK: Files
+
+    private func besideCopy(of photo: PhotoID) -> URL? {
+        guard case .file(let url) = photo else { return nil }
+        return url.deletingLastPathComponent().appending(path: url.lastPathComponent + ".retusor", directoryHint: .notDirectory)
+    }
+
+    private func ownCopy(of photo: PhotoID) -> URL {
+        let identity = switch photo {
+        case .file(let url): "file " + url.standardizedFileURL.path(percentEncoded: false)
+        case .photos(let id): "photos " + id
+        }
+        let name = SHA256.hash(data: Data(identity.utf8)).map { String(format: "%02x", $0) }.joined()
+        return appData.appending(path: name + ".retusor", directoryHint: .notDirectory)
+    }
+
+    /// Those that can be read, the newest first.
+    private func copies(of photo: PhotoID) -> [URL] {
+        func date(_ url: URL) -> Date {
+            (try? files.attributesOfItem(atPath: url.path(percentEncoded: false))[.modificationDate] as? Date) ?? .distantPast
+        }
+        return [besideCopy(of: photo), ownCopy(of: photo)].compactMap(\.self).filter(isReadable).sorted { date($0) > date($1) }
+    }
+
+    private func exists(_ url: URL) -> Bool { files.fileExists(atPath: url.path(percentEncoded: false)) }
+
+    /// A file in a folder that isn't open to the app is as good as absent.
+    private func isReadable(_ url: URL) -> Bool { files.isReadableFile(atPath: url.path(percentEncoded: false)) }
+
+    private func read(_ url: URL) -> LoadedEdits {
+        struct Header: Decodable { var format: Int }
+        guard let data = try? Data(contentsOf: url) else { return .none }
+        let decoder = JSONDecoder()
+        guard let header = try? decoder.decode(Header.self, from: data) else { return .damaged(backup: url) }
+        guard header.format <= EditDocument.currentFormat else { return .newerFormat(header.format) }
+        guard var document = try? decoder.decode(EditDocument.self, from: data) else { return .damaged(backup: url) }
+        document.settings = document.settings.normalized()
+        return .edits(document)
+    }
+
+    /// Renames a file so that a new one doesn't replace it.
+    private func setAside(_ url: URL, for photo: PhotoID) throws -> URL {
+        let place = backup(for: url)
+        try files.moveItem(at: url, to: place)
+        return place
+    }
+
+    private func backup(for url: URL) -> URL {
+        let first = url.appendingPathExtension("bak")
+        guard exists(first) else { return first }
+        var number = 2
+        while exists(url.appendingPathExtension("\(number).bak")) { number += 1 }
+        return url.appendingPathExtension("\(number).bak")
+    }
+}

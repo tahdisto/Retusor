@@ -1,0 +1,150 @@
+import Edits
+import Foundation
+import Testing
+@testable import Library
+
+@Suite struct EditStoreTests {
+    private let files = FileManager.default
+    private let folder: URL
+    private let appData: URL
+    private let photo: URL
+    private let store: EditStore
+    private var sidecar: URL { folder.appending(path: "IMG_0001.HEIC.retusor") }
+    private var backup: URL { folder.appending(path: "IMG_0001.HEIC.retusor.bak") }
+
+    init() throws {
+        let root = files.temporaryDirectory.appending(path: "RetusorTests-\(UUID().uuidString)", directoryHint: .isDirectory)
+        folder = root.appending(path: "Photos", directoryHint: .isDirectory)
+        appData = root.appending(path: "App", directoryHint: .isDirectory)
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        photo = folder.appending(path: "IMG_0001.HEIC")
+        try Data("the photo".utf8).write(to: photo)
+        store = EditStore(appData: appData)
+    }
+
+    private func document(exposure: Double) -> EditDocument {
+        var document = EditDocument(seed: 7)
+        document.settings.light.exposure = exposure
+        return document
+    }
+
+    private func contents(_ url: URL) throws -> [String] { try files.contentsOfDirectory(atPath: url.path(percentEncoded: false)).sorted() }
+
+    @Test func sidecarNameKeepsTheExtension() async throws {
+        #expect(try await store.save(document(exposure: 1), for: .file(photo)) == .besidePhoto(sidecar))
+        #expect(try contents(folder) == ["IMG_0001.HEIC", "IMG_0001.HEIC.retusor"])
+    }
+
+    @Test func savesLoadsAndRemovesOnReset() async throws {
+        let date = try files.attributesOfItem(atPath: photo.path(percentEncoded: false))[.modificationDate] as? Date
+        #expect(try await store.load(.file(photo)) == .none)
+        var edited = document(exposure: 1.25)
+        edited.decoder = "8.dng"
+        edited.settings.geometry.angle = -3
+        try await store.save(edited, for: .file(photo))
+        #expect(try await store.load(.file(photo)) == .edits(edited))
+        #expect(try await EditStore(appData: appData).load(.file(photo)) == .edits(edited))
+
+        try await store.save(EditDocument(seed: 7), for: .file(photo))
+        #expect(try contents(folder) == ["IMG_0001.HEIC"])
+        #expect(try await store.load(.file(photo)) == .none)
+        #expect(try Data(contentsOf: photo) == Data("the photo".utf8))
+        #expect(try files.attributesOfItem(atPath: photo.path(percentEncoded: false))[.modificationDate] as? Date == date)
+    }
+
+    @Test func valuesOutOfRangeAreBroughtBack() async throws {
+        try JSONEncoder().encode(document(exposure: 900)).write(to: sidecar)
+        guard case .edits(let document) = try await store.load(.file(photo)) else { Issue.record("not loaded"); return }
+        #expect(document.settings == document.settings.normalized() && document.settings.light.exposure < 100)
+    }
+
+    @Test func damagedFileIsKept() async throws {
+        try Data("{".utf8).write(to: sidecar)
+        #expect(try await store.load(.file(photo)) == .damaged(backup: backup))
+        #expect(try Data(contentsOf: backup) == Data("{".utf8) && !files.fileExists(atPath: sidecar.path(percentEncoded: false)))
+        try Data("}".utf8).write(to: sidecar)
+        let second = folder.appending(path: "IMG_0001.HEIC.retusor.2.bak")
+        #expect(try await store.load(.file(photo)) == .damaged(backup: second))
+        #expect(try Data(contentsOf: backup) == Data("{".utf8) && Data(contentsOf: second) == Data("}".utf8))
+    }
+
+    @Test func newerFormatIsNotOverwritten() async throws {
+        let newer = Data(#"{"format":2,"something":"else"}"#.utf8)
+        try newer.write(to: sidecar)
+        #expect(try await store.load(.file(photo)) == .newerFormat(2))
+        await #expect(throws: EditStoreError.newerFormat(2)) { try await store.save(document(exposure: 1), for: .file(photo)) }
+        await #expect(throws: EditStoreError.newerFormat(2)) { try await store.save(EditDocument(seed: 1), for: .file(photo)) }
+        #expect(try Data(contentsOf: sidecar) == newer)
+    }
+
+    @Test func readOnlyFolderFallsBackToAppData() async throws {
+        func allow(_ mode: Int) throws { try files.setAttributes([.posixPermissions: mode], ofItemAtPath: folder.path(percentEncoded: false)) }
+        try allow(0o555)
+        defer { try? allow(0o755) }
+        let edited = document(exposure: 0.5)
+        #expect(try await store.save(edited, for: .file(photo)) == .appData)
+        #expect(try await store.load(.file(photo)) == .edits(edited))
+        #expect(try await store.moveBesidePhoto(.file(photo)) == .appData)
+        try allow(0o755)
+        #expect(try await store.moveBesidePhoto(.file(photo)) == .besidePhoto(sidecar))
+        #expect(try contents(folder) == ["IMG_0001.HEIC", "IMG_0001.HEIC.retusor"] && contents(appData).isEmpty)
+        #expect(try await store.load(.file(photo)) == .edits(edited))
+    }
+
+    @Test func resetSticksInAReadOnlyFolder() async throws {
+        try await store.save(document(exposure: 1), for: .file(photo))
+        try files.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path(percentEncoded: false))
+        defer { try? files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path(percentEncoded: false)) }
+        let reset = EditDocument(seed: 7)
+        #expect(try await store.save(reset, for: .file(photo)) == .appData)
+        #expect(try await store.load(.file(photo)) == .edits(reset))
+    }
+
+    @Test func theNewerOfTwoCopiesWins() async throws {
+        let older = document(exposure: 1), newer = document(exposure: 2)
+        try await store.save(older, for: .file(photo))
+        try files.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path(percentEncoded: false))
+        try await store.save(newer, for: .file(photo))
+        try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path(percentEncoded: false))
+        #expect(try await store.load(.file(photo)) == .edits(newer))
+        try await store.moveBesidePhoto(.file(photo))
+        #expect(try await store.load(.file(photo)) == .edits(newer))
+        // The other one isn't thrown away.
+        #expect(try JSONDecoder().decode(EditDocument.self, from: Data(contentsOf: backup)) == older)
+    }
+
+    @Test func aFileThatMayNotBeReadIsLeftAlone() async throws {
+        let first = document(exposure: 1), second = document(exposure: 2)
+        try await store.save(first, for: .file(photo))
+        try files.setAttributes([.posixPermissions: 0o000], ofItemAtPath: sidecar.path(percentEncoded: false))
+        #expect(try await store.load(.file(photo)) == .none)
+        #expect(try await store.save(second, for: .file(photo)) == .appData)
+        #expect(try await store.load(.file(photo)) == .edits(second))
+        try files.setAttributes([.posixPermissions: 0o644], ofItemAtPath: sidecar.path(percentEncoded: false))
+        #expect(try JSONDecoder().decode(EditDocument.self, from: Data(contentsOf: sidecar)) == first)
+    }
+
+    @Test func folderRemovedWhileEditing() async throws {
+        try files.removeItem(at: folder)
+        let edited = document(exposure: -1)
+        #expect(try await store.save(edited, for: .file(photo)) == .appData)
+        #expect(try await store.load(.file(photo)) == .edits(edited))
+    }
+
+    @Test func photosWithTheSameNameDontShareEdits() async throws {
+        try files.removeItem(at: folder)
+        let other = folder.deletingLastPathComponent().appending(path: "Other/IMG_0001.HEIC")
+        try await store.save(document(exposure: 1), for: .file(photo))
+        #expect(try await store.load(.file(other)) == .none)
+    }
+
+    @Test func photosEditsLiveInAppData() async throws {
+        let edited = document(exposure: 2), id = PhotoID.photos("A/L0/001")
+        #expect(try await store.save(edited, for: id) == .appData)
+        #expect(try await store.load(id) == .edits(edited))
+        #expect(try await store.load(.photos("A_L0_001")) == .none)
+        #expect(try contents(appData).count == 1)
+        try await store.save(EditDocument(seed: 1), for: id)
+        #expect(try contents(appData).isEmpty)
+    }
+}
