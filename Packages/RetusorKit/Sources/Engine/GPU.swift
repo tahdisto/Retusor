@@ -45,6 +45,11 @@ final class GPU {
         return pipeline
     }
 
+    func buffer<Value>(_ values: [Value]) throws -> MTLBuffer {
+        guard let buffer = values.withUnsafeBytes({ device.makeBuffer(bytes: $0.baseAddress!, length: $0.count) }) else { throw EngineError.allocation }
+        return buffer
+    }
+
     /// Runs `name` once for each pixel of `size`. `textures` are bound in order, nil ones left out.
     func run<Uniforms>(_ name: String, on encoder: MTLComputeCommandEncoder, textures: [MTLTexture?], buffers: [MTLBuffer] = [],
                        uniforms: Uniforms, size: (width: Int, height: Int)) throws {

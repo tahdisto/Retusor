@@ -32,7 +32,7 @@ struct DevelopStage: RenderStage {
         let half = 0.82 * gray / (0.18 - gray / end)
         let encoding: UInt32 = switch plan.source.encoding { case .display: 0; case .sceneNeutral: 1; case .sceneApple: 2 }
         let uniforms = Uniforms(white: Float(white), encoding: encoding, steepness: Float(steepness), half: Float(half), top: Float(1 + half / end))
-        guard let table = ToneCurves.apple.withUnsafeBytes({ gpu.device.makeBuffer(bytes: $0.baseAddress!, length: $0.count) }) else { throw EngineError.allocation }
+        let table = try gpu.buffer(ToneCurves.apple)
         let color = try gpu.pool.texture(grid.width, grid.height)
         try gpu.run("develop", on: encoder, textures: [input.color.texture, color.texture], buffers: [table], uniforms: uniforms, size: (grid.width, grid.height))
         return StageImage(color: color, surroundings: nil, grid: grid)

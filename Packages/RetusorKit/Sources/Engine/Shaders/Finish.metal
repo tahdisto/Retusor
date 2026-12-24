@@ -1,0 +1,36 @@
+#include "Common.h"
+
+struct FinishUniforms {
+    /// OKLab a and b to add, and how much lighter, for shadows, midtones and highlights.
+    float4 wheels[3];
+    /// The power that moves the border between shadows and highlights.
+    float balance;
+    uint hasCurve;
+    uint hasGrading;
+};
+
+static float3 encoded(float3 x) { return select(1.055 * pow(max(x, 0.0), 1 / 2.4) - 0.055, x * 12.92, x <= 0.0031308); }
+static float3 decoded(float3 x) { return select(pow((max(x, 0.0) + 0.055) / 1.055, 2.4), x / 12.92, x <= 0.04045); }
+
+kernel void finish(texture2d<float, access::read> source [[texture(0)]], texture2d<float, access::write> target [[texture(1)]],
+                   constant FinishUniforms &u [[buffer(0)]], constant float4 *table [[buffer(1)]], uint2 position [[thread_position_in_grid]]) {
+    float4 pixel = source.read(position);
+    float3 color = saturate(pixel.rgb);
+    if (u.hasCurve) {
+        float3 place = saturate(encoded(color)) * 1023;
+        int3 low = min(int3(place), 1022);
+        float3 from = float3(table[low.x].r, table[low.y].g, table[low.z].b), to = float3(table[low.x + 1].r, table[low.y + 1].g, table[low.z + 1].b);
+        color = decoded(mix(from, to, place - float3(low)));
+    }
+    if (u.hasGrading) {
+        float3 lab = oklab(color);
+        float tone = pow(saturate(lab.x), u.balance);
+        float shadows = 1 - smoothstep(0.0, 0.6, tone), highlights = smoothstep(0.4, 1.0, tone);
+        float4 change = u.wheels[0] * shadows + u.wheels[1] * max(0.0, 1 - shadows - highlights) + u.wheels[2] * highlights;
+        // Black has no color to take.
+        lab.yz += change.xy * smoothstep(0.0, 0.15, lab.x);
+        lab.x *= 1 + change.z;
+        color = saturate(fromOklab(lab));
+    }
+    target.write(float4(color, pixel.a), position);
+}
