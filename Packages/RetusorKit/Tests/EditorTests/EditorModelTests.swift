@@ -197,6 +197,22 @@ import UniformTypeIdentifiers
         #expect(model.hiddenSections.isEmpty)
     }
 
+    @Test func peekingTakesOverTheClippingMarks() async throws {
+        #expect(model.overlay == nil)
+        model.showsClippedShadows = true
+        #expect(model.overlay == .clipping(highlights: false, shadows: true))
+        model.showsClippedHighlights = true
+        model.peek = .sharpenMask
+        #expect(model.overlay == .sharpenMask)
+        model.peek = nil
+        #expect(model.overlay == .clipping(highlights: true, shadows: true))
+        let white = try photo("white.png", gray: 1)
+        await model.open(white, as: .file(white))
+        await model.settle()
+        let marked = try #require(model.frame).read()[100, 100]
+        #expect(model.overlay == .clipping(highlights: true, shadows: true) && marked.x > marked.z + 0.3)
+    }
+
     @Test func failuresAreSaidInWords() async throws {
         let text = folder.appending(path: "text.heic"), good = try photo("a.png")
         try Data("text".utf8).write(to: text)

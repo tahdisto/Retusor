@@ -35,7 +35,14 @@ import Observation
     /// In the screen's own pixels.
     public var canvasSize = PixelSize(width: 0, height: 0) { didSet { if canvasSize != oldValue { refresh() } } }
     public var showsOriginal = false { didSet { if showsOriginal != oldValue { refresh() } } }
-    public var overlay: Overlay? { didSet { if overlay != oldValue { refresh() } } }
+    /// Marks what's too bright or too dark to keep its detail.
+    public var showsClippedHighlights = false { didSet { if showsClippedHighlights != oldValue { refresh() } } }
+    public var showsClippedShadows = false { didSet { if showsClippedShadows != oldValue { refresh() } } }
+    /// Takes the place of those marks while a slider is dragged with ⌥ held.
+    public var peek: Overlay? { didSet { if peek != oldValue { refresh() } } }
+    var overlay: Overlay? {
+        peek ?? (showsClippedHighlights || showsClippedShadows ? .clipping(highlights: showsClippedHighlights, shadows: showsClippedShadows) : nil)
+    }
     /// Shows what the crop cuts off as well.
     public var showsWholeFrame = false { didSet { if showsWholeFrame != oldValue { viewport = Viewport(); refresh() } } }
     /// Sections left out of the picture on the canvas. Files are written with them.
@@ -131,7 +138,7 @@ import Observation
         (isReadOnly, isDirty, isDragging, drafts) = (false, false, false, false)
         hiddenSections = []
         viewport = Viewport()
-        overlay = nil
+        peek = nil
         settingsVersion += 1
         phase = .empty
     }

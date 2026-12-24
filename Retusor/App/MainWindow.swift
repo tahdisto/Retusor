@@ -86,7 +86,10 @@ struct SidePanel: View {
             .labelsHidden()
             .padding(12)
             Divider()
-            Spacer()
+            switch state.tab {
+            case .edit: EditTab(state: state, model: model)
+            case .crop: Spacer()
+            }
         }
         .background(Appearance.panel)
     }

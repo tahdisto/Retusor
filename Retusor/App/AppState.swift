@@ -17,7 +17,9 @@ enum PanelTab: String, CaseIterable, Identifiable {
     static let shared = AppState()
 
     let model: EditorModel
-    var tab = PanelTab.edit
+    var tab = PanelTab.edit { didSet { picksWhite = false } }
+    /// The next click on the photo picks what should be gray.
+    var picksWhite = false
     var showsPanel = true
     var photoOnly = false
     var picksFromPhotos = false
@@ -115,11 +117,21 @@ enum PanelTab: String, CaseIterable, Identifiable {
         case .crop:
             if isDown { tab = tab == .crop ? .edit : .crop }
         case .cancel:
-            guard photoOnly else { return false }
-            if isDown { photoOnly = false }
+            guard picksWhite || photoOnly else { return false }
+            if isDown { if picksWhite { picksWhite = false } else { photoOnly = false } }
         case .finish, .hand:
             return false
         }
+        return true
+    }
+
+    /// A click on the photo at a place of the canvas, in the screen's own pixels. Whether it was for a tool.
+    func click(_ place: CGPoint) -> Bool {
+        guard picksWhite, model.phase == .ready else { return false }
+        let point = model.viewport.outputPoint(place, canvas: model.canvasSize, output: model.pictureSize), size = model.pictureSize
+        guard point.x >= 0, point.y >= 0, point.x < Double(size.width), point.y < Double(size.height) else { return true }
+        picksWhite = false
+        Task { await model.pickWhite(at: point) }
         return true
     }
 

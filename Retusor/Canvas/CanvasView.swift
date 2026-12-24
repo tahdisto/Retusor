@@ -176,6 +176,7 @@ final class CanvasView: NSView, CALayerDelegate {
 
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
+        if !isHandHeld, state.click(place(event)) { return }
         if event.clickCount == 2 { toggleZoom(at: place(event)) }
     }
 
@@ -190,6 +191,10 @@ final class CanvasView: NSView, CALayerDelegate {
     }
 
     override func resetCursorRects() {
-        if isHandHeld { addCursorRect(bounds, cursor: .openHand) }
+        if isHandHeld {
+            addCursorRect(bounds, cursor: .openHand)
+        } else if state.picksWhite {
+            addCursorRect(bounds, cursor: .crosshair)
+        }
     }
 }

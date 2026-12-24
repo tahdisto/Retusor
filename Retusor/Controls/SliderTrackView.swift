@@ -1,0 +1,99 @@
+import AppKit
+import Editor
+import SwiftUI
+
+/// The app's slider: a slim track and a narrow upright knob that marks the value like a fader, rather than the
+/// system's wide glass knob, which hides a color track's colors under it. A press on the track puts the knob under the
+/// pointer and drags from there; a press on the knob drags it from where it is.
+struct SliderTrackView: View {
+    let fraction: Double
+    /// Where the bar starts, for a value that goes both ways from its default. Nil for one that starts at the end.
+    var origin: Double?
+    /// Paint the whole track as a gradient in place of the filled bar.
+    let colors: [Color]?
+    let onBegin: () -> Void
+    let onChange: (Double) -> Void
+    let onEnd: () -> Void
+    /// A double click on the knob.
+    let onReset: () -> Void
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var grab: CGFloat?
+    @State private var resetting = false
+    @State private var lastKnobPress: Date?
+
+    /// Solid while it rests; held, it turns to Liquid Glass and grows a little, as the system's knob does, so the
+    /// track shows through it. A soft shadow, not an outline, keeps it apart from a light track.
+    private var knob: some View {
+        let shape = RoundedRectangle(cornerRadius: SliderGeometry.knobSize.width / 2, style: .continuous)
+        return Group {
+            if grab != nil {
+                shape.fill(.clear).glassEffect(.clear, in: shape)
+            } else {
+                shape.fill(Color(white: 0.92))
+                    .shadow(color: .black.opacity(0.35), radius: 1, y: 0.5)
+            }
+        }
+        .frame(width: SliderGeometry.knobSize.width, height: SliderGeometry.knobSize.height)
+        .scaleEffect(grab != nil ? 1.25 : 1)
+        .animation(.easeOut(duration: 0.15), value: grab != nil)
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            let width = proxy.size.width
+            let center = SliderGeometry.knobCenter(fraction: fraction, width: width)
+            let thickness = colors == nil ? SliderGeometry.plainTrack : SliderGeometry.colorTrack
+            ZStack(alignment: .leading) {
+                if let colors, colors.count >= 2 {
+                    Capsule().fill(LinearGradient(colors: colors, startPoint: .leading, endPoint: .trailing))
+                        // In Light, an edge, so a track running to white doesn't fade into the panel.
+                        .overlay { if colorScheme == .light { Capsule().strokeBorder(.black.opacity(0.14), lineWidth: 0.5) } }
+                        .frame(height: thickness)
+                } else {
+                    Capsule().fill(Appearance.ink.opacity(0.14))
+                        .frame(height: thickness)
+                    if let origin {
+                        let start = SliderGeometry.knobCenter(fraction: origin, width: width)
+                        Capsule().fill(Color.accentColor).frame(width: abs(center - start), height: thickness).offset(x: min(center, start))
+                    } else {
+                        Capsule().fill(Color.accentColor).frame(width: SliderGeometry.fillWidth(fraction: fraction, width: width), height: thickness)
+                    }
+                }
+                knob
+                    .offset(x: center - SliderGeometry.knobSize.width / 2)
+            }
+            .frame(width: width, height: proxy.size.height)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0).onChanged { drag in
+                guard isEnabled else { return }
+                if grab == nil {
+                    // On the knob, it drags from where it is; on the track, it jumps under the pointer first.
+                    let onKnob = abs(drag.startLocation.x - center) <= SliderGeometry.knobSize.width / 2 + 3
+                    if onKnob, let last = lastKnobPress, Date().timeIntervalSince(last) < NSEvent.doubleClickInterval {
+                        lastKnobPress = nil
+                        resetting = true
+                        grab = 0
+                        onReset()
+                        return
+                    }
+                    lastKnobPress = onKnob ? Date() : nil
+                    grab = onKnob ? drag.startLocation.x - center : 0
+                    onBegin()
+                }
+                guard !resetting, let grab else { return }
+                onChange(SliderGeometry.fraction(atX: drag.location.x - grab, width: width))
+            }.onEnded { _ in
+                if !resetting { onEnd() }
+                resetting = false
+                grab = nil
+            })
+        }
+        .frame(minWidth: 40, maxWidth: .infinity)
+        .frame(height: 22)
+        // Its own arrow, so a cursor left behind by something else (a label's left-right scrub cursor) doesn't stay.
+        .pointerStyle(.default)
+        .opacity(isEnabled ? 1 : 0.45)
+        .accessibilityElement()
+    }
+}
