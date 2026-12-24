@@ -1,0 +1,49 @@
+/// One photo's undo and redo, for as long as it's open. A drag, however many values it passes through, is one step.
+public struct EditHistory: Sendable {
+    public private(set) var current: EditSettings
+    private var past: [EditSettings] = []
+    private var future: [EditSettings] = []
+    private var dragStart: EditSettings?
+
+    public init(_ settings: EditSettings) { current = settings }
+
+    public var canUndo: Bool { !past.isEmpty || (dragStart != nil && dragStart != current) }
+    public var canRedo: Bool { !future.isEmpty }
+
+    public mutating func begin() {
+        if dragStart == nil { dragStart = current }
+    }
+
+    public mutating func update(_ settings: EditSettings) {
+        guard settings != current else { return }
+        if dragStart == nil { remember(current) }
+        current = settings
+    }
+
+    public mutating func end() {
+        guard let start = dragStart else { return }
+        dragStart = nil
+        if start != current { remember(start) }
+    }
+
+    @discardableResult public mutating func undo() -> Bool {
+        end()
+        guard let last = past.popLast() else { return false }
+        future.append(current)
+        current = last
+        return true
+    }
+
+    @discardableResult public mutating func redo() -> Bool {
+        end()
+        guard let next = future.popLast() else { return false }
+        past.append(current)
+        current = next
+        return true
+    }
+
+    private mutating func remember(_ settings: EditSettings) {
+        past.append(settings)
+        future.removeAll()
+    }
+}

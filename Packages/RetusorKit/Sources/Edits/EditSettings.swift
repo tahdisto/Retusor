@@ -1,0 +1,73 @@
+import Foundation
+
+/// Everything done to a photo. The defaults leave it as it was taken.
+public struct EditSettings: Hashable, Sendable {
+    public var light = LightSettings()
+    public var color = ColorSettings()
+    public var curve = CurveSettings()
+    public var mixer = MixerSettings()
+    public var grading = GradingSettings()
+    public var effects = EffectsSettings()
+    public var detail = DetailSettings()
+    public var optics = OpticsSettings()
+    public var geometry = GeometrySettings()
+
+    public init() {}
+
+    public var isIdentity: Bool { self == Self() }
+
+    /// The settings with every value inside its range, as they may be read from a file someone else wrote.
+    public func normalized() -> Self {
+        var result = self
+        result.light = light.normalized()
+        result.color = color.normalized()
+        result.curve = curve.normalized()
+        result.mixer = mixer.normalized()
+        result.grading = grading.normalized()
+        result.effects = effects.normalized()
+        result.detail = detail.normalized()
+        result.optics = optics.normalized()
+        result.geometry = geometry.normalized()
+        return result
+    }
+}
+
+/// Only groups that differ from the defaults are written, and each of those whole: a later change of defaults
+/// doesn't change a photo edited before it.
+extension EditSettings: Codable {
+    private enum Key: String, CodingKey {
+        case light, color, curve, mixer, grading, effects, detail, optics, geometry
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: Key.self)
+        func group<Group: SettingGroup>(_ key: Key) throws -> Group {
+            try values.decodeIfPresent(Group.self, forKey: key) ?? Group()
+        }
+        light = try group(.light)
+        color = try group(.color)
+        curve = try group(.curve)
+        mixer = try group(.mixer)
+        grading = try group(.grading)
+        effects = try group(.effects)
+        detail = try group(.detail)
+        optics = try group(.optics)
+        geometry = try group(.geometry)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var values = encoder.container(keyedBy: Key.self)
+        func write<Group: SettingGroup>(_ group: Group, _ key: Key) throws {
+            if group != Group() { try values.encode(group, forKey: key) }
+        }
+        try write(light, .light)
+        try write(color, .color)
+        try write(curve, .curve)
+        try write(mixer, .mixer)
+        try write(grading, .grading)
+        try write(effects, .effects)
+        try write(detail, .detail)
+        try write(optics, .optics)
+        try write(geometry, .geometry)
+    }
+}

@@ -1,0 +1,56 @@
+import Foundation
+import Testing
+@testable import Edits
+
+@Suite struct EditSettingsTests {
+    @Test func encodesOnlyChangedGroupsButInFull() throws {
+        var settings = EditSettings()
+        settings.light.exposure = 1
+        let data = try JSONEncoder().encode(settings)
+        let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(Set(json.keys) == ["light"])
+        #expect((json["light"] as? [String: Any])?.count == 6)
+        #expect(try JSONDecoder().decode(EditSettings.self, from: data) == settings)
+    }
+
+    @Test func everyGroupSurvivesSaving() throws {
+        var settings = EditSettings()
+        settings.color.whiteBalance = .kelvin(temperature: 4300, tint: 12)
+        settings.curve.rgb = [CurvePoint(x: 0, y: 0), CurvePoint(x: 0.4, y: 0.6), CurvePoint(x: 1, y: 1)]
+        settings.mixer.hue[3] = 25
+        settings.grading.shadows.hue = 210
+        settings.effects.clarity = -30
+        settings.detail.sharpenAmount = 140
+        settings.optics.lensProfile = false
+        settings.geometry.angle = 2.5
+        let data = try JSONEncoder().encode(settings)
+        #expect(try JSONDecoder().decode(EditSettings.self, from: data) == settings)
+    }
+
+    @Test func normalizedClampsAndRepairs() {
+        var settings = EditSettings()
+        settings.light.exposure = 99
+        settings.light.contrast = .nan
+        settings.mixer.hue = [1]
+        settings.detail.sharpenRadius = .infinity
+        settings.color.whiteBalance = .kelvin(temperature: 100, tint: .nan)
+        settings.optics.purpleHueLow = 320
+        settings.optics.purpleHueHigh = 280
+        let normal = settings.normalized()
+        #expect(normal.light.exposure == 5)
+        #expect(normal.light.contrast == 0)
+        #expect(normal.mixer.hue == [1, 0, 0, 0, 0, 0, 0, 0])
+        #expect(normal.detail.sharpenRadius == 10)
+        #expect(normal.color.whiteBalance == .kelvin(temperature: 2000, tint: 0))
+        #expect(normal.optics.purpleHueLow == 280 && normal.optics.purpleHueHigh == 320)
+    }
+
+    @Test func aRadiusWithoutAnAmountAdjustsNothing() {
+        var settings = EditSettings()
+        settings.detail.sharpenRadius = 60
+        settings.effects.vignetteMidpoint = 20
+        settings.optics.purpleHueLow = 200
+        #expect(!settings.isIdentity)
+        #expect(!settings.detail.adjusts && !settings.effects.adjusts && !settings.optics.adjusts)
+    }
+}
