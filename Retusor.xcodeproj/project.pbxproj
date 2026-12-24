@@ -1,0 +1,262 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		5E70DBA892997598A7568196 /* RetusorKit in Frameworks */ = {isa = PBXBuildFile; productRef = 5E70F6C433ACAC2A27CC06A0 /* RetusorKit */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		5E707D1043473D55BFA90E85 /* Retusor.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Retusor.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		5E70F2E149BF5CEAD8527DBD /* Config */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Config; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		5E70F27FEDE2220BCD326AEE /* Retusor */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = Retusor;
+			sourceTree = "<group>";
+		};
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		5E70CEF439E78636CDAB99CD /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				5E70DBA892997598A7568196 /* RetusorKit in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		5E70B28B7AF69320201D1CF2 = {
+			isa = PBXGroup;
+			children = (
+				5E70F27FEDE2220BCD326AEE /* Retusor */,
+				5E70F2E149BF5CEAD8527DBD /* Config */,
+				5E70FBDC4F23F93125BBEEAE /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		5E70FBDC4F23F93125BBEEAE /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				5E707D1043473D55BFA90E85 /* Retusor.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		5E700E8A3AD980EC17985601 /* Retusor */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 5E705E2CBFA6F18DC7D34B57 /* Build configuration list for PBXNativeTarget "Retusor" */;
+			buildPhases = (
+				5E70BCE16DD0260827ECF338 /* Sources */,
+				5E70CEF439E78636CDAB99CD /* Frameworks */,
+				5E70DEE1EBCD105D3D47ADF4 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				5E70F27FEDE2220BCD326AEE /* Retusor */,
+			);
+			name = Retusor;
+			packageProductDependencies = (
+				5E70F6C433ACAC2A27CC06A0 /* RetusorKit */,
+			);
+			productName = Retusor;
+			productReference = 5E707D1043473D55BFA90E85 /* Retusor.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		5E7098F54143AB4E86B28C3A /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastUpgradeCheck = 2730;
+			};
+			buildConfigurationList = 5E70F437CB078ACC7C6D7987 /* Build configuration list for PBXProject "Retusor" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = 5E70B28B7AF69320201D1CF2;
+			packageReferences = (
+				5E704FF15B936B8851E2CAA5 /* XCLocalSwiftPackageReference "Packages/RetusorKit" */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 5E70FBDC4F23F93125BBEEAE /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				5E700E8A3AD980EC17985601 /* Retusor */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		5E70DEE1EBCD105D3D47ADF4 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		5E70BCE16DD0260827ECF338 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		5E70E9EFE2AEA5AD46614D39 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ARCHS = arm64;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				DEAD_CODE_STRIPPING = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_NO_COMMON_BLOCKS = YES;
+				MACOSX_DEPLOYMENT_TARGET = 27.0;
+				SDKROOT = macosx;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_TESTABILITY = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				ONLY_ACTIVE_ARCH = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		5E705498D9B96ED2832E04A9 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ARCHS = arm64;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				DEAD_CODE_STRIPPING = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_NO_COMMON_BLOCKS = YES;
+				MACOSX_DEPLOYMENT_TARGET = 27.0;
+				SDKROOT = macosx;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				SWIFT_COMPILATION_MODE = wholemodule;
+			};
+			name = Release;
+		};
+		5E70C156A3B8932142E34584 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = Config/Retusor.entitlements;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Config/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Retușor";
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.photography";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = local.retusor.app;
+				PRODUCT_NAME = Retusor;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		5E70D9E83874D260F2F10D48 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = Config/Retusor.entitlements;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Config/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Retușor";
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.photography";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = local.retusor.app;
+				PRODUCT_NAME = Retusor;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		5E70F437CB078ACC7C6D7987 /* Build configuration list for PBXProject "Retusor" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				5E70E9EFE2AEA5AD46614D39 /* Debug */,
+				5E705498D9B96ED2832E04A9 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		5E705E2CBFA6F18DC7D34B57 /* Build configuration list for PBXNativeTarget "Retusor" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				5E70C156A3B8932142E34584 /* Debug */,
+				5E70D9E83874D260F2F10D48 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		5E704FF15B936B8851E2CAA5 /* XCLocalSwiftPackageReference "Packages/RetusorKit" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/RetusorKit;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		5E70F6C433ACAC2A27CC06A0 /* RetusorKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = RetusorKit;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 5E7098F54143AB4E86B28C3A /* Project object */;
+}
