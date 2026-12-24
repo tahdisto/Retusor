@@ -1,15 +1,16 @@
 # Notes for AI agents
 
-Compositor is a macOS image editor for compositing and photo work, written in Swift (SwiftUI and AppKit, with some C for pixel work).
+Retușor is a macOS photo editor written in Swift (SwiftUI and AppKit) and Metal. The name on screen is `Retușor`; in
+code, paths and identifiers it is `Retusor`.
 
-## Designing or editing a Compositor project
-
-If you've been asked to make or change an image in a `.comp` project, you don't need the app's source code. Read [docs/writing-comp-files.md](docs/writing-comp-files.md): it covers the file format, the rules that make a project load, and how to write it safely while it's open, so the person can watch the canvas update as you work.
-
-## Working on the app itself
-
-- Build: open `Compositor.xcodeproj` and run the **Compositor** scheme, or `xcodebuild -project Compositor.xcodeproj -scheme Compositor -destination 'platform=macOS' build`.
-- Tests: the `CompositorTests` target (`xcodebuild ... test -only-testing:CompositorTests`). CI runs these on every push.
+- Design: [docs/superpowers/specs](docs/superpowers/specs). Plans: [docs/superpowers/plans](docs/superpowers/plans).
+- Build: `xcodebuild -project Retusor.xcodeproj -scheme Retusor -destination 'platform=macOS' -derivedDataPath build build`.
+- Tests: `swift test --package-path Packages/RetusorKit`. Logic belongs in the package, where it is tested without a
+  window; the app target holds views only.
+- Module boundaries: `Edits` knows no Metal, `Engine` knows no files, `Decode` turns files into `SourceImage`,
+  `Library` and `Export` know no interface.
+- Pixels are linear Rec.2020 in 16-bit floats from decoding to the screen. Highlights brighter than white are kept.
+- The original photo is never written to. Tests use synthetic images in temporary folders.
 - Match the surrounding code: its naming, its comment style and density.
-- American spelling in code, comments and UI ("color", not "colour").
-- The project file format is described in [docs/project-format.md](docs/project-format.md). A change to what's saved means a format version bump there and in `ProjectManifest.current`.
+- American spelling in code, comments and UI ("color", not "colour"). The interface is in English only.
+- A change to what the `.retusor` file holds means a new `EditDocument.currentFormat`.
