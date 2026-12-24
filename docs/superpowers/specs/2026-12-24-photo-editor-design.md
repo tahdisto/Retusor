@@ -1,104 +1,104 @@
-# Retușor: фоторедактор с эмуляцией плёнки
+# Retușor: a photo editor with film emulation
 
-Дата: 2026-12-24
-Статус: утверждена пользователем 2026-12-24
+Date: 2026-12-24
+Status: approved by the user on 2026-12-24
 
-Пометки в тексте: **[решил пользователь]** — выбор сделан в разговоре; **[моё решение]** — предложено мной, можно поменять до начала работ. Всё без пометки следует из этих решений.
+Markers in the text: **[user's decision]** — the choice was made in conversation; **[my decision]** — proposed by me, can be changed before work starts. Everything without a marker follows from these decisions.
 
-## 1. Зачем
+## 1. Why
 
-Нужен быстрый нативный фоторедактор под macOS для личного использования: аналог Lightroom по задаче и Photomator по ощущениям, с отдельным инструментом «Плёнка». Инструмент должен моделировать прохождение света через негатив и печать на фотобумагу, а не накладывать готовый цветовой фильтр. Ориентир по устройству — Dehancer.
+We need a fast native photo editor for macOS for personal use: an analog of Lightroom in purpose and of Photomator in feel, with a separate "Film" tool. The tool must model the passage of light through a negative and printing on photographic paper, not apply a ready-made color filter. The reference for how it works is Dehancer.
 
-Снимки делаются на iPhone 16 Pro или iPhone 17, в основном в HEIC. JPEG, PNG и RAW с iPhone поддерживаются полностью, Live Photo встречаются редко, но тоже поддерживаются **[решил пользователь]**. Отдельной камеры нет.
+Photos are taken on an iPhone 16 Pro or iPhone 17, mostly in HEIC. JPEG, PNG and RAW from iPhone are fully supported, Live Photos are rare but also supported **[user's decision]**. There is no separate camera.
 
-За основу берётся форк `tahdisto/Compositor` (аналог Photoshop, MIT). Из него остаётся только то, что относится к обработке фото.
+The base is a fork of `tahdisto/Compositor` (a Photoshop analog, MIT). Only what relates to photo processing remains of it.
 
-### Успех выглядит так
+### Success looks like this
 
-- Открыл папку или альбом Photos, выбрал снимок, правишь без задержек.
-- Включил Portra 400 с печатью на Endura: пересвет мягко уходит в бумагу, вокруг ярких огней появляется красноватый ореол, зерно складывается из кристаллов эмульсии, а не лежит сверху.
-- Правки одного кадра переносятся на другие двумя нажатиями.
-- Оригиналы всегда нетронуты.
+- You open a folder or a Photos album, pick a photo, and edit without delays.
+- You turn on Portra 400 printed on Endura: overexposure rolls off softly into the paper, a reddish halo appears around bright lights, grain is built from the crystals of the emulsion rather than lying on top.
+- Edits from one frame are transferred to others in two clicks.
+- Originals are always untouched.
 
-### Чего быть не должно (провал, даже если технически работает)
+### What must not happen (a failure, even if it technically works)
 
-- Плёнка ощущается как LUT поверх готовой картинки, а зерно и halation — как наложенная текстура и свечение.
-- Слайдер отстаёт от руки.
-- Приложение портит оригинал или без спроса меняет медиатеку Photos.
+- The film feels like a LUT on top of a finished picture, and grain and halation feel like an overlaid texture and glow.
+- A slider lags behind the hand.
+- The app damages an original or changes the Photos library without asking.
 
-## 2. Объём
+## 2. Scope
 
-### Входит в первую версию
+### In the first version
 
-- Браузер папок на диске и медиатека Apple Photos **[решил пользователь]**
-- Базовые настройки: свет, цвет, кривые, цветовой микшер, цветокоррекция по тонам, эффекты, резкость, шум, оптика, перспектива, кроп
-- Инструмент «Плёнка» (Film): эмуляция плёнки, halation, зерно. Halation и зерно моделируются по физическим параметрам эмульсии и основы, а не накладываются фильтром **[решил пользователь]**
-- Плёнка для фото и печать на фотобумагу **[решил пользователь]**
-- Ретушь: удаление пятен и мелких объектов **[решил пользователь]**
-- Пресеты, копирование и вставка правок **[решил пользователь]**
-- Экспорт одного фото: JPEG, HEIC, TIFF 16 бит, PNG
+- A browser of folders on disk and the Apple Photos library **[user's decision]**
+- Basic adjustments: light, color, curves, color mixer, tonal color grading, effects, sharpening, noise, optics, perspective, crop
+- The "Film" tool (Film): film emulation, halation, grain. Halation and grain are modeled from the physical parameters of the emulsion and base, not applied as a filter **[user's decision]**
+- Film for photos and printing on photographic paper **[user's decision]**
+- Retouching: removal of spots and small objects **[user's decision]**
+- Presets, copying and pasting edits **[user's decision]**
+- Export of a single photo: JPEG, HEIC, TIFF 16-bit, PNG
 
-### Не входит
+### Not included
 
-- Слои, маски слоёв, выделения, кисти, текст, фигуры, GIF, видео, PSD, проекты `.comp`, MCP
-- Локальные маски (кисть, градиент, выделение объекта). Пользователь их не выбрал; формат правок версионируется, добавить можно позже
-- Пакетный экспорт. Пользователь его не выбрал
-- Каталог в стиле Lightroom: импорт в базу, рейтинги, флаги, поиск
-- Киноплёнка и печатная киноплёнка в списке выбора. Конвертер профилей их поддержит, в интерфейс они не попадут **[моё решение]**
-- Слайдер «сила эффекта» для плёнки целиком: смешивать проявленный кадр с непроявленным физически бессмысленно **[моё решение]**
-- Импорт LUT (`.cube`), царапины, пыль, дрожание кадра
-- HDR-вывод на экран
-- App Store, автообновления, подпись для распространения
+- Layers, layer masks, selections, brushes, text, shapes, GIF, video, PSD, `.comp` projects, MCP
+- Local masks (brush, gradient, object selection). The user did not choose them; the edit format is versioned, they can be added later
+- Batch export. The user did not choose it
+- A Lightroom-style catalog: import into a database, ratings, flags, search
+- Motion picture film and print film in the selection list. The profile converter will support them, they will not appear in the interface **[my decision]**
+- An "effect strength" slider for film as a whole: mixing a developed frame with an undeveloped one is physically meaningless **[my decision]**
+- LUT import (`.cube`), scratches, dust, gate weave
+- HDR output to the screen
+- App Store, auto-updates, signing for distribution
 
-## 3. Ограничения
+## 3. Constraints
 
-- **Платформа:** macOS 27.0+, только Apple silicon **[моё решение]**. Приложение личное, поддерживать старые системы незачем. Машина пользователя: M4 Pro, 48 ГБ, macOS 27.3.1, Xcode 27.3.
-- **Стек:** Swift, SwiftUI, AppKit там, где нужен контроль (холст, сетка миниатюр), Metal. Сторонних зависимостей в приложении нет.
-- **Лицензии:** форк под MIT, `spectral_film_lut` под MIT. Их уведомления сохраняются в `LICENSE` и `THIRD-PARTY-NOTICES.md`. Код и данные `spektrafilm` (GPL-3.0, CC BY-SA) не используются: не копировать и не переносить.
-- **Сеть:** приложение само не делает сетевых запросов. Два исключения выполняет система: загрузка оригиналов из iCloud Photos и модели RAW-декодера Apple, вторая только по кнопке пользователя. Обновления через Sparkle удаляются обязательно: сейчас они указывают на ленту оригинального Compositor, и приложение обновилось бы до него.
-- **Песочница** остаётся включённой **[моё решение]**. Доступ к папкам пользователь даёт через системный диалог, приложение запоминает его закладками. Нужны права на чтение и запись выбранных папок и на медиатеку. Исключения форка для ChatGPT, Claude, Sparkle и сети удаляются.
-- **Подпись:** сертификата на машине сейчас нет. Этапы 1, 2 и 4 работают с локальной подписью. Для этапа 3 нужен бесплатный Apple ID в Xcode, иначе macOS, вероятно, будет заново спрашивать доступ к Photos после каждой сборки.
+- **Platform:** macOS 27.0+, Apple silicon only **[my decision]**. The app is personal, there is no reason to support old systems. The user's machine: M4 Pro, 48 GB, macOS 27.3.1, Xcode 27.3.
+- **Stack:** Swift, SwiftUI, AppKit where control is needed (canvas, thumbnail grid), Metal. The app has no third-party dependencies.
+- **Licenses:** the fork is under MIT, `spectral_film_lut` is under MIT. Their notices are kept in `LICENSE` and `THIRD-PARTY-NOTICES.md`. The code and data of `spektrafilm` (GPL-3.0, CC BY-SA) are not used: do not copy and do not port.
+- **Network:** the app itself makes no network requests. Two exceptions are performed by the system: downloading originals from iCloud Photos and Apple's RAW decoder models, the second only when the user presses a button. Updates via Sparkle must be removed: they currently point to the feed of the original Compositor, and the app would update itself into it.
+- **Sandbox** stays enabled **[my decision]**. The user grants access to folders through the system dialog, the app remembers it with bookmarks. Entitlements are needed to read and write selected folders and for the photo library. The fork's exceptions for ChatGPT, Claude, Sparkle and the network are removed.
+- **Signing:** there is currently no certificate on the machine. Stages 1, 2 and 4 work with local signing. Stage 3 needs a free Apple ID in Xcode, otherwise macOS will probably ask for access to Photos again after every build.
 
-## 4. Рассмотренные подходы
+## 4. Approaches considered
 
-| Подход | За | Против |
+| Approach | For | Against |
 | --- | --- | --- |
-| **А. Своё ядро на Metal** — выбран | Линейный свет от RAW до экрана, полный контроль над кешем этапов и многопроходными эффектами | Больше всего нового кода |
-| Б. Core Image со своими шейдерами | Меньше кода, система сама режет большие файлы и ведёт цвет | Слабый контроль над кешем; halation и зерно упираются в скорость |
-| В. Доработать движок форка | Быстрая первая сборка | Обработка идёт на CPU по проявленной картинке: ~530 мс на 24 Мп с Shadows и Clarity по замерам автора; света обрезаны до плёнки |
+| **A. Own core on Metal** — chosen | Linear light from RAW to screen, full control over the stage cache and multi-pass effects | The most new code |
+| B. Core Image with custom shaders | Less code, the system tiles large files and manages color itself | Weak control over the cache; halation and grain run into speed limits |
+| C. Extend the fork's engine | Fast first build | Processing runs on the CPU over the developed picture: ~530 ms on 24 MP with Shadows and Clarity by the author's measurements; highlights are clipped before the film |
 
-**Выбран А [решил пользователь]:** своё ядро на Metal, из форка берутся панели, ретушь, экспорт. Core Image остаётся в двух местах: системный RAW-декодер и чтение/запись файлов.
+**A was chosen [user's decision]:** our own core on Metal; panels, retouching and export are taken from the fork. Core Image remains in two places: the system RAW decoder and reading/writing files.
 
-Для самой плёнки тоже было два пути:
+For the film itself there were also two paths:
 
-- **Один готовый LUT на пару «плёнка + бумага».** Просто, но halation до проявки и зерно в плотности негатива невозможны. Это и есть фильтр. Отклонено.
-- **Цепочка этапов со спектральным расчётом.** Выбрано. Спектральные интегралы сворачиваются в таблицы между пространственными этапами, поэтому на GPU остаются точечные операции и размытия.
+- **One ready-made LUT per "film + paper" pair.** Simple, but halation before development and grain in negative density are impossible. That is just a filter. Rejected.
+- **A chain of stages with spectral computation.** Chosen. The spectral integrals are collapsed into tables between the spatial stages, so only pointwise operations and blurs remain on the GPU.
 
-## 5. Что берём из форка
+## 5. What we take from the fork
 
-Исходная точка: коммит `17e0b7f`.
+Starting point: commit `17e0b7f`.
 
-| Берём | Как |
+| What we take | How |
 | --- | --- |
-| Панели Camera Raw: слайдеры, цветные дорожки, кривые, микшер, цветовые круги, гистограмма, индикаторы клиппинга | Внешний вид и поведение сохраняются, привязка меняется с `EditorSession` на новую модель правок |
-| Модели настроек Camera Raw | Диапазоны и значения по умолчанию сохраняются |
-| Кроп: рамка, пропорции, прилипание, направляющие перспективы | Геометрия без привязки к слоям |
-| Ретушь: `PatchPixels.c`, `HealPixels.c` | Алгоритм переносится с 8 бит на числа с плавающей точкой |
-| Распознавание RAW, исходный баланс белого, кодирование JPEG, TIFF и PNG | Почти без изменений |
-| Слайдеры, ввод чисел перетаскиванием, горячие клавиши | Как есть, лишние команды убираются |
-| Тесты на всё перечисленное | Переносятся вместе с кодом |
+| Camera Raw panels: sliders, colored tracks, curves, mixer, color wheels, histogram, clipping indicators | Appearance and behavior are kept, the binding changes from `EditorSession` to the new edit model |
+| Camera Raw settings models | Ranges and default values are kept |
+| Crop: frame, aspect ratios, snapping, perspective guides | Geometry without being tied to layers |
+| Retouching: `PatchPixels.c`, `HealPixels.c` | The algorithm is ported from 8 bits to floating point |
+| RAW detection, as-shot white balance, JPEG, TIFF and PNG encoding | Almost unchanged |
+| Sliders, number entry by dragging, keyboard shortcuts | As is, extra commands are removed |
+| Tests for everything listed | Moved together with the code |
 
-Всё остальное удаляется, включая `CompositorMCP`, `libwebp`, Sparkle, скрипты релиза, ленту обновлений и CI форка. Файлы WebP по-прежнему открываются средствами системы.
+Everything else is deleted, including `CompositorMCP`, `libwebp`, Sparkle, release scripts, the update feed and the fork's CI. WebP files still open using system facilities.
 
-Формулы слайдеров пишутся заново для линейного света, поэтому одинаковые числа дадут не тот же результат, что в форке. Ориентир — характер действия, а не совпадение пикселей.
+Slider formulas are written anew for linear light, so the same numbers will not give the same result as in the fork. The target is the character of the action, not a pixel match.
 
-**Копирование [моё решение]:** история форка сохраняется, работа идёт в ветке `photo-editor`, удаление лишнего — отдельными коммитами. В папке уже лежит эта спецификация, поэтому репозиторий подтягивается в существующую папку без её перезаписи. На GitHub ничего не отправляется без просьбы пользователя.
+**Copying [my decision]:** the fork's history is preserved, work goes on in the `photo-editor` branch, removal of the excess is done in separate commits. This specification already lies in the folder, so the repository is pulled into the existing folder without overwriting it. Nothing is pushed to GitHub without the user's request.
 
-**Имя [решил пользователь]:** Retușor. В коде, путях и расширении файлов — `Retusor` без диакритики, идентификатор `local.retusor.app`. Папка проекта на диске не переименовывается.
+**Name [user's decision]:** Retușor. In code, paths and the file extension — `Retusor` without diacritics, identifier `local.retusor.app`. The project folder on disk is not renamed.
 
-## 6. Интерфейс
+## 6. Interface
 
-Ориентир — Photomator: тёмный, спокойный, фото занимает главное место. Одно окно.
+The reference is Photomator: dark, calm, the photo takes the main place. One window.
 
 ```
 ┌──────────────┬──────────────────────────────────────┬──────────────────┐
@@ -115,292 +115,292 @@
 └──────────────┴──────────────────────────────────────┴──────────────────┘
 ```
 
-- **Два режима центра:** сетка миниатюр и один кадр с лентой. Пробел или двойной клик открывает кадр, Esc возвращает в сетку.
-- **Просмотр:** по размеру окна, 100%, плавное увеличение, клавиша `\` показывает оригинал, пока нажата.
-- **Панели скрываются** клавишами; `F` оставляет на экране только фото.
-- **Язык [решил пользователь]:** только английский. Перевод и строковые каталоги не делаются. Ниже названия элементов даны по-русски с английскими подписями там, где это важно.
-- **Отмена:** у каждого фото своя история правок в пределах сеанса. Одно перетаскивание слайдера — один шаг.
+- **Two center modes:** a thumbnail grid and a single frame with a filmstrip. Space or a double click opens a frame, Esc returns to the grid.
+- **Viewing:** fit to window, 100%, smooth zoom, the `\` key shows the original while held.
+- **Panels are hidden** with keys; `F` leaves only the photo on screen.
+- **Language [user's decision]:** English only. No translation or string catalogs are made.
+- **Undo:** each photo has its own edit history within a session. One slider drag is one step.
 
-### Вкладка «Правка» (Edit)
+### The Edit tab (Edit)
 
-| Секция | Содержимое |
+| Section | Contents |
 | --- | --- |
-| Свет | экспозиция, контраст, света, тени, белые, чёрные |
-| Цвет | баланс белого (Кельвины и оттенок для RAW, относительная шкала для остальных форматов), пипетка, авто, vibrance, насыщенность |
-| Кривая | параметрическая и по точкам: общая, R, G, B |
-| Микшер | 8 цветов: тон, насыщенность, яркость |
-| Цвет по тонам | тени, средние, света, баланс |
-| Эффекты | текстура, clarity, dehaze, виньетка |
-| Детали | резкость (сила, радиус, маскирование), шум яркостный и цветной |
-| Оптика | профиль объектива, если он есть в файле, хроматические аберрации, дефриндж, дисторсия |
+| Light | exposure, contrast, highlights, shadows, whites, blacks |
+| Color | white balance (Kelvin and tint for RAW, a relative scale for other formats), eyedropper, auto, vibrance, saturation |
+| Curve | parametric and point: combined, R, G, B |
+| Mixer | 8 colors: hue, saturation, luminance |
+| Color grading | shadows, midtones, highlights, balance |
+| Effects | texture, clarity, dehaze, vignette |
+| Detail | sharpening (amount, radius, masking), luminance and color noise |
+| Optics | lens profile, if the file has one, chromatic aberration, defringe, distortion |
 
-У снимков iPhone резкость и подавление шума по умолчанию на нуле: телефон уже сделал и то и другое.
+For iPhone photos, sharpening and noise reduction are zero by default: the phone has already done both.
 
-Убираются калибровка камеры, Point Color и Glow. Зерно и halation переезжают на вкладку «Плёнка».
+Camera calibration, Point Color and Glow are removed. Grain and halation move to the "Film" tab.
 
-### Вкладка «Плёнка» (Film)
+### The Film tab (Film)
 
-Три секции включаются независимо. Если плёнка выключена, halation и зерно считаются на нейтральной виртуальной эмульсии: физика та же, но цвет и тон снимка не меняются.
+Three sections are enabled independently. If film is off, halation and grain are computed on a neutral virtual emulsion: the physics is the same, but the color and tone of the photo do not change.
 
 1. **Film**
-   - выбор плёнки: сетка миниатюр с текущим кадром, группы Color Negative, Slide, B&W
-   - Format: Half Frame, 35mm (по умолчанию), 6×4.5, 6×7, 4×5
-   - Exposure: −3…+3 EV, с переключателем Compensate in Print (включён)
-   - Push/Pull: −1…+2 ступени, для ч/б до +3
-   - Color Separation: сила межслойных эффектов, у каждой плёнки своё значение по умолчанию
-   - **Print:** Paper, Print Exposure ±2 EV, цветная голова C/M/Y ±50 CC; для ч/б бумаги — Grade −1…5
-2. **Halation** — параметры плёнки, а не свечения:
-   - Anti-Halation Layer: насколько слой гасит отражённый свет, от «как у этой плёнки» до полностью удалённого
-   - Base Thickness: толщина основы в микрометрах, задаёт радиус ореола; по умолчанию берётся из формата
-   - Emulsion Scatter: рассеяние света внутри эмульсии, в микрометрах
-   - Layer Penetration: как глубоко доходит отражённый свет, сдвигает ореол от красного к оранжевому
-   - Highlight Recovery: на сколько ступеней вернуть яркость источникам, обрезанным камерой
-3. **Grain** — параметры эмульсии, а не шума:
-   - Crystal Size: размер кристаллов относительно данных плёнки, ×0,5…×3
-   - Size Variation: разброс размеров
-   - Dye Cloud: диаметр красочного облака вокруг кристалла, в микрометрах
+   - film selection: a grid of thumbnails with the current frame, groups Color Negative, Slide, B&W
+   - Format: Half Frame, 35mm (default), 6×4.5, 6×7, 4×5
+   - Exposure: −3…+3 EV, with a Compensate in Print toggle (on)
+   - Push/Pull: −1…+2 stops, up to +3 for B&W
+   - Color Separation: the strength of interlayer effects, each film has its own default value
+   - **Print:** Paper, Print Exposure ±2 EV, color head C/M/Y ±50 CC; for B&W paper — Grade −1…5
+2. **Halation** — parameters of the film, not of a glow:
+   - Anti-Halation Layer: how much the layer absorbs reflected light, from "as on this film" to completely removed
+   - Base Thickness: thickness of the base in micrometers, sets the halo radius; by default taken from the format
+   - Emulsion Scatter: light scattering inside the emulsion, in micrometers
+   - Layer Penetration: how deep the reflected light reaches, shifts the halo from red to orange
+   - Highlight Recovery: by how many stops to restore brightness to sources clipped by the camera
+3. **Grain** — parameters of the emulsion, not of noise:
+   - Crystal Size: crystal size relative to the film data, ×0.5…×3
+   - Size Variation: spread of sizes
+   - Dye Cloud: diameter of the dye cloud around a crystal, in micrometers
 
-   Отдельного слайдера «сила зерна» нет: заметность следует из размера кристаллов, формата кадра, экспозиции и проявки, как в реальности.
+   There is no separate "grain strength" slider: visibility follows from crystal size, frame format, exposure and development, as in reality.
 
-Слайд по умолчанию показывается как на просвет. Из бумаг для него доступна только обратимая: обычная бумага рассчитана на негатив и дала бы инверсию.
+A slide is shown by default as viewed by transmitted light. Of the papers, only reversal paper is available for it: ordinary paper is designed for a negative and would give an inversion.
 
-### Вкладка «Кадр» (Crop)
+### The Crop tab (Crop)
 
-Кроп с пропорциями, поворот, выравнивание горизонта, отражение, перспектива по вертикали и горизонтали, направляющие.
+Crop with aspect ratios, rotation, horizon straightening, flipping, vertical and horizontal perspective, guides.
 
-### Вкладка «Ретушь» (Retouch)
+### The Retouch tab (Retouch)
 
-Одна кисть: размер и жёсткость. Закрасил пятно — оно восстановлено из окружения. Каждый мазок — отдельная точка на фото, её можно выбрать и удалить. Приложение само выбирает алгоритм по размеру области **[моё решение]**.
+One brush: size and hardness. Paint over a spot and it is restored from its surroundings. Each stroke is a separate point on the photo, it can be selected and deleted. The app chooses the algorithm itself by the size of the area **[my decision]**.
 
-## 7. Конвейер обработки
+## 7. Processing pipeline
 
-Рабочее пространство: линейный Rec.2020, 16-битные числа с плавающей точкой, света ярче белого не обрезаются.
+Working space: linear Rec.2020, 16-bit floating point, highlights brighter than white are not clipped.
 
 ```
- 1 Декодирование   HEIC, JPEG, PNG или RAW → линейный свет
- 2 Ретушь          заплатки в координатах оригинала
- 3 Шум             подавление на исходных пикселях
- 4 Геометрия       ручная дисторсия, перспектива, поворот, кроп
- 5 Свет и цвет     баланс белого, экспозиция, тона, микшер, vibrance
- 6 Эффекты         текстура, clarity, dehaze, резкость, виньетка
- 7 Halation        в линейном свете, до проявки
- 8 Плёнка          экспозиция слоёв → проявка кристаллов (зерно) → печать
-   или нейтральная проявка на виртуальной эмульсии
- 9 Финиш           кривая, цвет по тонам
-10 Вывод           профиль экрана или файла
+ 1 Decoding        HEIC, JPEG, PNG or RAW → linear light
+ 2 Retouch         patches in original coordinates
+ 3 Noise           reduction on source pixels
+ 4 Geometry        manual distortion, perspective, rotation, crop
+ 5 Light & color   white balance, exposure, tones, mixer, vibrance
+ 6 Effects         texture, clarity, dehaze, sharpening, vignette
+ 7 Halation        in linear light, before development
+ 8 Film            layer exposure → crystal development (grain) → print
+   or neutral development on a virtual emulsion
+ 9 Finish          curve, color grading
+10 Output          screen or file profile
 ```
 
-### Правила
+### Rules
 
-- **Полная поддержка** означает: все инструменты, включая плёнку, halation и зерно, файл правок, экспорт и сохранение в Photos.
+- **Full support** means: all tools, including film, halation and grain, the edit file, export and saving to Photos.
 
-| Формат | Что учитывается |
+| Format | What is taken into account |
 | --- | --- |
-| HEIC (основной) | 12, 24 и 48 Мп, карта усиления HDR, Display P3 |
-| JPEG | карта усиления, если она есть (режим «Наиболее совместимые»), любой встроенный профиль |
-| PNG | 8 и 16 бит, прозрачность сохраняется при экспорте в PNG, для JPEG и HEIC подкладывается белый |
-| ProRAW (iPhone 16 Pro) | DNG 12 и 48 Мп, сжатие JPEG Lossless, JPEG XL Lossless и Lossy |
-| Обычный RAW | DNG из сторонних камер на iPhone, в том числе на моделях без ProRAW, как iPhone 17 |
+| HEIC (primary) | 12, 24 and 48 MP, HDR gain map, Display P3 |
+| JPEG | gain map, if present ("Most Compatible" mode), any embedded profile |
+| PNG | 8 and 16 bits, transparency is kept when exporting to PNG, white is placed underneath for JPEG and HEIC |
+| ProRAW (iPhone 16 Pro) | DNG 12 and 48 MP, JPEG Lossless, JPEG XL Lossless and Lossy compression |
+| Ordinary RAW | DNG from third-party cameras on iPhone, including on models without ProRAW, such as iPhone 17 |
 
-- **HEIC, JPEG и PNG** переводятся в линейный свет по своему профилю. Карта усиления без правок не применяется: фото выглядит как обычная SDR-версия. Она подмешивается, когда включена плёнка или halation, либо плавно, по мере снижения «Светов» и экспозиции, без скачка у нуля.
-- **Карта усиления — основа плёнки для HEIC.** В ней лежит яркость огней и неба, которую SDR-версия обрезала. Если карты нет (PNG, старые JPEG), яркость обрезанных источников задаёт параметр Highlight Recovery.
-- **RAW** декодируется системой в линейный свет: без тоновой кривой, без сжатия охвата, с сохранением запаса в светах. ProRAW без плёнки открывается похожим на вид в Photos, с тональной картой из файла. С плёнкой эта карта снимается.
-- **RAW других камер** открываются, если их поддерживает macOS, но под них ничего специально не настраивается.
-- **Версия декодера** берётся самая новая из доступных для файла и запоминается в правках. Если ей нужна модель Apple, которой нет на диске, используется предыдущая версия, а приложение предлагает кнопку загрузки.
-- **Профиль объектива** применяет декодер, до ретуши, и только как «вкл/выкл». Переключение декодирует кадр заново и пересчитывает заплатки на прежних местах. Нет профиля в файле — нет и переключателя.
-- **Баланс белого** считается в ядре, без повторного декодирования. Если на реальных снимках разница с декодером видна глазом, после отпускания слайдера кадр декодируется заново с точным значением.
-- **Неизменность:** HEIC, JPEG, PNG и TIFF без правок показываются и экспортируются с отклонением не больше 1/255 на канал. Нейтральная проявка применяется только к RAW.
-- **Плёнка для HEIC, JPEG и PNG:** перед этапом 7 приблизительно снимается камерная тональная кривая, иначе контраст сложится дважды. Локальную обработку iPhone полностью отменить нельзя, поэтому из RAW плёнка получится точнее.
-- **Нейтральная проявка** для RAW: S-кривая с мягким уходом в белый, средний серый остаётся на месте.
-- Когда плёнка включена, тональную кривую задают плёнка и бумага, а нейтральная проявка не применяется.
+- **HEIC, JPEG and PNG** are converted to linear light according to their profile. Without edits the gain map is not applied: the photo looks like an ordinary SDR version. It is blended in when film or halation is on, or gradually, as "Highlights" and exposure are lowered, without a jump at zero.
+- **The gain map is the basis of film for HEIC.** It holds the brightness of lights and sky that the SDR version clipped. If there is no map (PNG, old JPEG), the brightness of clipped sources is set by the Highlight Recovery parameter.
+- **RAW** is decoded by the system into linear light: without a tone curve, without gamut compression, preserving highlight headroom. ProRAW without film opens looking similar to its appearance in Photos, with the tone map from the file. With film, this map is removed.
+- **RAW from other cameras** opens if macOS supports it, but nothing is specifically tuned for it.
+- **The decoder version** is the newest available for the file and is remembered in the edits. If it needs an Apple model that is not on disk, the previous version is used, and the app offers a download button.
+- **The lens profile** is applied by the decoder, before retouching, and only as "on/off". Switching decodes the frame again and recomputes the patches in their previous places. No profile in the file — no toggle.
+- **White balance** is computed in the core, without decoding again. If on real photos the difference from the decoder is visible to the eye, after the slider is released the frame is decoded again with the exact value.
+- **Immutability:** HEIC, JPEG, PNG and TIFF without edits are displayed and exported with a deviation of no more than 1/255 per channel. Neutral development is applied only to RAW.
+- **Film for HEIC, JPEG and PNG:** before stage 7 the camera tone curve is approximately removed, otherwise contrast would stack twice. iPhone local processing cannot be fully undone, so film from RAW will be more accurate.
+- **Neutral development** for RAW: an S-curve with a soft roll-off into white, middle gray stays in place.
+- When film is on, the tone curve is set by the film and paper, and neutral development is not applied.
 
-### Скорость
+### Speed
 
-- Рендерится только видимая область в разрешении экрана. При 100% — видимый участок с запасом на размытия.
-- Результат каждого этапа кешируется по значениям его настроек. Движение слайдера пересчитывает только этапы после него.
-- Если кадр не укладывается в бюджет, во время перетаскивания допускается половинное разрешение с чистовым проходом после отпускания.
+- Only the visible area is rendered, at screen resolution. At 100% — the visible portion with a margin for blurs.
+- The result of each stage is cached by the values of its settings. Moving a slider recomputes only the stages after it.
+- If a frame does not fit the budget, half resolution is allowed while dragging, with a final pass after release.
 
-| Операция (24 Мп HEIC, холст 3024×1964, M4 Pro) | Цель |
+| Operation (24 MP HEIC, canvas 3024×1964, M4 Pro) | Target |
 | --- | --- |
-| Свет, цвет, плёнка, halation, зерно, кривая: слайдер → кадр, p95 | ≤ 16 мс |
-| Шум, перспектива: слайдер → кадр, p95 | ≤ 50 мс |
-| Мазок ретуши до 200 px | ≤ 300 мс |
-| Открыть HEIC 24 Мп: первое изображение / чистовое | ≤ 100 мс / ≤ 500 мс |
-| Открыть ProRAW 48 Мп: первое изображение / чистовое | ≤ 100 мс / ≤ 2 с |
-| Экспорт JPEG с плёнкой, зерном, halation | ≤ 3 с |
-| Прокрутка сетки из 2 000 кадров | без пропусков кадров |
+| Light, color, film, halation, grain, curve: slider → frame, p95 | ≤ 16 ms |
+| Noise, perspective: slider → frame, p95 | ≤ 50 ms |
+| Retouch stroke up to 200 px | ≤ 300 ms |
+| Open HEIC 24 MP: first image / final | ≤ 100 ms / ≤ 500 ms |
+| Open ProRAW 48 MP: first image / final | ≤ 100 ms / ≤ 2 s |
+| Export JPEG with film, grain, halation | ≤ 3 s |
+| Scrolling a grid of 2,000 frames | no dropped frames |
 
-Это цели, а не замеры. Их проверяет автоматический тест скорости на сборке Release; если цель недостижима, отчёт об этом идёт пользователю, а не меняется молча.
+These are targets, not measurements. They are checked by an automated speed test on a Release build; if a target is unreachable, a report about it goes to the user rather than the target being silently changed.
 
-## 8. Плёночный движок
+## 8. Film engine
 
-### Источник данных
+### Data source
 
-`JanLohse/spectral_film_lut`, коммит `dd6b3ff`, лицензия MIT: оцифрованные датащиты производителей.
+`JanLohse/spectral_film_lut`, commit `dd6b3ff`, MIT license: digitized manufacturer datasheets.
 
-Скрипт на Python (`tools/film-profiles/`) один раз переводит данные в компактные профили приложения. Готовые профили лежат в репозитории, для сборки приложения Python не нужен. Конвертер использует обработку данных самого проекта (`FilmSpectral`), а не повторяет её.
+A Python script (`tools/film-profiles/`) converts the data once into the app's compact profiles. The finished profiles are stored in the repository, Python is not needed to build the app. The converter uses the data processing of the project itself (`FilmSpectral`) rather than repeating it.
 
-В профиле плёнки: спектральная чувствительность трёх слоёв, характеристические кривые, спектры плотности красителей, плотность основы, кривая зернистости, кривая резкости (MTF), ISO, тип, сила межслойных эффектов. У каждой группы данных указано происхождение: `measured`, `borrowed` или `estimated`.
+A film profile contains: the spectral sensitivity of the three layers, characteristic curves, dye density spectra, base density, granularity curve, sharpness curve (MTF), ISO, type, strength of interlayer effects. Each group of data has its origin stated: `measured`, `borrowed` or `estimated`.
 
-### Насколько точны данные
+### How accurate the data is
 
-| Данные | Состояние |
+| Data | State |
 | --- | --- |
-| Чувствительность и характеристические кривые | Оцифрованы из датащитов |
-| Спектры красителей у цветных негативов | Отдельных спектров слоёв в датащитах нет, они восстановлены из суммарного спектра |
-| Зернистость цветных негативов | Форма кривой взята у киноплёнки Kodak 5207 (кроме Agfa Vista 100). Уровень у плёнок Kodak оценён автором данных, у Fuji в основном из датащитов. Для Kodak уровень уточняется по Print Grain Index: он опубликован (у Portra 400 на 135: 37 при 4,4×, 59 при 8,8×, 89 при 17,8×) |
-| Зернистость слайдов и Tri-X | Уровень из датащитов; у Velvia, Provia и Kodachrome форма кривой взята у Ektachrome 100D |
-| Межслойные эффекты | Производители не публикуют. Модель переносится из `spectral_film_lut`, у неё две величины: торможение красителей и цветовая маска |
-| Толщина основы | Из датащитов: у Portra 400 0,10 мм для 135 и 120, 0,19 мм для листовой (в издании 2010 года для 135 указано 0,13 мм) |
-| Противоореольный слой | В датащитах нет, поглощение подбирается |
+| Sensitivity and characteristic curves | Digitized from datasheets |
+| Dye spectra of color negatives | Datasheets have no separate layer spectra, they are reconstructed from the combined spectrum |
+| Granularity of color negatives | The curve shape is taken from the Kodak 5207 motion picture film (except Agfa Vista 100). The level for Kodak films is estimated by the author of the data, for Fuji it is mostly from datasheets. For Kodak the level is refined using the Print Grain Index: it is published (for Portra 400 on 135: 37 at 4.4×, 59 at 8.8×, 89 at 17.8×) |
+| Granularity of slides and Tri-X | Level from datasheets; for Velvia, Provia and Kodachrome the curve shape is taken from Ektachrome 100D |
+| Interlayer effects | Manufacturers do not publish them. The model is ported from `spectral_film_lut`, it has two quantities: dye inhibition and color masking |
+| Base thickness | From datasheets: for Portra 400 0.10 mm for 135 and 120, 0.19 mm for sheet film (the 2010 edition states 0.13 mm for 135) |
+| Anti-halation layer | Not in datasheets, the absorption is fitted |
 
-Следствие: характер плёнок будет узнаваемым, но совпадения с Dehancer или реальным сканом 1:1 не будет. Dehancer измеряет отпечатки, у нас таких измерений нет.
+Consequence: the character of the films will be recognizable, but there will be no 1:1 match with Dehancer or a real scan. Dehancer measures prints, we have no such measurements.
 
-### Плёнки и бумаги в списке
+### Films and papers in the list
 
-- **Цветной негатив (15):** Kodak Portra 160, 400, 800; Ektar 100; Gold 200; UltraMax 400; Vericolor III; Fuji Superia X-TRA 400, Superia Reala, Pro 160C, Pro 160S, Pro 400H, C200, Natura 1600; Agfa Vista 100
-- **Слайд (4):** Fuji Velvia 50, Provia 100F; Kodak Ektachrome 100D, Kodachrome 64
-- **Ч/Б (1):** Kodak Tri-X 400
-- **Бумага цветная (6):** Kodak Endura Premier (по умолчанию), Supra Endura, Portra Endura; Fuji Crystal Archive DPII, PDII, Super Type C
-- **Бумага ч/б:** Kodak Polymax Fine-Art, контраст −1…5
-- **Бумага обратимая, для слайдов (1):** Kodak Ektachrome Radiance III
+- **Color negative (15):** Kodak Portra 160, 400, 800; Ektar 100; Gold 200; UltraMax 400; Vericolor III; Fuji Superia X-TRA 400, Superia Reala, Pro 160C, Pro 160S, Pro 400H, C200, Natura 1600; Agfa Vista 100
+- **Slide (4):** Fuji Velvia 50, Provia 100F; Kodak Ektachrome 100D, Kodachrome 64
+- **B&W (1):** Kodak Tri-X 400
+- **Color paper (6):** Kodak Endura Premier (default), Supra Endura, Portra Endura; Fuji Crystal Archive DPII, PDII, Super Type C
+- **B&W paper:** Kodak Polymax Fine-Art, contrast −1…5
+- **Reversal paper, for slides (1):** Kodak Ektachrome Radiance III
 
-Интерфейс предлагает только совместимые с выбранной плёнкой бумаги.
+The interface offers only the papers compatible with the selected film.
 
-### Этапы
+### Stages
 
-1. **Экспозиция слоёв.** Цвет пикселя восстанавливается в спектр и сворачивается с чувствительностью каждого слоя. На GPU это двумерная таблица по цветности.
-2. **Halation.** Рассчитывается ход света, а не свечение вокруг ярких мест:
-   - свет проходит эмульсию, рассеивается, входит в основу и отражается от её задней стороны;
-   - доля отражения зависит от угла и показателя преломления: после критического угла свет отражается полностью, поэтому реальный ореол похож на кольцо;
-   - радиус следует из толщины основы (для 0,10 мм — примерно 150–180 мкм на плёнке, по показателю преломления основы) и пересчитывается в пиксели через формат кадра;
-   - на пути туда и обратно свет ослабляет противоореольный слой;
-   - вернувшийся свет засвечивает сначала красный слой, он ближе всех к основе, затем зелёный. Отсюда красный и оранжевый цвет, он не задаётся вручную.
+1. **Layer exposure.** The pixel color is reconstructed into a spectrum and integrated with the sensitivity of each layer. On the GPU this is a two-dimensional table over chromaticity.
+2. **Halation.** The path of light is computed, not a glow around bright places:
+   - light passes through the emulsion, scatters, enters the base and reflects off its back side;
+   - the reflected fraction depends on the angle and the refractive index: past the critical angle light is reflected entirely, so a real halo looks like a ring;
+   - the radius follows from the base thickness (for 0.10 mm — about 150–180 µm on the film, according to the refractive index of the base) and is converted to pixels through the frame format;
+   - on the way there and back the light is attenuated by the anti-halation layer;
+   - the returned light exposes the red layer first, it is closest to the base, then the green one. Hence the red and orange color, it is not set by hand.
 
-   Из этих параметров вычисляется функция рассеяния для каждого слоя, GPU сворачивает с ней экспозицию. Порога яркости нет: ореол виден у ярких источников сам, потому что они намного ярче остального.
-3. **Резкость плёнки.** MTF из профиля, тоже в микрометрах.
-4. **Проявка.** Логарифм экспозиции → характеристические кривые → плотности трёх слоёв, с межслойным торможением и цветовой маской по модели `spectral_film_lut`. Обе величины начинаются с 0,5 для всех плёнок, как в интерфейсе источника, и потом настраиваются для каждой плёнки на глаз с пометкой `estimated`. Слайдер «разделение цвета» управляет торможением. Push/Pull использует реальные кривые, где они есть (Portra 800 на 1600 и 3200, Tri-X с разным временем проявки). У остальных плёнок он моделируется, и интерфейс это помечает.
-5. **Зерно.** Возникает из самой проявки, а не добавляется после неё:
-   - у каждого цветного слоя три группы кристаллов: крупные чувствительные, средние и мелкие;
-   - по площади пикселя на плёнке известно, сколько кристаллов каждой группы на него приходится;
-   - экспозиция и характеристическая кривая дают вероятность проявки, число проявленных кристаллов случайно;
-   - каждый проявленный кристалл даёт красочное облако заданного диаметра, которое заходит на соседние пиксели;
-   - плотность слоя — сумма этих облаков, и печатается уже она.
+   From these parameters a spread function is computed for each layer, the GPU convolves the exposure with it. There is no brightness threshold: the halo is visible around bright sources by itself, because they are far brighter than everything else.
+3. **Film sharpness.** MTF from the profile, also in micrometers.
+4. **Development.** Logarithm of exposure → characteristic curves → densities of the three layers, with interlayer inhibition and color masking per the `spectral_film_lut` model. Both quantities start at 0.5 for all films, as in the source's interface, and are then tuned for each film by eye and marked `estimated`. The "color separation" slider controls the inhibition. Push/Pull uses real curves where they exist (Portra 800 at 1600 and 3200, Tri-X with different development times). For the other films it is modeled, and the interface marks this.
+5. **Grain.** It arises from development itself rather than being added after it:
+   - each color layer has three groups of crystals: large sensitive ones, medium and small;
+   - from the area of a pixel on the film it is known how many crystals of each group fall on it;
+   - exposure and the characteristic curve give the probability of development, the number of developed crystals is random;
+   - each developed crystal produces a dye cloud of a given diameter, which extends into neighboring pixels;
+   - the layer density is the sum of these clouds, and it is this that gets printed.
 
-   Размеры кристаллов подбираются так, чтобы зернистость совпала с данными профиля в апертуре 48 мкм. Поведение получается само: в тенях негатива зерно крупнее, на 6×7 мельче, чем на 35 мм, push его усиливает, в уменьшенном просмотре оно слабее. При сильном увеличении, когда пиксель меньше облака, кристаллы считаются по отдельности.
+   Crystal sizes are fitted so that the granularity matches the profile data in a 48 µm aperture. The behavior emerges by itself: grain is coarser in the shadows of a negative, finer on 6×7 than on 35 mm, push amplifies it, it is weaker in a downscaled view. At high magnification, when a pixel is smaller than a cloud, crystals are computed individually.
 
-   Узор привязан к координатам кадра и постоянному случайному числу фото: не ползёт при прокрутке, просмотр на 100% совпадает с экспортом. Готовых текстур зерна в приложении нет. Основа — опубликованные модели: формула Наттинга и булева модель (Newson и др., 2017).
-6. **Печать.** Свет увеличителя проходит через негатив и цветную голову, засвечивает бумагу, бумага проявляется по своим кривым. Баланс печати подбирается так, чтобы серый 18% печатался нейтральным; с компенсацией экспозиции — и при пере- или недодержке.
-7. **Просмотр.** Спектр отражения бумаги или пропускания слайда → цвет.
+   The pattern is tied to frame coordinates and a fixed random number of the photo: it does not crawl when scrolling, the 100% view matches the export. The app has no ready-made grain textures. The basis is published models: the Nutting formula and the Boolean model (Newson et al., 2017).
+6. **Print.** Enlarger light passes through the negative and the color head, exposes the paper, the paper develops along its curves. The print balance is fitted so that 18% gray prints neutral; with exposure compensation — also when over- or underexposed.
+7. **Viewing.** The reflectance spectrum of the paper or the transmission spectrum of the slide → color.
 
-Этапы 6–7 не содержат пространственных операций, поэтому сворачиваются в трёхмерную таблицу. Она пересчитывается при смене плёнки, бумаги или настроек печати и должна укладываться в бюджет слайдера.
+Stages 6–7 contain no spatial operations, so they collapse into a three-dimensional table. It is recomputed when the film, paper or print settings change and must fit within the slider budget.
 
-**Без плёнки** та же физика работает на виртуальной нейтральной эмульсии: снимок переводится в плотность, проявляется кристаллами и переводится обратно. При нулевом halation и бесконечно мелком зерне результат равен исходному.
+**Without film** the same physics runs on a virtual neutral emulsion: the photo is converted to density, developed with crystals and converted back. With zero halation and infinitely fine grain the result equals the source.
 
-### Проверка точности
+### Accuracy check
 
-- Эталон — сам `spectral_film_lut`. Скрипт сохраняет его результат для 24 полей ColorChecker при экспозициях −3…+3 EV для каждой плёнки на бумаге по умолчанию (слайды — на просвет и на Radiance III) и для Portra 400 на всех цветных бумагах, Tri-X — на Polymax. Зерно, halation и MTF выключены, межслойные величины 0,5 и 0,5, а также 0 и 0.
-- Требование: средняя ΔE2000 ≤ 0,5, максимальная ≤ 1,5.
-- Серый 18% при настройках по умолчанию печатается с |a\*| и |b\*| ≤ 1 (цветные плёнки; для слайдов отклонение самой плёнки сохраняется).
-- Зерно: на ровном поле измеренное среднеквадратичное отклонение в апертуре 48 мкм отличается от профиля не больше чем на 10%.
-- Зерно: пока пиксель заметно крупнее красочного облака, при удвоении его размера отклонение падает вдвое; при смене формата меняется по площади кадра, средняя плотность не сдвигается.
-- Halation: радиус кольца на точечном источнике совпадает с расчётным по толщине основы (±5%), количество света сохраняется.
-- Характер плёнок сравнивается на глаз с открытыми сканами настоящих плёнок. Последнее слово за пользователем в готовом приложении.
+- The reference is `spectral_film_lut` itself. A script saves its result for the 24 ColorChecker patches at exposures −3…+3 EV for each film on the default paper (slides — by transmitted light and on Radiance III) and for Portra 400 on all color papers, Tri-X — on Polymax. Grain, halation and MTF are off, the interlayer quantities are 0.5 and 0.5, and also 0 and 0.
+- Requirement: mean ΔE2000 ≤ 0.5, maximum ≤ 1.5.
+- 18% gray at default settings prints with |a\*| and |b\*| ≤ 1 (color films; for slides the deviation of the film itself is preserved).
+- Grain: on a flat field, the measured root-mean-square deviation in a 48 µm aperture differs from the profile by no more than 10%.
+- Grain: while a pixel is noticeably larger than a dye cloud, doubling its size halves the deviation; when the format changes it varies with the frame area, the mean density does not shift.
+- Halation: the ring radius on a point source matches the one calculated from the base thickness (±5%), the amount of light is conserved.
+- The character of the films is compared by eye with openly available scans of real films. The user has the last word in the finished app.
 
-## 9. Хранение правок
+## 9. Storing edits
 
-Правки — это набор настроек, а не пиксели. Оригинал никогда не меняется.
+Edits are a set of settings, not pixels. The original is never changed.
 
-### Файлы на диске
+### Files on disk
 
-- Рядом с фото создаётся файл `IMG_0001.HEIC.retusor`: JSON с версией формата, версией движка, полными значениями настроек изменённых групп, мазками ретуши и случайным числом для узора зерна.
-- **Стабильность вида [моё решение]:** значения сохраняются целиком, поэтому новые значения по умолчанию не меняют старые правки. Но если улучшится сама формула, старые фото могут немного измениться: прежние версии шейдеров не хранятся. Для личного приложения это дешевле, чем поддерживать все версии движка.
-- Запись автоматическая: через 0,5 с после последнего изменения, при смене фото и при выходе. Запись атомарная.
-- Файл появляется только после первой правки и удаляется при полном сбросе.
-- Файл рядом с фото требует доступа к папке. Когда открыт отдельный файл, приложение один раз предлагает выдать доступ к его папке. Без доступа, на диске только для чтения и для снимков из Photos правки хранятся в данных приложения, интерфейс это показывает. Как только доступ появился, они переезжают в файл рядом с фото.
-- Повреждённый файл правок не перезаписывается: он переименовывается в `.retusor.bak`, фото открывается без правок с сообщением.
-- Файл новой, неизвестной версии открывается только для просмотра.
-- Если фото переименовали вне приложения, правки не находятся автоматически.
+- A file `IMG_0001.HEIC.retusor` is created next to the photo: JSON with the format version, engine version, full values of the settings of changed groups, retouch strokes and a random number for the grain pattern.
+- **Stability of appearance [my decision]:** values are saved in full, so new default values do not change old edits. But if a formula itself is improved, old photos may change slightly: previous shader versions are not kept. For a personal app this is cheaper than maintaining all engine versions.
+- Writing is automatic: 0.5 s after the last change, when switching photos and on quit. The write is atomic.
+- The file appears only after the first edit and is deleted on a full reset.
+- A file next to the photo requires access to the folder. When a single file is opened, the app offers once to grant access to its folder. Without access, on a read-only disk and for photos from Photos, edits are stored in the app's data, and the interface shows this. As soon as access appears, they move into a file next to the photo.
+- A damaged edit file is not overwritten: it is renamed to `.retusor.bak`, the photo opens without edits with a message.
+- A file of a newer, unknown version opens for viewing only.
+- If a photo is renamed outside the app, the edits are not found automatically.
 
 ### Apple Photos
 
-- Пока идёт работа, правки лежат в данных приложения.
-- В медиатеку они попадают только по команде Save to Photos **[моё решение]**: готовый кадр плюс настройки, чтобы продолжить позже. Возврат к оригиналу — штатный, средствами Photos.
-- **Фото уже правили в Photos или другом приложении [моё решение]:** открывается текущий вид, как в самой медиатеке. Кнопка Start from Original берёт исходный файл, в том числе RAW; перед сохранением такого варианта приложение предупреждает, что прежние правки будут заменены.
-- **Расхождение:** если фото изменилось в медиатеке после последнего сохранения, а в приложении есть несохранённые правки, приложение спрашивает, что оставить. Без несохранённых правок побеждает медиатека.
-- **Live Photo [моё решение]:** остаются живыми. Правки применяются и к кадру, и к видео, это предусмотренный Apple путь. Ретушь действует только на сам кадр. Если путь на практике не заработает, фото сохраняется как новое, а исходное не трогается.
-- Оригиналы из iCloud скачиваются при открытии, с индикатором.
-- Нет доступа к медиатеке: раздел показывает объяснение и кнопку настроек, папки продолжают работать.
+- While work is in progress, edits are kept in the app's data.
+- They get into the library only on the Save to Photos command **[my decision]**: the finished frame plus the settings, to continue later. Reverting to the original is the standard one, by means of Photos.
+- **The photo has already been edited in Photos or another app [my decision]:** the current appearance opens, as in the library itself. The Start from Original button takes the source file, including RAW; before saving such a variant the app warns that the previous edits will be replaced.
+- **Divergence:** if a photo was changed in the library after the last save, and the app has unsaved edits, the app asks which to keep. Without unsaved edits the library wins.
+- **Live Photo [my decision]:** they stay live. Edits are applied to both the still frame and the video, this is the path Apple provides for. Retouching acts only on the still frame. If the path does not work in practice, the photo is saved as a new one, and the source one is not touched.
+- Originals from iCloud are downloaded on opening, with an indicator.
+- No access to the library: the section shows an explanation and a settings button, folders keep working.
 
-### Папки
+### Folders
 
-- Подпапки показываются деревом, изменения на диске подхватываются сами.
-- Показываются RAW, которые поддерживает macOS, JPEG, HEIC, TIFF, PNG, WebP. Пара RAW+JPEG — один элемент, правится RAW.
-- Сортировка по дате съёмки или имени.
-- Миниатюра сначала берётся из файла, для кадров с правками рендерится. Кеш миниатюр ограничен 2 ГБ.
+- Subfolders are shown as a tree, changes on disk are picked up automatically.
+- RAW supported by macOS, JPEG, HEIC, TIFF, PNG, WebP are shown. A RAW+JPEG pair is one item, the RAW is edited.
+- Sorting by capture date or name.
+- A thumbnail is first taken from the file, for frames with edits it is rendered. The thumbnail cache is limited to 2 GB.
 
-### Пресеты и копирование
+### Presets and copying
 
-- Пресет — именованный набор настроек. При сохранении выбираются группы: свет, цвет, кривая, микшер, цвет по тонам, эффекты, детали, плёнка, halation, зерно. Кроп и ретушь в пресеты не входят.
-- `⌘C` копирует правки фото, `⌘V` вставляет на одно или несколько выделенных. `⇧⌘C` открывает выбор групп; по умолчанию кроп и ретушь выключены.
-- Вставка на несколько фото отменяется одним действием.
-- В поставке несколько пресетов-примеров с плёнками.
+- A preset is a named set of settings. When saving, groups are selected: light, color, curve, mixer, color grading, effects, detail, film, halation, grain. Crop and retouching are not part of presets.
+- `⌘C` copies a photo's edits, `⌘V` pastes onto one or several selected ones. `⇧⌘C` opens group selection; by default crop and retouching are off.
+- Pasting onto several photos is undone in one action.
+- Several example presets with films are shipped.
 
-## 10. Экспорт
+## 10. Export
 
-Одно фото: формат, качество, размер по длинной стороне, профиль (sRGB, Display P3, Adobe RGB), метаданные съёмки. По умолчанию сохраняются все, включая геопозицию; и метаданные целиком, и отдельно геопозицию можно отключить в настройках **[решил пользователь]**. Рендер в полном разрешении теми же шейдерами, что и просмотр. Существующий файл не перезаписывается без вопроса.
+A single photo: format, quality, long-side size, profile (sRGB, Display P3, Adobe RGB), capture metadata. By default all of it is kept, including geolocation; both the metadata as a whole and geolocation separately can be turned off in settings **[user's decision]**. Full-resolution rendering with the same shaders as the view. An existing file is not overwritten without asking.
 
-## 11. Устройство кода
+## 11. Code structure
 
-| Модуль | Отвечает за | Не знает о |
+| Module | Responsible for | Knows nothing about |
 | --- | --- | --- |
-| `Engine` | Metal, этапы конвейера, кеш, рендер области и полного кадра | файлах, интерфейсе |
-| `Film` | профили, спектральные таблицы, параметры этапов плёнки | файлах, интерфейсе |
-| `Edits` | модель настроек, версии, история, пресеты, копирование | Metal |
-| `Library` | папки, Photos, миниатюры, файлы правок | интерфейсе |
-| `Retouch` | мазки и расчёт заплаток | интерфейсе |
-| `Export` | кодирование и метаданные | интерфейсе |
-| `UI` | окно, панели, холст, сетка | внутренностях движка |
+| `Engine` | Metal, pipeline stages, cache, rendering of a region and of the full frame | files, interface |
+| `Film` | profiles, spectral tables, parameters of the film stages | files, interface |
+| `Edits` | settings model, versions, history, presets, copying | Metal |
+| `Library` | folders, Photos, thumbnails, edit files | interface |
+| `Retouch` | strokes and patch computation | interface |
+| `Export` | encoding and metadata | interface |
+| `UI` | window, panels, canvas, grid | engine internals |
 
-Вход движка: источник + настройки + область и масштаб. Выход: текстура. Просмотр, миниатюры, экспорт и сохранение в Photos используют один и тот же вызов.
+Engine input: source + settings + region and scale. Output: a texture. The view, thumbnails, export and saving to Photos use one and the same call.
 
-## 12. Проверки
+## 12. Checks
 
-- **Форматы:** каждая строка таблицы форматов открывается, правится, экспортируется; проверяются цвет, поворот и метаданные.
-- **Движок:** каждый этап на синтетических данных; нейтральные настройки ничего не меняют; просмотр на 100% совпадает с экспортом.
-- **Плёнка:** эталон из раздела 8.
-- **Правки:** запись и чтение, повреждённый файл, неизвестная версия, диск только для чтения.
-- **Библиотека:** временные папки и заглушка Photos.
-- **Скорость:** цели из раздела 7.
-- **Вживую:** каждый этап работ заканчивается запуском приложения и проверкой на открытых образцах.
+- **Formats:** each row of the format table opens, can be edited, exports; color, rotation and metadata are checked.
+- **Engine:** each stage on synthetic data; neutral settings change nothing; the 100% view matches the export.
+- **Film:** the reference from section 8.
+- **Edits:** write and read, damaged file, unknown version, read-only disk.
+- **Library:** temporary folders and a Photos stub.
+- **Speed:** the targets from section 7.
+- **Live:** each stage of work ends with launching the app and checking on openly available samples.
 
-**Безопасность данных при разработке:** тесты не трогают настоящие фото и медиатеку. Запись в Photos проверяется вручную на одном снимке, который назовёт пользователь.
+**Data safety during development:** tests do not touch real photos or the library. Writing to Photos is checked manually on one photo that the user will name.
 
-### Образцы
+### Samples
 
-Своих примеров пользователь не даёт, данные берутся из открытых источников **[решил пользователь]**. Файлы лежат вне репозитория, в список попадают источник, автор и лицензия.
+The user provides no examples of their own, the data is taken from open sources **[user's decision]**. The files live outside the repository, the source, author and license are recorded in the list.
 
-| Источник | Что даёт | Лицензия |
+| Source | What it gives | License |
 | --- | --- | --- |
-| raw.pixls.us | ProRAW с iPhone 12 Pro (12 Мп, 28 МБ), обычные RAW с iPhone SE, 8 и XS | CC0 |
-| Poly Haven | Ночные и дневные сцены с настоящей линейной яркостью: эталон для halation и светов, из них же собираются тестовые HEIC 24 Мп с картой усиления | CC0 |
-| `johncf/apple-hdr-heic` | Настоящий небольшой HEIC с картой усиления Apple | MIT |
-| Wikimedia Commons | Сканы Portra 800 и Ektar 100 для сравнения на глаз; остальные плёнки ищутся отдельно | CC0, CC BY, CC BY-SA |
-| Датащиты Kodak и Fuji | Толщина основы, Print Grain Index | только числа |
+| raw.pixls.us | ProRAW from iPhone 12 Pro (12 MP, 28 MB), ordinary RAW from iPhone SE, 8 and XS | CC0 |
+| Poly Haven | Night and day scenes with true linear brightness: a reference for halation and highlights, also used to assemble test 24 MP HEIC files with a gain map | CC0 |
+| `johncf/apple-hdr-heic` | A real small HEIC with an Apple gain map | MIT |
+| Wikimedia Commons | Scans of Portra 800 and Ektar 100 for comparison by eye; the other films are searched for separately | CC0, CC BY, CC BY-SA |
+| Kodak and Fuji datasheets | Base thickness, Print Grain Index | numbers only |
 
-**Известный пробел:** открытых оригиналов с iPhone 16 Pro и 17 найти не удалось. Чтение их HEIC и ProRAW 48 Мп (в том числе со сжатием JPEG XL) подтвердится только на первых снимках пользователя.
+**Known gap:** no open originals from iPhone 16 Pro and 17 could be found. Reading their HEIC and 48 MP ProRAW (including with JPEG XL compression) will be confirmed only on the user's first photos.
 
-## 13. Порядок работ
+## 13. Order of work
 
-После каждого этапа приложение собирается, запускается и полезно само по себе. План пишется на каждый этап отдельно.
+After each stage the app builds, runs and is useful by itself. A plan is written for each stage separately.
 
-| Этап | Результат | Готово, когда |
+| Stage | Result | Done when |
 | --- | --- | --- |
-| **1. Ядро** | Копия форка, чистка, движок, вкладки «Правка» и «Кадр», открытие файла и выбор снимка из Photos через системное окно (без доступа к медиатеке), файл правок, экспорт | Все настройки работают на HEIC, JPEG, PNG и обоих видах RAW с iPhone, цели по скорости проверены |
-| **2. Плёнка** | Конвертер профилей, плёнка, halation, зерно, вкладка «Плёнка» | Эталон, проверки зерна и halation пройдены, пользователь посмотрел результат |
-| **3. Библиотека** | Папки, Photos, сетка, лента, миниатюры | 2 000 кадров прокручиваются плавно, правка сохраняется в Photos, открывается снова, Live Photo остаётся живым |
-| **4. Ретушь и пресеты** | Кисть, пресеты, копирование | Правки переносятся на выделенные кадры, ретушь укладывается в цель |
+| **1. Core** | Copy of the fork, cleanup, engine, "Edit" and "Crop" tabs, opening a file and picking a photo from Photos through the system window (without library access), edit file, export | All settings work on HEIC, JPEG, PNG and both kinds of RAW from iPhone, speed targets are checked |
+| **2. Film** | Profile converter, film, halation, grain, "Film" tab | The reference, grain and halation checks pass, the user has looked at the result |
+| **3. Library** | Folders, Photos, grid, filmstrip, thumbnails | 2,000 frames scroll smoothly, an edit is saved to Photos, opens again, a Live Photo stays live |
+| **4. Retouching and presets** | Brush, presets, copying | Edits are transferred to selected frames, retouching meets the target |
 
-## 14. Остаётся на усмотрение исполнителя
+## 14. Left to the implementer's discretion
 
-Точные формулы слайдеров; структура шейдеров, текстур и кеша; размеры таблиц; вид нейтральной кривой; способ быстро считать функцию рассеяния и кристаллы на GPU, если физические параметры и проверки раздела 8 соблюдены; перенос алгоритма ретуши; сочетания клавиш, не названные здесь; оформление в духе Photomator; формат внутренних профилей.
+Exact slider formulas; structure of shaders, textures and cache; table sizes; the shape of the neutral curve; a way to compute the spread function and crystals quickly on the GPU, provided the physical parameters and the checks of section 8 are respected; porting the retouching algorithm; keyboard shortcuts not named here; visual design in the spirit of Photomator; the format of internal profiles.
