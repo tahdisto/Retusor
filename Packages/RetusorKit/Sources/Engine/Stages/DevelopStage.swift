@@ -21,7 +21,9 @@ struct DevelopStage: RenderStage {
     }
 
     func key(_ plan: RenderPlan) -> AnyHashable? {
-        if plan.source.encoding == .display && !ToneStage.adjusts(plan.settings) { return nil }
+        if plan.showsSharpenMask { return nil }
+        // An untouched picture is already what a screen can show.
+        if plan.source.encoding == .display && !ToneStage.adjusts(plan.settings) && !EffectsStage.adjusts(plan.settings) { return nil }
         return Key(white: ToneCurves.brightestWhite(plan.settings.light, source: plan.source), encoding: plan.source.encoding)
     }
 

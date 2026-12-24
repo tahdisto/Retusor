@@ -21,16 +21,17 @@ struct LocalLuminance {
         let radius = Int32(max(2, max(size.width, size.height) / 50))
         // Squares of stops need more than half precision.
         func texture() throws -> PooledTexture { try gpu.pool.texture(size.width, size.height, .rgba32Float) }
-        func blurred(_ input: PooledTexture) throws -> PooledTexture {
+        func bothWays(_ name: String, _ input: PooledTexture, _ radius: Int32) throws -> PooledTexture {
             let across = try texture(), down = try texture()
-            try gpu.run("local_blur", on: encoder, textures: [input.texture, across.texture], uniforms: Uniforms(radius: radius, vertical: 0, level: 0), size: size)
-            try gpu.run("local_blur", on: encoder, textures: [across.texture, down.texture], uniforms: Uniforms(radius: radius, vertical: 1, level: 0), size: size)
+            try gpu.run(name, on: encoder, textures: [input.texture, across.texture], uniforms: Uniforms(radius: radius, vertical: 0, level: 0), size: size)
+            try gpu.run(name, on: encoder, textures: [across.texture, down.texture], uniforms: Uniforms(radius: radius, vertical: 1, level: 0), size: size)
             return down
         }
+        func blurred(_ input: PooledTexture) throws -> PooledTexture { try bothWays("local_blur", input, radius) }
         let moments = try texture(), slopes = try texture()
         let level = Float(max(0, log2(shrink)))
         try gpu.run("local_moments", on: encoder, textures: [source.color, moments.texture], uniforms: Uniforms(radius: radius, vertical: 0, level: level), size: size)
-        try gpu.run("local_slopes", on: encoder, textures: [try blurred(moments).texture, slopes.texture], uniforms: Uniforms(radius: radius, vertical: 0, level: 0), size: size)
+        try gpu.run("local_slopes", on: encoder, textures: [try blurred(try bothWays("local_least", moments, max(1, radius / 2))).texture, slopes.texture], uniforms: Uniforms(radius: radius, vertical: 0, level: 0), size: size)
         let smooth = try blurred(slopes), result = try gpu.pool.texture(size.width, size.height)
         try gpu.run("copy_texture", on: encoder, textures: [smooth.texture, result.texture], uniforms: UInt32(0), size: size)
         return result

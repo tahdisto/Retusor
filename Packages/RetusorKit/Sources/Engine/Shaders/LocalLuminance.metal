@@ -17,6 +17,18 @@ kernel void local_moments(texture2d<float> source [[texture(0)]], texture2d<floa
     target.write(float4(light, light * light, haze, light * haze), position);
 }
 
+/// The least haze nearby: something dark is always close by, so what's left of its light is the air in front of it.
+kernel void local_least(texture2d<float, access::read> source [[texture(0)]], texture2d<float, access::write> target [[texture(1)]],
+                        constant LocalUniforms &u [[buffer(0)]], uint2 position [[thread_position_in_grid]]) {
+    int2 last = int2(source.get_width(), source.get_height()) - 1, step = u.vertical ? int2(0, 1) : int2(1, 0);
+    float4 value = source.read(position);
+    for (int offset = -u.radius; offset <= u.radius; offset++) {
+        value.z = min(value.z, source.read(uint2(clamp(int2(position) + step * offset, int2(0), last))).z);
+    }
+    value.w = value.x * value.z;
+    target.write(value, position);
+}
+
 kernel void local_blur(texture2d<float, access::read> source [[texture(0)]], texture2d<float, access::write> target [[texture(1)]],
                        constant LocalUniforms &u [[buffer(0)]], uint2 position [[thread_position_in_grid]]) {
     int2 last = int2(source.get_width(), source.get_height()) - 1, step = u.vertical ? int2(0, 1) : int2(1, 0);

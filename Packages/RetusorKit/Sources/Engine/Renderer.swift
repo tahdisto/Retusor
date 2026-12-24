@@ -8,7 +8,7 @@ public actor Renderer {
     let gpu: GPU
     private var cache = StageCache()
     private let geometry = GeometryStage()
-    private let stages: [any RenderStage] = [ToneStage(), DevelopStage(), FinishStage()]
+    private let stages: [any RenderStage] = [ToneStage(), EffectsStage(), DevelopStage(), FinishStage()]
     /// Each photo's surroundings, made once.
     private var locals: [(photo: UUID, texture: PooledTexture)] = []
 

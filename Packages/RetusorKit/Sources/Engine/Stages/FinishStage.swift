@@ -23,7 +23,7 @@ struct FinishStage: RenderStage {
 
     func key(_ plan: RenderPlan) -> AnyHashable? {
         let curve = plan.settings.curve, grading = plan.settings.grading
-        guard curve.adjusts || grading.adjusts else { return nil }
+        guard curve.adjusts || grading.adjusts, !plan.showsSharpenMask else { return nil }
         return Key(curve: curve.adjusts ? curve : nil, grading: grading.adjusts ? grading : nil)
     }
 

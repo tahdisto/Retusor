@@ -11,6 +11,9 @@ struct RenderPlan {
     let scale: Double
     let grid: GridRect
     let showsWholeFrame: Bool
+    let showsSharpenMask: Bool
+    /// What will be kept of the picture, in the same pixels as the region at full size.
+    let crop: CGRect
 
     init(_ request: RenderRequest, source: SourceImage) throws {
         let region = request.region
@@ -23,6 +26,9 @@ struct RenderPlan {
         let distortion = settings.optics.distortion
         transform = showsWholeFrame ? GeometryTransform(uncropped: settings.geometry, distortion: distortion, source: source.size)
             : GeometryTransform(settings.geometry, distortion: distortion, source: source.size)
+        crop = showsWholeFrame ? GeometryTransform(settings.geometry, distortion: distortion, source: source.size).crop
+            : CGRect(origin: .zero, size: transform.crop.size)
+        showsSharpenMask = request.overlay == .sharpenMask
         // Neighboring regions share their rounded edge, so tiles meet.
         let left = Int((region.minX * scale).rounded()), top = Int((region.minY * scale).rounded())
         grid = GridRect(x: left, y: top, width: max(1, Int((region.maxX * scale).rounded()) - left),
