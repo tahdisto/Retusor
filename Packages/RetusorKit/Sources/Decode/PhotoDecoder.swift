@@ -1,0 +1,123 @@
+import CoreImage
+import Edits
+import Engine
+import Foundation
+import ImageIO
+import Metal
+import UniformTypeIdentifiers
+
+public enum PhotoFormat: Sendable {
+    case heic, jpeg, png, tiff, webp, proRAW, raw
+
+    /// Light as the sensor saw it, with white balance still open.
+    public var isRaw: Bool { self == .proRAW || self == .raw }
+}
+
+/// Choices made while a RAW is decoded. Changing one decodes the photo again.
+public struct DecodeOptions: Hashable, Sendable {
+    /// The version the photo was first edited with, so it goes on looking the same.
+    public var decoderVersion: String?
+    public var lensProfile: Bool
+    /// The map in a ProRAW that brightens and darkens its areas, as Photos shows it.
+    public var localToneMap: Bool
+
+    public init(decoderVersion: String? = nil, lensProfile: Bool = true, localToneMap: Bool = true) {
+        self.decoderVersion = decoderVersion
+        self.lensProfile = lensProfile
+        self.localToneMap = localToneMap
+    }
+}
+
+public struct DecodedPhoto: Sendable {
+    public let source: SourceImage
+    public let format: PhotoFormat
+    public let metadata: PhotoMetadata
+    /// RAW only: the version used, and a newer one that could be if Apple's files for it were on this Mac.
+    public var decoderVersion: String?
+    public var newerDecoder: String?
+    public var hasLensProfile = false
+}
+
+/// Turns photo files into linear light. The files are only read.
+public actor PhotoDecoder {
+    private let canvas: DecodeCanvas
+
+    public init(device: MTLDevice) { canvas = DecodeCanvas(device: device) }
+
+    /// The preview saved in the file, or a small copy when there's none. Upright.
+    public func preview(_ url: URL, maxPixel: Int) async throws -> CGImage {
+        let (source, _) = try Self.open(url)
+        let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageIfAbsent: true, kCGImageSourceCreateThumbnailWithTransform: true,
+                                        kCGImageSourceThumbnailMaxPixelSize: maxPixel]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, CGImageSourceGetPrimaryImageIndex(source), options as CFDictionary) else { throw DecodeError.unreadable }
+        return image
+    }
+
+    public func decode(_ url: URL, options: DecodeOptions = .init()) async throws -> DecodedPhoto {
+        let (source, type) = try Self.open(url)
+        if type.conforms(to: .rawImage) { return try RawDecoder(url: url, options: options).decode(on: canvas) }
+        let format: PhotoFormat = switch type {
+        case .heic, .heif: .heic
+        case .jpeg: .jpeg
+        case .png: .png
+        case .tiff: .tiff
+        case .webP: .webp
+        default: throw DecodeError.unsupported
+        }
+        return try ImageDecoder(source: source, format: format).decode(on: canvas)
+    }
+
+    /// Gets Apple's files for the newest RAW decoder this photo can use. The app's only use of the network, and only
+    /// when the person asks.
+    public func downloadNewerDecoder(for url: URL) async throws {
+        guard let filter = CIRAWFilter(imageURL: url), let newest = filter.supportedDecoderVersions.last else { throw DecodeError.unreadable }
+        filter.decoderVersion = newest
+        try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, any Error>) in
+            _ = filter.downloadResources(timeout: 600) { error in
+                if let error { done.resume(throwing: error) } else { done.resume() }
+            }
+        }
+    }
+
+    private static func open(_ url: URL) throws -> (CGImageSource, UTType) {
+        guard FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) else { throw DecodeError.missing }
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let type = CGImageSourceGetType(source).flatMap({ UTType($0 as String) }), CGImageSourceGetCount(source) > 0 else { throw DecodeError.unreadable }
+        return (source, type)
+    }
+}
+
+/// Core Image set up to draw into the engine's textures: linear Rec.2020, half floats, nothing clipped.
+final class DecodeCanvas {
+    static let space = CGColorSpace(name: CGColorSpace.extendedLinearITUR_2020)!
+
+    let device: MTLDevice
+    let gainMaps: GainMapMaker?
+    private let context: CIContext
+
+    init(device: MTLDevice) {
+        self.device = device
+        context = CIContext(mtlDevice: device, options: [.workingFormat: CIFormat.RGBAh, .workingColorSpace: Self.space, .cacheIntermediates: false])
+        gainMaps = try? GainMapMaker(device: device)
+    }
+
+    /// `image` at `size`, its first row at the top.
+    func draw(_ image: CIImage, size: PixelSize) throws -> MTLTexture {
+        let texture = try SourceImage.makeTexture(device, size, .rgba16Float)
+        let target = CIRenderDestination(mtlTexture: texture, commandBuffer: nil)
+        target.colorSpace = Self.space
+        target.isFlipped = true
+        target.isClamped = false
+        target.isDithered = false
+        target.alphaMode = .premultiplied
+        let extent = image.extent
+        let placed = image.transformed(by: CGAffineTransform(translationX: -extent.minX, y: -extent.minY)
+            .concatenating(CGAffineTransform(scaleX: Double(size.width) / extent.width, y: Double(size.height) / extent.height)))
+        do {
+            _ = try context.startTask(toRender: placed, from: CGRect(origin: .zero, size: size.cgSize), to: target, at: .zero).waitUntilCompleted()
+        } catch {
+            throw DecodeError.unreadable
+        }
+        return texture
+    }
+}

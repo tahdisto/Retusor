@@ -32,15 +32,14 @@ enum ToneCurves {
         return p
     }
 
-    /// Apple's default RAW curve, 64 values for tones 0…1 a square root apart.
-    static let apple: [Float] = {
-        let points: [(Double, Double)] = [(0, 0), (0.062, 0.094), (0.196, 0.421), (0.329, 0.637), (0.463, 0.776), (0.597, 0.870),
-                                          (0.730, 0.934), (0.866, 0.975), (1, 1)]
-        return (0..<64).map { index in
-            let x = pow(Double(index) / 63, 2)
-            let next = points.firstIndex { $0.0 >= x && $0.0 > 0 } ?? points.count - 1
-            let (x0, y0) = points[next - 1], (x1, y1) = points[next]
-            return Float(y0 + (y1 - y0) * (x - x0) / (x1 - x0))
-        }
-    }()
+    /// Apple's default RAW curve, 64 values for tones 0…1 whose square roots are evenly spaced. Read off the system's
+    /// decoder on macOS 27 with a synthetic RAW.
+    static let apple: [Float] = [
+        0, 0.0002, 0.0008, 0.0018, 0.0031, 0.0053, 0.008, 0.0116, 0.0161, 0.0219, 0.0289, 0.0373,
+        0.0474, 0.0594, 0.0732, 0.0889, 0.1067, 0.1265, 0.1483, 0.1719, 0.1969, 0.2233, 0.2506, 0.2788,
+        0.3076, 0.3368, 0.366, 0.3951, 0.4239, 0.4521, 0.4797, 0.507, 0.5337, 0.5599, 0.5853, 0.6099,
+        0.6338, 0.6568, 0.6791, 0.7005, 0.721, 0.7407, 0.7597, 0.7779, 0.7955, 0.8126, 0.829, 0.8448,
+        0.8598, 0.8743, 0.8879, 0.9009, 0.913, 0.9245, 0.9351, 0.945, 0.9542, 0.9627, 0.9705, 0.9775,
+        0.984, 0.9899, 0.9952, 1,
+    ]
 }

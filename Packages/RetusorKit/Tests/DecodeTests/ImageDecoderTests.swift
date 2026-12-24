@@ -1,0 +1,125 @@
+import CoreGraphics
+import Edits
+import Engine
+import Foundation
+import ImageIO
+import TestSupport
+import Testing
+import UniformTypeIdentifiers
+import simd
+@testable import Decode
+
+@Suite struct ImageDecoderTests {
+    private let decoder = PhotoDecoder(device: TestGPU.device)
+    private let folder: URL
+
+    init() throws { folder = try FixtureFiles.folder() }
+
+    @Test(arguments: [UTType.heic, .jpeg]) func gainMapGivesRealHighlights(type: UTType) async throws {
+        let url = folder.appending(path: "photo.\(type.preferredFilenameExtension!)")
+        try FixtureFiles.gainMapPhoto(at: url, type: type)
+        let photo = try await decoder.decode(url)
+        #expect(photo.format == (type == .heic ? .heic : .jpeg) && photo.source.encoding == .display && photo.source.size == PixelSize(width: 1024, height: 512))
+        #expect(abs(photo.source.pixel(800, 200).x - 1) < 0.01 && abs(photo.source.pixel(200, 200).x - 0.5) < 0.01)
+        #expect(abs(try #require(photo.source.gain(at: 0.8, 0.5)) - 2) < 0.05)
+        #expect(abs(try #require(photo.source.gain(at: 0.2, 0.5))) < 0.02)
+        #expect(photo.source.headroom >= 3.9 && !photo.source.hasAlpha)
+    }
+
+    @Test func gainMapTurnsWithThePhoto() async throws {
+        let url = folder.appending(path: "portrait.heic")
+        try FixtureFiles.gainMapPhoto(at: url, type: .heic, orientation: .right)
+        let photo = try await decoder.decode(url)
+        #expect(photo.source.size == PixelSize(width: 512, height: 1024) && photo.metadata.pixelSize == photo.source.size)
+        // Turned clockwise, what was on the right is at the bottom.
+        #expect(photo.source.pixel(250, 800).x > 0.98 && photo.source.pixel(250, 200).x < 0.52)
+        #expect(try #require(photo.source.gain(at: 0.5, 0.8)) > 1.9)
+        #expect(abs(try #require(photo.source.gain(at: 0.5, 0.2))) < 0.02)
+    }
+
+    @Test func png16KeepsPrecisionAndAlpha() async throws {
+        func encoded(_ value: Float) -> Float { value <= 0.0031308 ? value * 12.92 : 1.055 * pow(value, 1 / 2.4) - 0.055 }
+        let opaque = folder.appending(path: "ramp.png"), clear = folder.appending(path: "clear.png")
+        try FixtureFiles.png16(at: opaque, alpha: false)
+        try FixtureFiles.png16(at: clear, alpha: true)
+        let photo = try await decoder.decode(opaque)
+        #expect(photo.format == .png && !photo.source.hasAlpha && photo.source.gain == nil && photo.source.headroom == 1)
+        // A 12-bit step, or the space between two half floats where that's wider.
+        for x in stride(from: 0, to: 1024, by: 7) { #expect(abs(encoded(photo.source.pixel(x, 4).y) - Float(x) / 1023) <= 1.3 / 4096) }
+        let half = try await decoder.decode(clear).source
+        #expect(half.hasAlpha)
+        let pixel = half.pixel(700, 12), solid = half.pixel(700, 3)
+        #expect(abs(pixel.w - 0.5) < 0.001 && solid.w == 1)
+        #expect(abs(pixel.y / pixel.w - solid.y) < 0.003)
+    }
+
+    @Test func embeddedProfilesAreHonored() async throws {
+        let color = CGColor(colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!, components: [0.8, 0.35, 0.2, 1])!
+        var results: [SIMD4<Float>] = []
+        for (name, space) in [("srgb", CGColorSpace.sRGB), ("p3", CGColorSpace.displayP3), ("adobe", CGColorSpace.adobeRGB1998)] {
+            let url = folder.appending(path: "\(name).png")
+            try FixtureFiles.flat(at: url, type: .png, size: PixelSize(width: 40, height: 30), color: color, space: space)
+            results.append(try await decoder.decode(url).source.pixel(20, 15))
+        }
+        #expect(abs(results[0] - results[1]).max() < 0.005 && abs(results[0] - results[2]).max() < 0.005)
+        #expect(results[0].x > 0.4 && results[0].x < 0.55)
+    }
+
+    @Test func aWidePhotoOpensAndATooWideOneIsRefused() async throws {
+        let gray = CGColor(gray: 0.5, alpha: 1)
+        let wide = folder.appending(path: "wide.png"), tooWide = folder.appending(path: "toowide.png")
+        try FixtureFiles.flat(at: wide, type: .png, size: PixelSize(width: 16382, height: 40), color: gray, space: CGColorSpace.sRGB)
+        try FixtureFiles.flat(at: tooWide, type: .png, size: PixelSize(width: 16400, height: 8), color: gray, space: CGColorSpace.sRGB)
+        #expect(try await decoder.decode(wide).source.size == PixelSize(width: 16382, height: 40))
+        await #expect(throws: DecodeError.tooLarge(PixelSize(width: 16400, height: 8))) { try await decoder.decode(tooWide) }
+    }
+
+    @Test(arguments: ["heic", "jpg", "png", "dng"]) func brokenFilesAreRefused(_ name: String) async throws {
+        let broken = folder.appending(path: "broken.\(name)")
+        try Data("this is not a photo".utf8).write(to: broken)
+        await #expect(throws: DecodeError.unreadable) { try await decoder.decode(broken) }
+        await #expect(throws: DecodeError.unreadable) { try await decoder.preview(broken, maxPixel: 200) }
+        await #expect(throws: DecodeError.missing) { try await decoder.decode(folder.appending(path: "gone.\(name)")) }
+    }
+
+    @Test func aFileCutShortIsRefusedOrOpens() async throws {
+        let whole = folder.appending(path: "whole.heic"), cut = folder.appending(path: "cut.heic")
+        try FixtureFiles.gainMapPhoto(at: whole, type: .heic)
+        let data = try Data(contentsOf: whole)
+        try data.prefix(data.count / 3).write(to: cut)
+        await #expect(throws: DecodeError.self) { try await decoder.decode(cut) }
+    }
+
+    @Test func otherKindsOfFilesAreRefused() async throws {
+        let url = folder.appending(path: "animation.gif")
+        try FixtureFiles.flat(at: url, type: .gif, size: PixelSize(width: 8, height: 8), color: CGColor(gray: 0, alpha: 1), space: CGColorSpace.sRGB)
+        await #expect(throws: DecodeError.unsupported) { try await decoder.decode(url) }
+    }
+
+    @Test func previewIsUprightAndFast() async throws {
+        let url = folder.appending(path: "big.heic")
+        let context = CGContext(data: nil, width: 5712, height: 4284, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.displayP3)!,
+                                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        for index in 0..<200 {
+            context.setFillColor(CGColor(gray: CGFloat(index % 9) / 9, alpha: 1))
+            context.fill(CGRect(x: index * 97 % 5000, y: index * 61 % 4000, width: 600, height: 400))
+        }
+        try FixtureFiles.write(context.makeImage()!, to: url, type: .heic, properties: [kCGImageDestinationEmbedThumbnail: true, kCGImagePropertyOrientation: 6])
+        let start = ContinuousClock.now, preview = try await decoder.preview(url, maxPixel: 1200), time = ContinuousClock.now - start
+        #expect(preview.height > preview.width && max(preview.width, preview.height) <= 1200)
+        #expect(time < .milliseconds(100))
+    }
+
+    @Test func metadataIsKept() async throws {
+        let url = folder.appending(path: "dated.jpg")
+        let context = CGContext(data: nil, width: 60, height: 40, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        try FixtureFiles.write(context.makeImage()!, to: url, type: .jpeg, properties: [
+            kCGImagePropertyExifDictionary: [kCGImagePropertyExifDateTimeOriginal: "2026:07:14 18:30:05", kCGImagePropertyExifOffsetTimeOriginal: "+03:00"],
+            kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFModel: "iPhone 17"],
+        ])
+        let metadata = try await decoder.decode(url).metadata
+        #expect(metadata.captureDate == ISO8601DateFormatter().date(from: "2026-07-14T15:30:05Z"))
+        #expect((metadata.properties[kCGImagePropertyTIFFDictionary] as? [CFString: Any])?[kCGImagePropertyTIFFModel] as? String == "iPhone 17")
+    }
+}
