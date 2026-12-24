@@ -79,6 +79,9 @@ public struct GeometryTransform: Equatable, Sendable {
         PixelSize(width: max(1, Int(crop.width.rounded())), height: max(1, Int(crop.height.rounded())))
     }
 
+    /// Whether pixels of the picture line up with the photo's: nothing but quarter turns, flips and a crop.
+    public var isRightAngled: Bool { distortionK == 0 && fromFrame == matrix_identity_double3x3 }
+
     /// Output pixels to photo pixels with the distortion taken out, for the shader.
     public var matrix: simd_float3x3 {
         let result = toSource * Self.rows([1, 0, crop.minX], [0, 1, crop.minY])

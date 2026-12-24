@@ -1,0 +1,107 @@
+import Metal
+import os
+
+public enum EngineError: Error, Equatable {
+    case noQueue
+    case missingFunction(String)
+    case allocation
+    /// Wider or taller than a texture can be.
+    case tooLarge(width: Int, height: Int)
+    /// A region with nothing in it, or a scale outside 0…1.
+    case emptyRegion
+    case failed(String)
+}
+
+/// The engine's compiled shaders.
+enum ShaderLibrary {
+    static func load(_ device: MTLDevice) throws -> MTLLibrary {
+        try device.makeDefaultLibrary(bundle: .module)
+    }
+}
+
+/// The device with everything made once and used by every stage.
+final class GPU {
+    static let largestSide = 16384
+
+    let device: MTLDevice
+    let queue: MTLCommandQueue
+    let pool: TexturePool
+    private let library: MTLLibrary
+    private var pipelines: [String: MTLComputePipelineState] = [:]
+
+    init(device: MTLDevice) throws {
+        guard let queue = device.makeCommandQueue() else { throw EngineError.noQueue }
+        self.device = device
+        self.queue = queue
+        pool = TexturePool(device: device)
+        library = try ShaderLibrary.load(device)
+    }
+
+    func pipeline(_ name: String) throws -> MTLComputePipelineState {
+        if let pipeline = pipelines[name] { return pipeline }
+        guard let function = library.makeFunction(name: name) else { throw EngineError.missingFunction(name) }
+        let pipeline = try device.makeComputePipelineState(function: function)
+        pipelines[name] = pipeline
+        return pipeline
+    }
+
+    /// Runs `name` once for each pixel of `size`. `textures` are bound in order, nil ones left out.
+    func run<Uniforms>(_ name: String, on encoder: MTLComputeCommandEncoder, textures: [MTLTexture?], buffers: [MTLBuffer] = [],
+                       uniforms: Uniforms, size: (width: Int, height: Int)) throws {
+        let pipeline = try pipeline(name)
+        encoder.setComputePipelineState(pipeline)
+        for (index, texture) in textures.enumerated() { encoder.setTexture(texture, index: index) }
+        withUnsafeBytes(of: uniforms) { encoder.setBytes($0.baseAddress!, length: $0.count, index: 0) }
+        for (index, buffer) in buffers.enumerated() { encoder.setBuffer(buffer, offset: 0, index: index + 1) }
+        let across = pipeline.threadExecutionWidth
+        encoder.dispatchThreads(MTLSize(width: size.width, height: size.height, depth: 1),
+                                threadsPerThreadgroup: MTLSize(width: across, height: pipeline.maxTotalThreadsPerThreadgroup / across, depth: 1))
+    }
+}
+
+/// A texture that goes back to its pool when nothing holds it any more.
+final class PooledTexture: @unchecked Sendable {
+    let texture: MTLTexture
+    private let pool: TexturePool
+
+    fileprivate init(_ texture: MTLTexture, pool: TexturePool) {
+        self.texture = texture
+        self.pool = pool
+    }
+
+    deinit { pool.take(back: texture) }
+}
+
+/// Textures ready to be used again: making a screenful of new ones for each frame of a drag costs more than drawing it.
+final class TexturePool: @unchecked Sendable {
+    private struct Shape: Hashable { var width, height: Int; var format: MTLPixelFormat }
+    private let device: MTLDevice
+    private let free = OSAllocatedUnfairLock(uncheckedState: [(shape: Shape, texture: MTLTexture)]())
+    /// Enough for two frames of every stage, after which the oldest go.
+    private static let limit = 12
+
+    init(device: MTLDevice) { self.device = device }
+
+    func texture(_ width: Int, _ height: Int, _ format: MTLPixelFormat = .rgba16Float) throws -> PooledTexture {
+        let shape = Shape(width: width, height: height, format: format)
+        let used = free.withLockUnchecked { free -> MTLTexture? in
+            guard let index = free.lastIndex(where: { $0.shape == shape }) else { return nil }
+            return free.remove(at: index).texture
+        }
+        if let used { return PooledTexture(used, pool: self) }
+        guard width <= GPU.largestSide, height <= GPU.largestSide else { throw EngineError.tooLarge(width: width, height: height) }
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: width, height: height, mipmapped: false)
+        descriptor.usage = [.shaderRead, .shaderWrite]
+        descriptor.storageMode = .private
+        guard let texture = device.makeTexture(descriptor: descriptor) else { throw EngineError.allocation }
+        return PooledTexture(texture, pool: self)
+    }
+
+    fileprivate func take(back texture: MTLTexture) {
+        let shape = Shape(width: texture.width, height: texture.height, format: texture.pixelFormat)
+        free.withLockUnchecked { free in
+            free.append((shape, texture))
+            if free.count > Self.limit { free.removeFirst() }
+        }
+    }
+}

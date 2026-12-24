@@ -1,0 +1,88 @@
+import Edits
+import Foundation
+import Metal
+
+/// The color of a light: Kelvin, and how far it leans to green (negative) or magenta (positive).
+public struct WhitePoint: Codable, Hashable, Sendable {
+    public var temperature: Double
+    public var tint: Double
+
+    public init(temperature: Double, tint: Double) {
+        self.temperature = temperature
+        self.tint = tint
+    }
+}
+
+/// A photo as decoded, on the GPU. It never changes.
+public final class SourceImage: @unchecked Sendable {
+    public enum Encoding: Sendable {
+        /// Already rendered for a screen, as HEIC, JPEG and PNG are: white is 1.
+        case display
+        /// Light as it was in front of the camera, from a RAW.
+        case sceneNeutral
+        /// The same, to be shown the way Photos shows a ProRAW.
+        case sceneApple
+    }
+
+    public let id = UUID()
+    /// Linear Rec.2020 multiplied by alpha, upright, with mipmaps.
+    public let color: MTLTexture
+    /// log2 of HDR over SDR, upright, with mipmaps. It may be smaller than `color`.
+    public let gain: MTLTexture?
+    /// How far above white the HDR version goes, 1 when there's none.
+    public let headroom: Float
+    public let encoding: Encoding
+    /// RAW only.
+    public let asShot: WhitePoint?
+    public let hasAlpha: Bool
+
+    public var size: PixelSize { PixelSize(width: color.width, height: color.height) }
+
+    public init(color: MTLTexture, gain: MTLTexture? = nil, headroom: Float = 1, encoding: Encoding, asShot: WhitePoint? = nil,
+                hasAlpha: Bool = false) throws {
+        self.color = color
+        self.gain = gain
+        self.headroom = max(1, headroom)
+        self.encoding = encoding
+        self.asShot = asShot
+        self.hasAlpha = hasAlpha
+        guard let queue = color.device.makeCommandQueue(), let commands = queue.makeCommandBuffer(),
+              let blit = commands.makeBlitCommandEncoder() else { throw EngineError.allocation }
+        for texture in [color, gain].compactMap(\.self) where texture.mipmapLevelCount > 1 { blit.generateMipmaps(for: texture) }
+        blit.endEncoding()
+        commands.commit()
+        commands.waitUntilCompleted()
+        if let error = commands.error { throw EngineError.failed(error.localizedDescription) }
+    }
+
+    /// From numbers in memory: four for each pixel of `pixels`, one for each of `gain`.
+    public convenience init(device: MTLDevice, size: PixelSize, pixels: [Float16], gain: [Float16]? = nil, gainSize: PixelSize? = nil,
+                            headroom: Float = 1, encoding: Encoding, asShot: WhitePoint? = nil, hasAlpha: Bool = false) throws {
+        let color = try Self.makeTexture(device, size, .rgba16Float)
+        pixels.withUnsafeBytes {
+            color.replace(region: MTLRegionMake2D(0, 0, size.width, size.height), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: size.width * 8)
+        }
+        let gainTexture = try gain.map { gain in
+            let gainSize = gainSize ?? size
+            let texture = try Self.makeTexture(device, gainSize, .r16Float)
+            gain.withUnsafeBytes {
+                texture.replace(region: MTLRegionMake2D(0, 0, gainSize.width, gainSize.height), mipmapLevel: 0, withBytes: $0.baseAddress!,
+                                bytesPerRow: gainSize.width * 2)
+            }
+            return texture
+        }
+        try self.init(color: color, gain: gainTexture, headroom: headroom, encoding: encoding, asShot: asShot, hasAlpha: hasAlpha)
+    }
+
+    /// An empty texture of the kind a source needs, to be filled by a decoder.
+    public static func makeTexture(_ device: MTLDevice, _ size: PixelSize, _ format: MTLPixelFormat) throws -> MTLTexture {
+        guard size.width > 0, size.height > 0, size.longSide <= GPU.largestSide else {
+            throw EngineError.tooLarge(width: size.width, height: size.height)
+        }
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: size.width, height: size.height, mipmapped: true)
+        descriptor.usage = [.shaderRead, .shaderWrite, .renderTarget]
+        descriptor.storageMode = .shared
+        guard let texture = device.makeTexture(descriptor: descriptor) else { throw EngineError.allocation }
+        return texture
+    }
+}

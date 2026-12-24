@@ -1,0 +1,50 @@
+import CoreGraphics
+import Edits
+import Metal
+
+/// One render, worked out before anything is drawn.
+struct RenderPlan {
+    let settings: EditSettings
+    let source: SourceImage
+    let transform: GeometryTransform
+    /// Rendered pixels for each finished one.
+    let scale: Double
+    let grid: GridRect
+    let showsWholeFrame: Bool
+
+    init(_ request: RenderRequest, source: SourceImage) throws {
+        let region = request.region
+        guard request.scale > 0, request.scale <= 1, region.width > 0, region.height > 0,
+              [region.minX, region.minY, region.maxX, region.maxY].allSatisfy(\.isFinite) else { throw EngineError.emptyRegion }
+        settings = request.settings.normalized()
+        self.source = source
+        scale = request.scale
+        showsWholeFrame = request.showsWholeFrame
+        let distortion = settings.optics.distortion
+        transform = showsWholeFrame ? GeometryTransform(uncropped: settings.geometry, distortion: distortion, source: source.size)
+            : GeometryTransform(settings.geometry, distortion: distortion, source: source.size)
+        // Neighboring regions share their rounded edge, so tiles meet.
+        let left = Int((region.minX * scale).rounded()), top = Int((region.minY * scale).rounded())
+        grid = GridRect(x: left, y: top, width: max(1, Int((region.maxX * scale).rounded()) - left),
+                        height: max(1, Int((region.maxY * scale).rounded()) - top))
+    }
+
+    /// The region really rendered, in finished pixels.
+    var region: CGRect {
+        CGRect(x: Double(grid.x) / scale, y: Double(grid.y) / scale, width: Double(grid.width) / scale, height: Double(grid.height) / scale)
+    }
+}
+
+/// A stage that draws one piece of the picture from the piece before it.
+protocol RenderStage {
+    var stage: Stage { get }
+    /// What the result depends on, or nil when the stage would change nothing.
+    func key(_ plan: RenderPlan) -> AnyHashable?
+    /// How many rendered pixels around a pixel it looks at.
+    func margin(_ plan: RenderPlan) -> Int
+    func encode(_ input: StageImage, grid: GridRect, plan: RenderPlan, gpu: GPU, encoder: MTLComputeCommandEncoder) throws -> StageImage
+}
+
+extension RenderStage {
+    func margin(_ plan: RenderPlan) -> Int { 0 }
+}
