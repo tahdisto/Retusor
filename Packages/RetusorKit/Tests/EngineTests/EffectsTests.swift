@@ -6,10 +6,6 @@ import simd
 @testable import Engine
 
 @Suite struct EffectsTests {
-    private func deviation(_ values: some Collection<Float>) -> Float {
-        let mean = values.reduce(0, +) / Float(values.count)
-        return sqrt(values.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / Float(values.count))
-    }
 
     /// Smooth blotches of several sizes, like a photo out of focus.
     private func scenery(_ size: PixelSize) -> SourceImage {

@@ -16,6 +16,7 @@ struct GeometryStage {
         var exact: UInt32
         var clearsOutside: UInt32
         var hasGain: UInt32
+        var aberration: SIMD2<Float>
     }
 
     private struct Key: Hashable {
@@ -24,18 +25,19 @@ struct GeometryStage {
         var grid: GridRect
         var scale: Double
         var showsWholeFrame: Bool
+        var removesAberration: Bool
     }
 
     func key(_ plan: RenderPlan, grid: GridRect) -> AnyHashable {
         Key(geometry: plan.settings.geometry, distortion: plan.settings.optics.distortion, grid: grid, scale: plan.scale,
-            showsWholeFrame: plan.showsWholeFrame)
+            showsWholeFrame: plan.showsWholeFrame, removesAberration: plan.settings.optics.removeChromaticAberration)
     }
 
-    /// `source` is the photo itself, or a cleaned-up copy that may be smaller.
-    func encode(_ source: MTLTexture, local: MTLTexture, grid: GridRect, plan: RenderPlan, gpu: GPU, encoder: MTLComputeCommandEncoder) throws -> StageImage {
+    /// `part` is the photo itself, or a cleaned-up piece of it that may be smaller.
+    func encode(_ part: SourcePart, local: MTLTexture, aberration: ChromaticAberration, grid: GridRect, plan: RenderPlan, gpu: GPU, encoder: MTLComputeCommandEncoder) throws -> StageImage {
         let full = plan.source.size
         let size = SIMD2(Float(full.width), Float(full.height))
-        let isExact = plan.scale == 1 && plan.transform.isRightAngled && source.width == full.width
+        let isExact = plan.scale == 1 && plan.transform.isRightAngled && Double(part.texture.width) == part.rect.width && aberration == .none
         var matrix = plan.transform.matrix
         if isExact {
             // A crop that starts between two pixels starts at one of them, rather than blurring the whole photo.
@@ -43,12 +45,14 @@ struct GeometryStage {
             matrix.columns.2.y = matrix.columns.2.y.rounded(.down)
         }
         let step = Float(1 / plan.scale)
-        let uniforms = Uniforms(matrix: matrix * simd_float3x3(diagonal: SIMD3(step, step, 1)), sourceSize: size, partOrigin: .zero, partSize: size,
+        let uniforms = Uniforms(matrix: matrix * simd_float3x3(diagonal: SIMD3(step, step, 1)), sourceSize: size,
+                                partOrigin: SIMD2(Float(part.rect.minX), Float(part.rect.minY)), partSize: SIMD2(Float(part.rect.width), Float(part.rect.height)),
                                 origin: SIMD2(Int32(grid.x), Int32(grid.y)), distortionK: plan.transform.distortionK,
                                 hasAlpha: plan.source.hasAlpha ? 1 : 0, exact: isExact ? 1 : 0, clearsOutside: plan.showsWholeFrame ? 1 : 0,
-                                hasGain: plan.source.gain == nil ? 0 : 1)
+                                hasGain: plan.source.gain == nil ? 0 : 1,
+                                aberration: SIMD2(aberration.red, aberration.blue))
         let color = try gpu.pool.texture(grid.width, grid.height), surroundings = try gpu.pool.texture(grid.width, grid.height)
-        try gpu.run("geometry_color", on: encoder, textures: [source, local, plan.source.gain ?? local, color.texture, surroundings.texture],
+        try gpu.run("geometry_color", on: encoder, textures: [part.texture, local, plan.source.gain ?? local, color.texture, surroundings.texture],
                     uniforms: uniforms, size: (grid.width, grid.height))
         return StageImage(color: color, surroundings: surroundings, grid: grid)
     }

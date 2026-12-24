@@ -15,6 +15,8 @@ struct GeometryUniforms {
     /// Clears what lies outside the photo instead of repeating its edge.
     uint clearsOutside;
     uint hasGain;
+    /// How much larger the lens drew red and blue.
+    float2 aberration;
 };
 
 constexpr sampler smooth(coord::normalized, address::clamp_to_edge, filter::linear, mip_filter::linear);
@@ -58,9 +60,19 @@ static float4 sampleSource(texture2d<float> source, float2 point, float level, c
     float2 ratio = float2(source.get_width(), source.get_height()) / u.partSize;
     float2 inside = point - u.partOrigin;
     level = max(0.0, level + log2(ratio.x));
-    if (level >= 1) { return source.sample(smooth, inside / u.partSize, metal::level(level)); }
+    if (level >= 1 && source.get_num_mip_levels() > 1) { return source.sample(smooth, inside / u.partSize, metal::level(level)); }
     float4 sharp = bicubic(source, inside * ratio);
-    return level > 0.001 ? mix(sharp, source.sample(smooth, inside / u.partSize, metal::level(1)), level) : sharp;
+    if (level <= 0.001) { return sharp; }
+    float4 soft;
+    if (source.get_num_mip_levels() > 1) {
+        soft = source.sample(smooth, inside / u.partSize, metal::level(1));
+    } else {
+        // No smaller copy to read, so the four pixels around stand in for it.
+        float2 texel = 0.5 / float2(source.get_width(), source.get_height());
+        soft = (source.sample(smooth, inside / u.partSize - texel) + source.sample(smooth, inside / u.partSize + texel)
+                + source.sample(smooth, inside / u.partSize + float2(texel.x, -texel.y)) + source.sample(smooth, inside / u.partSize + float2(-texel.x, texel.y))) / 4;
+    }
+    return mix(sharp, soft, min(level, 1.0));
 }
 
 kernel void geometry_color(texture2d<float> source [[texture(0)]], texture2d<float> local [[texture(1)]],
@@ -76,6 +88,11 @@ kernel void geometry_color(texture2d<float> source [[texture(0)]], texture2d<flo
         color = source.read(uint2(clamp(int2(floor(point - u.partOrigin)), int2(0), last)));
     } else {
         color = sampleSource(source, point, level, u);
+        if (any(u.aberration != 1)) {
+            float2 center = u.sourceSize / 2;
+            color.r = sampleSource(source, center + (point - center) * u.aberration.x, level, u).r;
+            color.b = sampleSource(source, center + (point - center) * u.aberration.y, level, u).b;
+        }
     }
     if (u.hasAlpha) { color.rgb = color.a > 0 ? color.rgb / color.a : 0; } else { color.a = 1; }
     if (u.clearsOutside) {

@@ -7,10 +7,12 @@ import Metal
 public actor Renderer {
     let gpu: GPU
     private var cache = StageCache()
+    private let denoise = DenoiseStage()
     private let geometry = GeometryStage()
     private let stages: [any RenderStage] = [ToneStage(), EffectsStage(), DevelopStage(), FinishStage()]
     /// Each photo's surroundings, made once.
     private var locals: [(photo: UUID, texture: PooledTexture)] = []
+    private var aberrations: [(photo: UUID, value: ChromaticAberration)] = []
 
     public init(device: MTLDevice) throws { gpu = try GPU(device: device) }
 
@@ -30,8 +32,12 @@ public actor Renderer {
             locals.removeAll()
             throw error
         }
+        var image = result.image
+        if case .clipping(let highlights, let shadows) = request.overlay, highlights || shadows {
+            image = try await marked(image, highlights: highlights, shadows: shadows)
+        }
         return RenderedFrame(region: plan.region, scale: plan.scale, milliseconds: (ContinuousClock.now - start) / .milliseconds(1),
-                             computed: result.computed, image: result.image)
+                             computed: result.computed, image: image)
     }
 
     /// Hands the GPU every stage that has something new to do. No other render can cut in: there's no `await` here.
@@ -41,9 +47,15 @@ public actor Renderer {
         var grids = [plan.grid]
         for (stage, _) in active.reversed() { grids.insert(grids[0].expanded(by: stage.margin(plan)), at: 0) }
 
-        var keys = [StageKey().adding(geometry.key(plan, grid: grids[0]))]
-        for (index, item) in active.enumerated() { keys.append(keys[index].adding(item.stage.stage).adding(item.key).adding(grids[index + 1])) }
-        let names = [Stage.geometry] + active.map(\.stage.stage)
+        let cleaning = denoise.work(plan, for: grids[0])
+        var names: [Stage] = [], keys: [StageKey] = []
+        func add(_ stage: Stage, _ key: AnyHashable, _ grid: GridRect?) {
+            names.append(stage)
+            keys.append((keys.last ?? StageKey()).adding(stage).adding(key).adding(grid))
+        }
+        if let cleaning { add(.denoise, cleaning.key, nil) }
+        add(.geometry, geometry.key(plan, grid: grids[0]), nil)
+        for (index, item) in active.enumerated() { add(item.stage.stage, item.key, grids[index + 1]) }
 
         // The last result that still holds is where the work starts.
         let photo = plan.source.id
@@ -56,17 +68,23 @@ public actor Renderer {
         guard let commands = gpu.queue.makeCommandBuffer(), let encoder = commands.makeComputeCommandEncoder() else { throw EngineError.allocation }
         var results: [(stage: Stage, key: StageKey, image: StageImage)] = []
         do {
-            var image: StageImage
-            if let found {
-                image = found.entry.image
-            } else {
-                let local = try local(plan.source, encoder: encoder)
-                image = try geometry.encode(plan.source.color, local: local.texture, grid: grids[0], plan: plan, gpu: gpu, encoder: encoder)
-                results.append((.geometry, keys[0], image))
-            }
-            for index in (found?.index ?? 0)..<active.count {
-                image = try active[index].stage.encode(image, grid: grids[index + 1], plan: plan, gpu: gpu, encoder: encoder)
-                results.append((names[index + 1], keys[index + 1], image))
+            var image = found?.entry.image
+            for index in ((found?.index ?? -1) + 1)..<names.count {
+                let next: StageImage
+                switch names[index] {
+                case .denoise:
+                    next = try denoise.encode(cleaning!, plan: plan, gpu: gpu, encoder: encoder)
+                case .geometry:
+                    let part = image.map { SourcePart(texture: $0.color.texture, rect: cleaning!.rect) }
+                        ?? SourcePart(texture: plan.source.color, rect: CGRect(origin: .zero, size: plan.source.size.cgSize))
+                    next = try geometry.encode(part, local: try local(plan.source, encoder: encoder).texture, aberration: aberration(plan), grid: grids[0],
+                                               plan: plan, gpu: gpu, encoder: encoder)
+                default:
+                    let step = index - (names.count - active.count)
+                    next = try active[step].stage.encode(image!, grid: grids[step + 1], plan: plan, gpu: gpu, encoder: encoder)
+                }
+                results.append((names[index], keys[index], next))
+                image = next
             }
         } catch {
             encoder.endEncoding()
@@ -78,6 +96,33 @@ public actor Renderer {
             for result in results { cache.store(.init(key: result.key, image: result.image, work: work), result.stage, photo: photo) }
         }
         return (results[results.count - 1].image, work, results.map(\.stage))
+    }
+
+    /// Paints clipped pixels over a finished frame.
+    private func marked(_ image: StageImage, highlights: Bool, shadows: Bool) async throws -> StageImage {
+        guard let commands = gpu.queue.makeCommandBuffer(), let encoder = commands.makeComputeCommandEncoder() else { throw EngineError.allocation }
+        let color: PooledTexture
+        do {
+            color = try gpu.pool.texture(image.grid.width, image.grid.height)
+            try gpu.run("overlay_clipping", on: encoder, textures: [image.color.texture, color.texture], uniforms: SIMD2<UInt32>(highlights ? 1 : 0, shadows ? 1 : 0),
+                        size: (image.grid.width, image.grid.height))
+        } catch {
+            encoder.endEncoding()
+            throw error
+        }
+        encoder.endEncoding()
+        let result = StageImage(color: color, surroundings: nil, grid: image.grid)
+        try await submit(commands, holding: [image, result]).value
+        return result
+    }
+
+    private func aberration(_ plan: RenderPlan) -> ChromaticAberration {
+        guard plan.settings.optics.removeChromaticAberration else { return .none }
+        if let measured = aberrations.first(where: { $0.photo == plan.source.id }) { return measured.value }
+        let value = ChromaticAberration.measure(plan.source)
+        aberrations.append((plan.source.id, value))
+        if aberrations.count > StageCache.photos { aberrations.removeFirst() }
+        return value
     }
 
     private func local(_ source: SourceImage, encoder: MTLComputeCommandEncoder) throws -> PooledTexture {
