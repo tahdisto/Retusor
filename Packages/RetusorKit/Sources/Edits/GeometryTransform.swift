@@ -1,0 +1,249 @@
+import CoreGraphics
+import Foundation
+import simd
+
+/// Where each pixel of the finished picture comes from in the photo.
+///
+/// From the photo out: quarter turns and flips give the *frame*; perspective, then the turn by `angle`, happen around
+/// its center; the crop is cut from the result, in frame pixels. The lens's distortion lies under all of it.
+public struct GeometryTransform: Equatable, Sendable {
+    /// The photo's size after quarter turns.
+    public let frame: PixelSize
+    /// In frame pixels, always inside the photo.
+    public private(set) var crop: CGRect
+    /// How far a point moves along its radius to find its source: by this part of the radius squared, 1 at the corners.
+    public let distortionK: Float
+
+    private let source: PixelSize
+    /// Uncropped picture to photo with the distortion taken out, and back.
+    private let toSource: simd_double3x3
+    private let fromSource: simd_double3x3
+    /// Uncropped picture to frame, and back: perspective and the turn alone.
+    private let toFrame: simd_double3x3
+    private let fromFrame: simd_double3x3
+
+    /// How far the sliders' ends reach.
+    private static let perspectiveReach = 0.35
+    private static let distortionReach = 0.18
+
+    public init(_ geometry: GeometrySettings, distortion: Double, source: PixelSize) {
+        self.init(uncropped: geometry, distortion: distortion, source: source)
+        let geometry = geometry.normalized()
+        let aspect: Double? = if case .ratio(let across, let down) = geometry.aspect { across / down } else { nil }
+        if let saved = geometry.crop {
+            let width = Double(frame.width), height = Double(frame.height)
+            crop = repaired(CGRect(x: saved.minX * width, y: saved.minY * height,
+                                   width: saved.width * width, height: saved.height * height))
+        } else if aspect != nil || !contains(crop) {
+            crop = largestCrop(aspect: aspect)
+        }
+    }
+
+    /// The whole frame, empty corners included, for drawing guides and solving for them.
+    public init(uncropped geometry: GeometrySettings, distortion: Double = 0, source: PixelSize) {
+        let geometry = geometry.normalized()
+        let frame = geometry.quarterTurns % 2 == 1 ? PixelSize(width: source.height, height: source.width) : source
+        self.source = source
+        self.frame = frame
+        distortionK = Float(-max(-100, min(100, distortion.isFinite ? distortion : 0)) / 100 * Self.distortionReach)
+
+        let width = Double(frame.width), height = Double(frame.height)
+        let turn: simd_double3x3 = switch geometry.quarterTurns {
+        case 1: Self.rows([0, -1, Double(source.height)], [1, 0, 0])
+        case 2: Self.rows([-1, 0, Double(source.width)], [0, -1, Double(source.height)])
+        case 3: Self.rows([0, 1, 0], [-1, 0, Double(source.width)])
+        default: matrix_identity_double3x3
+        }
+        let flip = Self.rows(geometry.flippedHorizontally ? [-1, 0, width] : [1, 0, 0],
+                             geometry.flippedVertically ? [0, -1, height] : [0, 1, 0])
+        let toCenter = Self.rows([1, 0, -width / 2], [0, 1, -height / 2])
+        let fromCenter = Self.rows([1, 0, width / 2], [0, 1, height / 2])
+        let perspective = Self.rows([1, 0, 0], [0, 1, 0],
+                                    [geometry.horizontal / 100 * Self.perspectiveReach / (width / 2),
+                                     geometry.vertical / 100 * Self.perspectiveReach / (height / 2), 1])
+        let radians = geometry.angle * .pi / 180
+        let rotation = Self.rows([cos(radians), -sin(radians), 0], [sin(radians), cos(radians), 0])
+        fromFrame = fromCenter * rotation * perspective * toCenter
+        toFrame = fromFrame.inverse
+        fromSource = fromFrame * flip * turn
+        toSource = fromSource.inverse
+
+        crop = CGRect(x: 0, y: 0, width: width, height: height)
+    }
+
+    private static func rows(_ a: SIMD3<Double>, _ b: SIMD3<Double>, _ c: SIMD3<Double> = [0, 0, 1]) -> simd_double3x3 {
+        simd_double3x3(rows: [a, b, c])
+    }
+
+    public var outputSize: PixelSize {
+        PixelSize(width: max(1, Int(crop.width.rounded())), height: max(1, Int(crop.height.rounded())))
+    }
+
+    /// Output pixels to photo pixels with the distortion taken out, for the shader.
+    public var matrix: simd_float3x3 {
+        let result = toSource * Self.rows([1, 0, crop.minX], [0, 1, crop.minY])
+        return simd_float3x3(SIMD3<Float>(result.columns.0), SIMD3<Float>(result.columns.1), SIMD3<Float>(result.columns.2))
+    }
+
+    // MARK: Points
+
+    public func sourcePoint(_ output: CGPoint) -> CGPoint {
+        picturePointInSource(CGPoint(x: output.x + crop.minX, y: output.y + crop.minY)) ?? CGPoint(x: -1e9, y: -1e9)
+    }
+
+    public func outputPoint(_ source: CGPoint) -> CGPoint {
+        output(Self.apply(fromSource, undistorted(SIMD2(source.x, source.y))))
+    }
+
+    /// A point of the finished picture as 0…1 across the frame: where a perspective guide is kept.
+    public func guidePoint(_ output: CGPoint) -> CGPoint {
+        let point = Self.apply(toFrame, SIMD2(output.x + crop.minX, output.y + crop.minY)) ?? .zero
+        return CGPoint(x: point.x / Double(frame.width), y: point.y / Double(frame.height))
+    }
+
+    public func outputPoint(ofGuide point: CGPoint) -> CGPoint {
+        output(Self.apply(fromFrame, SIMD2(point.x * Double(frame.width), point.y * Double(frame.height))))
+    }
+
+    private func output(_ picture: SIMD2<Double>?) -> CGPoint {
+        guard let picture else { return CGPoint(x: -1e9, y: -1e9) }
+        return CGPoint(x: picture.x - crop.minX, y: picture.y - crop.minY)
+    }
+
+    /// Nil at the horizon and past it, where there's nothing to see.
+    private static func apply(_ matrix: simd_double3x3, _ point: SIMD2<Double>) -> SIMD2<Double>? {
+        let result = matrix * SIMD3(point, 1)
+        guard result.z > 1e-6 else { return nil }
+        return SIMD2(result.x, result.y) / result.z
+    }
+
+    private func picturePointInSource(_ point: CGPoint) -> CGPoint? {
+        guard let straight = Self.apply(toSource, SIMD2(point.x, point.y)) else { return nil }
+        let bent = distorted(straight)
+        return CGPoint(x: bent.x, y: bent.y)
+    }
+
+    private var sourceCenter: SIMD2<Double> { SIMD2(Double(source.width), Double(source.height)) / 2 }
+
+    private func distorted(_ point: SIMD2<Double>) -> SIMD2<Double> {
+        guard distortionK != 0 else { return point }
+        let offset = point - sourceCenter
+        return sourceCenter + offset * (1 + Double(distortionK) * simd_length_squared(offset) / simd_length_squared(sourceCenter))
+    }
+
+    private func undistorted(_ point: SIMD2<Double>) -> SIMD2<Double> {
+        guard distortionK != 0 else { return point }
+        let offset = point - sourceCenter
+        let target = simd_length(offset) / simd_length(sourceCenter)
+        guard target > 0 else { return point }
+        // Newton's method on r + k r³ = target.
+        var radius = target
+        for _ in 0..<20 {
+            let k = Double(distortionK)
+            radius -= (radius + k * radius * radius * radius - target) / max(0.1, 1 + 3 * k * radius * radius)
+        }
+        return sourceCenter + offset * (radius / target)
+    }
+
+    // MARK: Crop
+
+    /// Whether every part of `rect`, in frame pixels, shows the photo.
+    public func contains(_ rect: CGRect) -> Bool {
+        let tolerance = 0.01
+        let limit = CGRect(x: -tolerance, y: -tolerance, width: Double(source.width) + 2 * tolerance, height: Double(source.height) + 2 * tolerance)
+        // Edges can bend over the photo's, so the points between the corners count too.
+        let steps = distortionK == 0 ? 1 : 8
+        for step in 0..<steps {
+            let t = Double(step) / Double(steps)
+            let points = [CGPoint(x: rect.minX + t * rect.width, y: rect.minY), CGPoint(x: rect.maxX, y: rect.minY + t * rect.height),
+                          CGPoint(x: rect.maxX - t * rect.width, y: rect.maxY), CGPoint(x: rect.minX, y: rect.maxY - t * rect.height)]
+            for point in points {
+                guard let source = picturePointInSource(point), limit.contains(source) else { return false }
+            }
+        }
+        return true
+    }
+
+    /// The largest crop of a shape (width over height; the photo's own when nil) that shows no empty corners.
+    public func largestCrop(aspect: Double?) -> CGRect {
+        let width = Double(frame.width), height = Double(frame.height)
+        let shape = aspect ?? width / height
+        let full = shape > width / height ? CGSize(width: width, height: width / shape) : CGSize(width: height * shape, height: height)
+        var center = CGPoint(x: width / 2, y: height / 2)
+        var scale = largestScale(full, at: center)
+        // The best center isn't the photo's once perspective is on: feel around for a better one, closer each time.
+        var reach = max(width, height) / 8
+        while reach > 0.5 {
+            var moved = false
+            for (dx, dy) in [(1.0, 0.0), (-1, 0), (0, 1), (0, -1)] {
+                let next = CGPoint(x: center.x + dx * reach, y: center.y + dy * reach)
+                let nextScale = largestScale(full, at: next)
+                if nextScale > scale * 1.00001 { center = next; scale = nextScale; moved = true }
+            }
+            if !moved { reach /= 2 }
+        }
+        return Self.rect(full, scale: scale, at: center)
+    }
+
+    private static func rect(_ size: CGSize, scale: Double, at center: CGPoint) -> CGRect {
+        CGRect(x: center.x - size.width * scale / 2, y: center.y - size.height * scale / 2,
+               width: size.width * scale, height: size.height * scale)
+    }
+
+    private func largestScale(_ size: CGSize, at center: CGPoint) -> Double {
+        var low = 0.0, high = 2.0
+        for _ in 0..<18 {
+            let middle = (low + high) / 2
+            if contains(Self.rect(size, scale: middle, at: center)) { low = middle } else { high = middle }
+        }
+        return low
+    }
+
+    /// A saved crop made to fit the photo as it lies now: kept if it does, or else shrunk around its center.
+    private func repaired(_ rect: CGRect) -> CGRect {
+        let standard = rect.standardized
+        let sized = CGRect(x: standard.minX, y: standard.minY, width: max(1, standard.width), height: max(1, standard.height))
+        if contains(sized) { return sized }
+        let largest = largestCrop(aspect: nil)
+        let from = CGPoint(x: sized.midX, y: sized.midY), to = CGPoint(x: largest.midX, y: largest.midY)
+        for step in 0...16 {
+            let t = Double(step) / 16
+            let center = CGPoint(x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t)
+            let scale = min(1, largestScale(sized.size, at: center))
+            if scale > 0.1 || step == 16 && scale > 0 { return Self.rect(sized.size, scale: scale, at: center) }
+        }
+        return largest
+    }
+}
+
+extension GeometrySettings {
+    /// Turns the picture by a quarter, crop, perspective and all, so the crop stays on the same part of the photo.
+    public mutating func turn(clockwise: Bool) {
+        func turned(_ point: CGPoint) -> CGPoint {
+            clockwise ? CGPoint(x: 1 - point.y, y: point.x) : CGPoint(x: point.y, y: 1 - point.x)
+        }
+        quarterTurns = (quarterTurns + (clockwise ? 1 : 3)) % 4
+        swap(&flippedHorizontally, &flippedVertically)
+        (horizontal, vertical) = clockwise ? (-vertical, horizontal) : (vertical, -horizontal)
+        guides = guides.map { PerspectiveGuide(start: turned($0.start), end: turned($0.end)) }
+        if case .ratio(let width, let height) = aspect { aspect = .ratio(width: height, height: width) }
+        if let rect = crop {
+            crop = clockwise ? CGRect(x: 1 - rect.maxY, y: rect.minX, width: rect.height, height: rect.width)
+                : CGRect(x: rect.minY, y: 1 - rect.maxX, width: rect.height, height: rect.width)
+        }
+    }
+
+    /// Mirrors the picture as it's seen now, left to right or top to bottom.
+    public mutating func flip(horizontally: Bool) {
+        func flipped(_ point: CGPoint) -> CGPoint {
+            horizontally ? CGPoint(x: 1 - point.x, y: point.y) : CGPoint(x: point.x, y: 1 - point.y)
+        }
+        if horizontally { flippedHorizontally.toggle(); horizontal = -horizontal } else { flippedVertically.toggle(); vertical = -vertical }
+        angle = -angle
+        guides = guides.map { PerspectiveGuide(start: flipped($0.start), end: flipped($0.end)) }
+        if let rect = crop {
+            crop = horizontally ? CGRect(x: 1 - rect.maxX, y: rect.minY, width: rect.width, height: rect.height)
+                : CGRect(x: rect.minX, y: 1 - rect.maxY, width: rect.width, height: rect.height)
+        }
+    }
+}
