@@ -14,6 +14,7 @@ struct GeometryUniforms {
     uint exact;
     /// Clears what lies outside the photo instead of repeating its edge.
     uint clearsOutside;
+    uint hasGain;
 };
 
 constexpr sampler smooth(coord::normalized, address::clamp_to_edge, filter::linear, mip_filter::linear);
@@ -62,17 +63,18 @@ static float4 sampleSource(texture2d<float> source, float2 point, float level, c
     return level > 0.001 ? mix(sharp, source.sample(smooth, inside / u.partSize, metal::level(1)), level) : sharp;
 }
 
-kernel void geometry_color(texture2d<float> source [[texture(0)]], texture2d<float, access::write> target [[texture(1)]],
+kernel void geometry_color(texture2d<float> source [[texture(0)]], texture2d<float> local [[texture(1)]],
+                           texture2d<float> gain [[texture(2)]], texture2d<float, access::write> target [[texture(3)]],
+                           texture2d<float, access::write> surroundings [[texture(4)]],
                            constant GeometryUniforms &u [[buffer(0)]], uint2 position [[thread_position_in_grid]]) {
     float2 pixel = float2(int2(position) + u.origin) + 0.5;
     float2 point = sourcePoint(pixel, u);
     float4 color;
-    float level = 0;
+    float level = levelOfDetail(pixel, point, u);
     if (u.exact) {
         int2 last = int2(source.get_width(), source.get_height()) - 1;
         color = source.read(uint2(clamp(int2(floor(point - u.partOrigin)), int2(0), last)));
     } else {
-        level = levelOfDetail(pixel, point, u);
         color = sampleSource(source, point, level, u);
     }
     if (u.hasAlpha) { color.rgb = color.a > 0 ? color.rgb / color.a : 0; } else { color.a = 1; }
@@ -82,12 +84,11 @@ kernel void geometry_color(texture2d<float> source [[texture(0)]], texture2d<flo
         color.a *= saturate(min(edge.x, edge.y) + 0.5);
     }
     target.write(color, position);
-}
 
-kernel void geometry_gain(texture2d<float> source [[texture(0)]], texture2d<float, access::write> target [[texture(1)]],
-                          constant GeometryUniforms &u [[buffer(0)]], uint2 position [[thread_position_in_grid]]) {
-    float2 pixel = float2(int2(position) + u.origin) + 0.5;
-    float2 point = sourcePoint(pixel, u);
-    float level = levelOfDetail(pixel, point, u) + log2(source.get_width() / u.sourceSize.x);
-    target.write(source.sample(smooth, point / u.sourceSize, metal::level(max(0.0, level))), position);
+    float2 place = point / u.sourceSize;
+    float4 line = local.sample(smooth, place, metal::level(0));
+    float light = stops(brightness(max(color.rgb, 0.0)));
+    float base = line.x * light + line.y;
+    float added = u.hasGain ? gain.sample(smooth, place, metal::level(max(0.0, level + log2(gain.get_width() / u.sourceSize.x)))).r : 0;
+    surroundings.write(float4(base, added, max(0.0, line.z * light + line.w), light - base), position);
 }

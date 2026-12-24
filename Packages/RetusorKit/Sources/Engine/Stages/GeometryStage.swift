@@ -15,6 +15,7 @@ struct GeometryStage {
         var hasAlpha: UInt32
         var exact: UInt32
         var clearsOutside: UInt32
+        var hasGain: UInt32
     }
 
     private struct Key: Hashable {
@@ -31,7 +32,7 @@ struct GeometryStage {
     }
 
     /// `source` is the photo itself, or a cleaned-up copy that may be smaller.
-    func encode(_ source: MTLTexture, grid: GridRect, plan: RenderPlan, gpu: GPU, encoder: MTLComputeCommandEncoder) throws -> StageImage {
+    func encode(_ source: MTLTexture, local: MTLTexture, grid: GridRect, plan: RenderPlan, gpu: GPU, encoder: MTLComputeCommandEncoder) throws -> StageImage {
         let full = plan.source.size
         let size = SIMD2(Float(full.width), Float(full.height))
         let isExact = plan.scale == 1 && plan.transform.isRightAngled && source.width == full.width
@@ -42,18 +43,13 @@ struct GeometryStage {
             matrix.columns.2.y = matrix.columns.2.y.rounded(.down)
         }
         let step = Float(1 / plan.scale)
-        var uniforms = Uniforms(matrix: matrix * simd_float3x3(diagonal: SIMD3(step, step, 1)), sourceSize: size, partOrigin: .zero, partSize: size,
+        let uniforms = Uniforms(matrix: matrix * simd_float3x3(diagonal: SIMD3(step, step, 1)), sourceSize: size, partOrigin: .zero, partSize: size,
                                 origin: SIMD2(Int32(grid.x), Int32(grid.y)), distortionK: plan.transform.distortionK,
-                                hasAlpha: plan.source.hasAlpha ? 1 : 0, exact: isExact ? 1 : 0, clearsOutside: plan.showsWholeFrame ? 1 : 0)
-        let color = try gpu.pool.texture(grid.width, grid.height)
-        try gpu.run("geometry_color", on: encoder, textures: [source, color.texture], uniforms: uniforms, size: (grid.width, grid.height))
-        var gain: PooledTexture?
-        if let map = plan.source.gain {
-            uniforms.exact = 0
-            let cut = try gpu.pool.texture(grid.width, grid.height, .r16Float)
-            try gpu.run("geometry_gain", on: encoder, textures: [map, cut.texture], uniforms: uniforms, size: (grid.width, grid.height))
-            gain = cut
-        }
-        return StageImage(color: color, gain: gain, grid: grid)
+                                hasAlpha: plan.source.hasAlpha ? 1 : 0, exact: isExact ? 1 : 0, clearsOutside: plan.showsWholeFrame ? 1 : 0,
+                                hasGain: plan.source.gain == nil ? 0 : 1)
+        let color = try gpu.pool.texture(grid.width, grid.height), surroundings = try gpu.pool.texture(grid.width, grid.height)
+        try gpu.run("geometry_color", on: encoder, textures: [source, local, plan.source.gain ?? local, color.texture, surroundings.texture],
+                    uniforms: uniforms, size: (grid.width, grid.height))
+        return StageImage(color: color, surroundings: surroundings, grid: grid)
     }
 }

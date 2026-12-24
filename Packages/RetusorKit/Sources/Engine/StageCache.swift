@@ -3,8 +3,8 @@ import Foundation
 /// A piece of the picture on the grid of rendered pixels.
 struct StageImage {
     let color: PooledTexture
-    /// The gain map cut the same way, until the tone stage has used it.
-    var gain: PooledTexture?
+    /// What each pixel's surroundings are like, on the same grid. Nil once no stage needs it.
+    var surroundings: PooledTexture?
     let grid: GridRect
 }
 

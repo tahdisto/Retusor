@@ -7,7 +7,7 @@ import Testing
     private let gpu = try! GPU(device: TestGPU.device)
 
     private func entry(_ key: StageKey) throws -> StageCache.Entry {
-        let image = StageImage(color: try gpu.pool.texture(4, 4), gain: nil, grid: GridRect(x: 0, y: 0, width: 4, height: 4))
+        let image = StageImage(color: try gpu.pool.texture(4, 4), surroundings: nil, grid: GridRect(x: 0, y: 0, width: 4, height: 4))
         return StageCache.Entry(key: key, image: image, work: Task {})
     }
 

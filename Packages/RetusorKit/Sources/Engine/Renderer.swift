@@ -1,5 +1,6 @@
 import CoreGraphics
 import Edits
+import Foundation
 import Metal
 
 /// Draws a photo with its edits. Each stage's last result is kept, so a slider reruns only what comes after it.
@@ -7,7 +8,9 @@ public actor Renderer {
     let gpu: GPU
     private var cache = StageCache()
     private let geometry = GeometryStage()
-    private let stages: [any RenderStage] = []
+    private let stages: [any RenderStage] = [ToneStage(), DevelopStage()]
+    /// Each photo's surroundings, made once.
+    private var locals: [(photo: UUID, texture: PooledTexture)] = []
 
     public init(device: MTLDevice) throws { gpu = try GPU(device: device) }
 
@@ -24,6 +27,7 @@ public actor Renderer {
             try await result.work.value
         } catch {
             cache.removeAll()
+            locals.removeAll()
             throw error
         }
         return RenderedFrame(region: plan.region, scale: plan.scale, milliseconds: (ContinuousClock.now - start) / .milliseconds(1),
@@ -56,7 +60,8 @@ public actor Renderer {
             if let found {
                 image = found.entry.image
             } else {
-                image = try geometry.encode(plan.source.color, grid: grids[0], plan: plan, gpu: gpu, encoder: encoder)
+                let local = try local(plan.source, encoder: encoder)
+                image = try geometry.encode(plan.source.color, local: local.texture, grid: grids[0], plan: plan, gpu: gpu, encoder: encoder)
                 results.append((.geometry, keys[0], image))
             }
             for index in (found?.index ?? 0)..<active.count {
@@ -75,6 +80,14 @@ public actor Renderer {
         return (results[results.count - 1].image, work, results.map(\.stage))
     }
 
+    private func local(_ source: SourceImage, encoder: MTLComputeCommandEncoder) throws -> PooledTexture {
+        if let made = locals.first(where: { $0.photo == source.id }) { return made.texture }
+        let texture = try LocalLuminance.encode(source, gpu: gpu, encoder: encoder)
+        locals.append((source.id, texture))
+        if locals.count > StageCache.photos { locals.removeFirst() }
+        return texture
+    }
+
     /// Starts the GPU. The task ends with it, and keeps the textures it writes from being reused until then.
     func submit(_ commands: MTLCommandBuffer, holding images: [StageImage]) -> Task<Void, any Error> {
         let (done, finish) = AsyncStream.makeStream(of: String?.self)
@@ -83,7 +96,7 @@ public actor Renderer {
             finish.finish()
         }
         commands.commit()
-        let textures = images.flatMap { [$0.color, $0.gain] }
+        let textures = images.flatMap { [$0.color, $0.surroundings] }
         return Task {
             for await error in done { if let error { throw EngineError.failed(error) } }
             withExtendedLifetime(textures) {}
