@@ -6,6 +6,7 @@ struct AppCommands: Commands {
     let model: EditorModel
 
     var body: some Commands {
+        CommandGroup(replacing: .appInfo) { Button("About Retușor", systemImage: "info.circle") { About.show() } }
         CommandGroup(replacing: .newItem) { FileItems(state: state) }
         CommandGroup(replacing: .undoRedo) { EditItems(model: model) }
         CommandGroup(before: .toolbar) { ViewItems(state: state, model: model) }
