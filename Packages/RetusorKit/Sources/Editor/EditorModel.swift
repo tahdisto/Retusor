@@ -20,6 +20,8 @@ import Observation
     /// The picture saved in the file, to look at until the photo is decoded.
     public private(set) var preview: CGImage?
     public private(set) var frame: RenderedFrame?
+    /// The size of the whole picture `frame` is a part of. It lags behind `pictureSize` while the crop is changing.
+    public private(set) var framePictureSize = PixelSize(width: 0, height: 0)
     public private(set) var histogram: Histogram?
     /// Something the person should know, until they dismiss it.
     public var notice: String?
@@ -103,7 +105,10 @@ import Observation
         guard ticket == self.ticket else { return }
         self.preview = preview
         do {
-            await take(try await store.load(id))
+            let edits = try await store.load(id), location = await store.location(of: id)
+            guard ticket == self.ticket else { return }
+            take(edits)
+            saveLocation = location
             let options = decodeOptions
             let photo = try await decoder.decode(url, options: options)
             guard ticket == self.ticket else { return }
@@ -131,8 +136,7 @@ import Observation
         phase = .empty
     }
 
-    private func take(_ edits: LoadedEdits) async {
-        guard let id else { return }
+    private func take(_ edits: LoadedEdits) {
         switch edits {
         case .none: break
         case .edits(let saved):
@@ -144,7 +148,6 @@ import Observation
         case .damaged(let backup):
             notice = "The saved edits of this photo were damaged, so it's shown without them. The damaged file is kept as \(backup.lastPathComponent)."
         }
-        saveLocation = await store.location(of: id)
         settingsVersion += 1
     }
 
@@ -170,7 +173,7 @@ import Observation
             guard !history.canUndo, !history.canRedo else { return }
             let edits = try await store.load(id)
             guard id == self.id, !history.canUndo else { return }
-            await take(edits)
+            take(edits)
             settingsChanged()
         } catch {
             notice = Self.words(error)
@@ -328,6 +331,7 @@ import Observation
             renders += 1
             guard source.id == photo?.source.id else { return }
             self.frame = frame
+            framePictureSize = picture
             if isDragging, !isDraft, frame.milliseconds > Self.frameBudget { drafts = true }
             guard histogramVersion != version || histogram == nil else { return }
             // Of the whole picture, whatever part is on screen, and without what's painted over it.

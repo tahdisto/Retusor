@@ -1,0 +1,47 @@
+import AppKit
+import Testing
+@testable import Editor
+
+@MainActor @Suite struct ShortcutTests {
+    private func pressed(_ typed: String, code: UInt16, _ modifiers: NSEvent.ModifierFlags = [], type: NSEvent.EventType = .keyDown) throws -> CanvasKey? {
+        CanvasKey(try key(typed, code: code, modifiers, type: type))
+    }
+
+    private func key(_ typed: String, code: UInt16, _ modifiers: NSEvent.ModifierFlags = [], type: NSEvent.EventType = .keyDown) throws -> NSEvent {
+        try #require(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: 0, context: nil,
+                                      characters: typed, charactersIgnoringModifiers: typed, isARepeat: false, keyCode: code))
+    }
+
+    @Test func plainKeysAreCommands() throws {
+        #expect(try pressed("f", code: 3) == .photoOnly)
+        #expect(try pressed("r", code: 15) == .crop)
+        #expect(try pressed("\\", code: 42) == .original)
+        #expect(try pressed("\\", code: 42, type: .keyUp) == .original)
+        #expect(try pressed(" ", code: 49) == .hand)
+        #expect(try pressed("\r", code: 36) == .finish)
+        #expect(try pressed("\u{1b}", code: 53) == .cancel)
+        #expect(try pressed("q", code: 12) == nil)
+    }
+
+    /// Caps Lock is on by accident; the others belong to menus.
+    @Test func modifiersMakeItAnotherKey() throws {
+        #expect(try pressed("f", code: 3, .command) == nil)
+        #expect(try pressed("f", code: 3, .option) == nil)
+        #expect(try pressed("f", code: 3, .control) == nil)
+        #expect(try pressed("F", code: 3, .capsLock) == .photoOnly)
+    }
+
+    /// A key that types a non-Latin letter (here Russian а and к) reads as the Latin letter of the same key, so the
+    /// commands work on any layout.
+    @Test func nonLatinLayoutsReachTheSameKeys() throws {
+        try #require(CanvasKey.latinCharacter(for: 3) == "f", "needs a QWERTY layout among the Mac's keyboards")
+        #expect(try pressed("а", code: 3) == .photoOnly)
+        #expect(try pressed("к", code: 15) == .crop)
+        #expect(try pressed("ё", code: 42) == .original)
+    }
+
+    /// A dead key types nothing.
+    @Test func aKeyWithNoCharactersIsNotACommand() throws {
+        #expect(try pressed("", code: 33) == nil)
+    }
+}

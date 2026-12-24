@@ -93,11 +93,28 @@ import UniformTypeIdentifiers
 
     @Test func theLastPhotoAskedForIsTheOneShown() async throws {
         let a = try photo("a.png", size: PixelSize(width: 4000, height: 3000)), b = try photo("b.png", size: PixelSize(width: 300, height: 200))
-        async let first: Void = model.open(a, as: .file(a))
-        async let second: Void = model.open(b, as: .file(b))
-        _ = await (first, second)
+        let first = Task { await model.open(a, as: .file(a)) }
+        while model.phase != .loading { await Task.yield() }
+        await model.open(b, as: .file(b))
+        await first.value
         await model.settle()
         #expect(model.phase == .ready && model.photo?.source.size == PixelSize(width: 300, height: 200) && model.frame?.region.width == 300)
+    }
+
+    /// However far the first photo has got when the second is asked for.
+    @Test func editsOfADroppedPhotoStayWithIt() async throws {
+        let a = try photo("a.png"), b = try photo("b.png")
+        await model.open(a, as: .file(a))
+        model.change { $0.light.exposure = 1 }
+        await model.flush()
+        for pause in 0..<60 {
+            let first = Task { await model.open(a, as: .file(a)) }
+            for _ in 0..<pause { await Task.yield() }
+            await Task.yield()
+            await model.open(b, as: .file(b))
+            await first.value
+            try #require(model.url == b && model.settings.isIdentity, "\(pause)")
+        }
     }
 
     @Test func newestSettingsWin() async throws {

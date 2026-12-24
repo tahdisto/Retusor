@@ -1,0 +1,130 @@
+import AppKit
+import Decode
+import Editor
+import Engine
+import Export
+import Library
+import SwiftUI
+import UniformTypeIdentifiers
+
+enum PanelTab: String, CaseIterable, Identifiable {
+    case edit = "Edit", crop = "Crop"
+    var id: Self { self }
+}
+
+/// The window's own state, and what menus, keys and dropped files do to the photo.
+@Observable final class AppState {
+    static let shared = AppState()
+
+    let model: EditorModel
+    var tab = PanelTab.edit
+    var showsPanel = true
+    var photoOnly = false
+    var picksFromPhotos = false
+    /// The name in the title bar. A photo from Photos has a cached copy with a name of no use to anyone.
+    private(set) var title = "Retușor"
+
+    @ObservationIgnored private let photos: PhotosCache
+
+    private init() {
+        let files = FileManager.default
+        let support = URL.applicationSupportDirectory.appending(path: "Retusor", directoryHint: .isDirectory)
+        photos = PhotosCache(folder: URL.cachesDirectory.appending(path: "Photos", directoryHint: .isDirectory))
+        do {
+            guard let device = MTLCreateSystemDefaultDevice() else { throw CocoaError(.featureUnsupported) }
+            try files.createDirectory(at: support, withIntermediateDirectories: true)
+            let renderer = try Renderer(device: device)
+            model = EditorModel(renderer: renderer, decoder: PhotoDecoder(device: device), store: EditStore(appData: support.appending(path: "Edits", directoryHint: .isDirectory)),
+                                exporter: PhotoExporter(renderer: renderer, device: device), folders: FolderAccess(storage: support.appending(path: "Folders.plist")))
+        } catch {
+            let alert = NSAlert()
+            alert.messageText = "Retușor can't start on this Mac."
+            alert.informativeText = error.localizedDescription
+            alert.runModal()
+            exit(1)
+        }
+    }
+
+    // MARK: Opening
+
+    static let photoTypes: [UTType] = [.heic, .heif, .jpeg, .png, .tiff, .webP, .rawImage]
+
+    func openPanel() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = Self.photoTypes
+        Task {
+            guard await panel.begin() == .OK, let url = panel.url else { return }
+            open(url)
+        }
+    }
+
+    func open(_ url: URL) {
+        Task {
+            title = url.lastPathComponent
+            NSDocumentController.shared.noteNewRecentDocumentURL(url)
+            leaveTools()
+            await model.open(url, as: .file(url))
+            await askForFolder()
+        }
+    }
+
+    /// `item` is what the system's photo picker handed over.
+    func open(_ item: PickedPhoto) {
+        Task {
+            leaveTools()
+            do {
+                let copy = try await photos.copy(item)
+                title = item.name
+                await model.open(copy, as: .photos(item.identifier))
+            } catch {
+                model.notice = "The photo couldn't be copied from Photos. \(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func leaveTools() {
+        tab = .edit
+        model.showsOriginal = false
+    }
+
+    /// Offers once per folder to keep edits beside its photos.
+    private func askForFolder() async {
+        guard model.phase == .ready, let folder = await model.folderToAskFor() else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.directoryURL = folder
+        panel.message = "Retușor keeps edits in a small file beside each photo. To allow that, choose “\(folder.lastPathComponent)” or a folder it's in.\nWithout it, edits are stored inside Retușor."
+        panel.prompt = "Allow"
+        // Not run modally: from here that would hold up everything else on the main actor, drawing included.
+        let answer = if let window = NSApp.mainWindow { await panel.beginSheetModal(for: window) } else { await panel.begin() }
+        guard answer == .OK, let chosen = panel.url else { return }
+        await model.folderWasOpened(chosen)
+    }
+
+    // MARK: Keys
+
+    /// Whether the key was one of the canvas's own.
+    func press(_ key: CanvasKey, isDown: Bool) -> Bool {
+        guard model.phase == .ready else { return false }
+        switch key {
+        case .original:
+            model.showsOriginal = isDown
+        case .photoOnly:
+            if isDown { photoOnly.toggle() }
+        case .crop:
+            if isDown { tab = tab == .crop ? .edit : .crop }
+        case .cancel:
+            guard photoOnly else { return false }
+            if isDown { photoOnly = false }
+        case .finish, .hand:
+            return false
+        }
+        return true
+    }
+
+    func zoom(by factor: Double) {
+        let canvas = model.canvasSize
+        model.viewport.magnify(by: factor, at: CGPoint(x: Double(canvas.width) / 2, y: Double(canvas.height) / 2), canvas: canvas, output: model.pictureSize)
+    }
+}

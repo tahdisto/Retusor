@@ -1,0 +1,27 @@
+import SwiftUI
+
+struct WelcomeView: View {
+    let state: AppState
+    /// Why the last photo didn't open, if it didn't.
+    var problem: String?
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Image(systemName: problem == nil ? "photo" : "exclamationmark.triangle")
+                .font(.system(size: 44, weight: .light))
+                .foregroundStyle(.tertiary)
+            Text(problem ?? "Drop a photo here, or open one.")
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 420)
+            HStack {
+                Button("Open…") { state.openPanel() }
+                    .buttonStyle(.borderedProminent)
+                Button("Open from Photos…") { state.picksFromPhotos = true }
+            }
+            .controlSize(.large)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(nsColor: Appearance.canvas))
+    }
+}

@@ -1,0 +1,195 @@
+import AppKit
+import Edits
+import Editor
+import Metal
+import QuartzCore
+
+/// Puts the engine's frames on screen and turns gestures into the viewport's moves.
+final class CanvasView: NSView, CALayerDelegate {
+    private let state: AppState
+    private let model: EditorModel
+    private let metal = CAMetalLayer()
+    /// Shows the picture saved in the file until the first frame is ready.
+    private let previewLayer = CALayer()
+    private let queue: MTLCommandQueue?
+    private let pipeline: MTLRenderPipelineState?
+    private var isHandHeld = false { didSet { window?.invalidateCursorRects(for: self) } }
+
+    init(state: AppState, model: EditorModel) {
+        self.state = state
+        self.model = model
+        let device = MTLCreateSystemDefaultDevice()
+        queue = device?.makeCommandQueue()
+        let library = device?.makeDefaultLibrary(), descriptor = MTLRenderPipelineDescriptor()
+        descriptor.vertexFunction = library?.makeFunction(name: "canvas_vertex")
+        descriptor.fragmentFunction = library?.makeFunction(name: "canvas_fragment")
+        descriptor.colorAttachments[0].pixelFormat = .rgba16Float
+        pipeline = try? device?.makeRenderPipelineState(descriptor: descriptor)
+        super.init(frame: .zero)
+        metal.device = device
+        metal.pixelFormat = .rgba16Float
+        metal.colorspace = CGColorSpace(name: CGColorSpace.extendedLinearITUR_2020)
+        metal.framebufferOnly = true
+        metal.isOpaque = true
+        previewLayer.contentsGravity = .resizeAspect
+        previewLayer.isHidden = true
+        metal.addSublayer(previewLayer)
+        metal.delegate = self
+        wantsLayer = true
+        layerContentsRedrawPolicy = .duringViewResize
+        setAccessibilityElement(true)
+        setAccessibilityRole(.image)
+        setAccessibilityLabel("Photo")
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    override func makeBackingLayer() -> CALayer { metal }
+    override var isFlipped: Bool { true }
+    override var acceptsFirstResponder: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    private var pixels: Double { Double(window?.backingScaleFactor ?? 2) }
+
+    override func setFrameSize(_ size: NSSize) {
+        super.setFrameSize(size)
+        resized()
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        resized()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        window?.makeFirstResponder(self)
+        resized()
+    }
+
+    private func resized() {
+        guard window != nil else { return }
+        metal.contentsScale = pixels
+        let size = PixelSize(width: Int((bounds.width * pixels).rounded()), height: Int((bounds.height * pixels).rounded()))
+        guard size.width > 0, size.height > 0 else { return }
+        metal.drawableSize = size.cgSize
+        needsDisplay = true
+        // Not in the middle of SwiftUI's own layout.
+        Task { model.canvasSize = size }
+    }
+
+    // MARK: Drawing
+
+    /// Once per pass of the screen, however many changes there were.
+    func display(_ layer: CALayer) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        previewLayer.frame = bounds
+        previewLayer.isHidden = model.frame != nil || model.preview == nil
+        previewLayer.contents = previewLayer.isHidden ? nil : model.preview
+        CATransaction.commit()
+        guard let pipeline, metal.drawableSize.width > 0, let commands = queue?.makeCommandBuffer(), let drawable = metal.nextDrawable() else { return }
+
+        var background = SIMD4<Float>(0, 0, 0, 1)
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            let gray = Double(Appearance.canvas.usingColorSpace(.sRGB)?.redComponent ?? 0)
+            let light = Float(gray <= 0.04045 ? gray / 12.92 : pow((gray + 0.055) / 1.055, 2.4))
+            background = SIMD4(light, light, light, 1)
+        }
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = drawable.texture
+        pass.colorAttachments[0].loadAction = .clear
+        pass.colorAttachments[0].storeAction = .store
+        pass.colorAttachments[0].clearColor = MTLClearColor(red: Double(background.x), green: Double(background.y), blue: Double(background.z), alpha: 1)
+        guard let encoder = commands.makeRenderCommandEncoder(descriptor: pass) else { return }
+        if let frame = model.frame {
+            let canvas = PixelSize(width: drawable.texture.width, height: drawable.texture.height), output = model.framePictureSize
+            let place = model.viewport.place(frame.region, canvas: canvas, output: output), size = canvas.cgSize
+            var edges = SIMD4<Float>(Float(place.minX / size.width * 2 - 1), Float(1 - place.minY / size.height * 2),
+                                     Float(place.maxX / size.width * 2 - 1), Float(1 - place.maxY / size.height * 2))
+            // Enlarged a lot, pixels are what one wants to see.
+            var isSmooth = model.viewport.scale(canvas: canvas, output: output) <= 2 || frame.scale < 1
+            encoder.setRenderPipelineState(pipeline)
+            encoder.setVertexBytes(&edges, length: 16, index: 0)
+            encoder.setFragmentBytes(&background, length: 16, index: 0)
+            encoder.setFragmentBytes(&isSmooth, length: 1, index: 1)
+            encoder.setFragmentTexture(frame.texture, index: 0)
+            encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+            // Its texture goes back to the engine once nobody holds the frame.
+            commands.addCompletedHandler { _ in withExtendedLifetime(frame) {} }
+        }
+        encoder.endEncoding()
+        if inLiveResize {
+            // Together with the window's new size, or the photo would wobble.
+            metal.presentsWithTransaction = true
+            commands.commit()
+            commands.waitUntilScheduled()
+            drawable.present()
+        } else {
+            metal.presentsWithTransaction = false
+            commands.present(drawable)
+            commands.commit()
+        }
+    }
+
+    // MARK: Gestures
+
+    /// In the screen's own pixels, from the top left.
+    private func place(_ event: NSEvent) -> CGPoint {
+        let point = convert(event.locationInWindow, from: nil)
+        return CGPoint(x: point.x * pixels, y: point.y * pixels)
+    }
+
+    private func magnify(by factor: Double, at point: CGPoint) {
+        model.viewport.magnify(by: factor, at: point, canvas: model.canvasSize, output: model.pictureSize)
+    }
+
+    private func pan(by width: Double, _ height: Double) {
+        model.viewport.pan(by: CGSize(width: width * pixels, height: height * pixels), canvas: model.canvasSize, output: model.pictureSize)
+    }
+
+    override func magnify(with event: NSEvent) { magnify(by: 1 + event.magnification, at: place(event)) }
+
+    override func smartMagnify(with event: NSEvent) { toggleZoom(at: place(event)) }
+
+    override func scrollWheel(with event: NSEvent) {
+        if event.hasPreciseScrollingDeltas, event.modifierFlags.isDisjoint(with: [.command, .option]) {
+            pan(by: event.scrollingDeltaX, event.scrollingDeltaY)
+        } else {
+            // A wheel turns in steps, a trackpad glides.
+            magnify(by: exp(event.scrollingDeltaY * (event.hasPreciseScrollingDeltas ? 0.01 : 0.12)), at: place(event))
+        }
+    }
+
+    private func toggleZoom(at point: CGPoint) {
+        if model.viewport.zoom == .fit {
+            magnify(by: 1 / model.viewport.scale(canvas: model.canvasSize, output: model.pictureSize), at: point)
+        } else {
+            model.viewport = Viewport()
+        }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
+        if event.clickCount == 2 { toggleZoom(at: place(event)) }
+    }
+
+    override func mouseDragged(with event: NSEvent) { pan(by: event.deltaX, event.deltaY) }
+
+    override func keyDown(with event: NSEvent) {
+        if CanvasKey(event) == .hand { isHandHeld = true } else { super.keyDown(with: event) }
+    }
+
+    override func keyUp(with event: NSEvent) {
+        if CanvasKey(event) == .hand { isHandHeld = false } else { super.keyUp(with: event) }
+    }
+
+    override func resetCursorRects() {
+        if isHandHeld { addCursorRect(bounds, cursor: .openHand) }
+    }
+}

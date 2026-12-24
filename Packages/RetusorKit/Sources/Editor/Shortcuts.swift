@@ -1,0 +1,47 @@
+import AppKit
+import Carbon.HIToolbox
+
+/// Keys that work without ⌘ while the photo, not a text field, has the keyboard.
+public enum CanvasKey: Sendable {
+    /// Held: shows the photo as it was.
+    case original
+    case photoOnly
+    case crop
+    /// Held: drags the photo whatever tool is active.
+    case hand
+    case finish, cancel
+
+    public init?(_ event: NSEvent) {
+        guard event.modifierFlags.isDisjoint(with: [.command, .option, .control]), let typed = event.charactersIgnoringModifiers?.lowercased(), !typed.isEmpty else { return nil }
+        // On other layouts the backslash key types a letter, and may have no backslash at all.
+        if Int(event.keyCode) == kVK_ANSI_Backslash {
+            self = .original
+            return
+        }
+        let isLatin = typed.unicodeScalars.allSatisfy(\.isASCII)
+        switch isLatin ? typed : Self.latinCharacter(for: event.keyCode) ?? typed {
+        case "\\": self = .original
+        case "f": self = .photoOnly
+        case "r": self = .crop
+        case " ": self = .hand
+        case "\r", "\u{3}": self = .finish
+        case "\u{1b}": self = .cancel
+        default: return nil
+        }
+    }
+
+    /// What a key types on the person's Latin keyboard layout.
+    static func latinCharacter(for keyCode: UInt16) -> String? {
+        guard let source = TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue(),
+              let pointer = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { return nil }
+        let layout = Unmanaged<CFData>.fromOpaque(pointer).takeUnretainedValue() as Data
+        var deadKeys: UInt32 = 0, length = 0
+        var characters = [UniChar](repeating: 0, count: 4)
+        let status = layout.withUnsafeBytes { bytes -> OSStatus in
+            guard let base = bytes.bindMemory(to: UCKeyboardLayout.self).baseAddress else { return -1 }
+            return UCKeyTranslate(base, keyCode, UInt16(kUCKeyActionDown), 0, UInt32(LMGetKbdType()), OptionBits(kUCKeyTranslateNoDeadKeysBit),
+                                  &deadKeys, characters.count, &length, &characters)
+        }
+        return status == noErr && length > 0 ? String(utf16CodeUnits: characters, count: length) : nil
+    }
+}
