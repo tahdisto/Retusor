@@ -164,9 +164,10 @@ public actor PhotoExporter {
     }
 
     private func writeOrdinary(_ image: CGImage, _ metadata: [CFString: Any], _ options: ExportOptions, to url: URL) throws {
-        // In memory first: written straight to a full disk, a HEIC is cut short and nothing says so.
-        let data = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(data, options.format.type.identifier as CFString, 1, nil) else { throw CocoaError(.fileWriteUnknown) }
+        // In memory first: written straight to a full disk, a file is cut short and nothing says so. Except for TIFF, which
+        // does say, and is so large that a copy in memory would be felt.
+        let data = options.format == .tiff ? nil : NSMutableData(), type = options.format.type.identifier as CFString
+        guard let destination = data.map({ CGImageDestinationCreateWithData($0, type, 1, nil) }) ?? CGImageDestinationCreateWithURL(url as CFURL, type, 1, nil) else { throw CocoaError(.fileWriteUnknown) }
         var properties = metadata
         if options.format.hasQuality { properties[kCGImageDestinationLossyCompressionQuality] = min(1, max(0, options.quality)) }
         if options.format == .tiff {
@@ -176,7 +177,7 @@ public actor PhotoExporter {
         }
         CGImageDestinationAddImage(destination, image, properties as CFDictionary)
         guard CGImageDestinationFinalize(destination) else { throw CocoaError(.fileWriteUnknown) }
-        try (data as Data).write(to: url)
+        try (data as Data?)?.write(to: url)
     }
 
     /// The ordinary picture, and a map of how much brighter each part of it is in HDR. An app that knows nothing of the

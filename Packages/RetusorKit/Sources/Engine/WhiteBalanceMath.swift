@@ -76,6 +76,20 @@ public enum WhiteBalanceMath {
         return cat16 * SIMD3(xy.x / xy.y, 1, (1 - xy.x - xy.y) / xy.y)
     }
 
+    /// The same light with no more tint than leaves some blue in it: far from the colors of glowing bodies, warm lights run
+    /// out of real ones. A fifth of the blue at no tint is about where the picture stops getting anywhere.
+    private static func real(_ white: WhitePoint) -> WhitePoint {
+        func blue(_ tint: Double) -> Double { cones(WhitePoint(temperature: white.temperature, tint: tint)).z }
+        let least = 0.2 * blue(0)
+        guard blue(white.tint) < least else { return white }
+        var some = 0.0, most = white.tint
+        for _ in 0..<30 {
+            let middle = (some + most) / 2
+            if blue(middle) < least { most = middle } else { some = middle }
+        }
+        return WhitePoint(temperature: white.temperature, tint: some)
+    }
+
     /// The light the photo is balanced for as decoded.
     private static func original(_ source: SourceImage) -> WhitePoint { source.asShot ?? assumed }
 
@@ -94,7 +108,7 @@ public enum WhiteBalanceMath {
     static func matrix(_ balance: WhiteBalance, source: SourceImage) -> simd_float3x3? {
         let from = original(source)
         guard let to = chosen(balance, source), to != from else { return nil }
-        let result = conesFromRec2020.inverse * simd_double3x3(diagonal: cones(from) / cones(to)) * conesFromRec2020
+        let result = conesFromRec2020.inverse * simd_double3x3(diagonal: cones(real(from)) / cones(real(to))) * conesFromRec2020
         // Gray stays as bright as it was.
         let brightness = simd_dot(result * SIMD3(1, 1, 1), SIMD3(0.262700, 0.677998, 0.059302))
         let columns = [result.columns.0, result.columns.1, result.columns.2].map { SIMD3<Float>($0 / brightness) }

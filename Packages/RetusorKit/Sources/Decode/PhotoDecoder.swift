@@ -70,11 +70,8 @@ public actor PhotoDecoder {
         case .webP: .webp
         default: throw DecodeError.unsupported
         }
-        let isCutShort = FileEnd.isMissing(url, type: type)
-        // The parts of a HEIC are listed in front, and without all of them nothing is drawn.
-        if isCutShort, format == .heic { throw DecodeError.unreadable }
         var photo = try ImageDecoder(source: source, format: format).decode(on: canvas)
-        photo.isCutShort = isCutShort
+        photo.isCutShort = FileEnd.isMissing(url, type: type)
         return photo
     }
 

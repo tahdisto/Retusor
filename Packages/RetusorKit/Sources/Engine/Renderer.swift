@@ -67,6 +67,7 @@ public actor Renderer {
 
         guard let commands = gpu.queue.makeCommandBuffer(), let encoder = commands.makeComputeCommandEncoder() else { throw EngineError.allocation }
         var results: [(stage: Stage, key: StageKey, image: StageImage)] = []
+        let hadLocal = locals.contains { $0.photo == photo }
         do {
             var image = found?.entry.image
             for index in ((found?.index ?? -1) + 1)..<names.count {
@@ -88,6 +89,8 @@ public actor Renderer {
             }
         } catch {
             encoder.endEncoding()
+            // Never sent to the GPU, so there's nothing in it.
+            if !hadLocal { locals.removeAll { $0.photo == photo } }
             throw error
         }
         encoder.endEncoding()
@@ -142,7 +145,7 @@ public actor Renderer {
             finish.finish()
         }
         commands.commit()
-        let textures = images.flatMap { [$0.color, $0.surroundings] }
+        let textures = images.flatMap { [$0.color, $0.surroundings, $0.moved] }
         return Task {
             for await error in done { if let error { throw EngineError.failed(error) } }
             withExtendedLifetime(textures) {}

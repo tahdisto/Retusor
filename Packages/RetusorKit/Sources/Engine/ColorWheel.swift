@@ -8,6 +8,8 @@ enum ColorWheel {
     private static let even = [29.23, 52.77, 109.79, 142.51, 194.81, 264.06, 293.77, 328.35, 389.23]
 
     static func even(_ hue: Double) -> Double {
+        // The end of a range that goes all the way round.
+        if hue == 360 { return even[8] }
         let hue = (hue.truncatingRemainder(dividingBy: 360) + 360).truncatingRemainder(dividingBy: 360)
         let next = known.firstIndex { $0 > hue } ?? 8
         return even[next - 1] + (even[next] - even[next - 1]) * (hue - known[next - 1]) / (known[next] - known[next - 1])

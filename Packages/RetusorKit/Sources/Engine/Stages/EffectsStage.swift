@@ -25,6 +25,7 @@ struct EffectsStage: RenderStage {
         var vignetteRoundness: Float
         var vignetteHighlights: Float
         var showsMask: UInt32
+        var hasMoved: UInt32
         var vertical: UInt32
         var radius: Int32
     }
@@ -69,10 +70,10 @@ struct EffectsStage: RenderStage {
                                 sharpen: Float(detail.sharpenAmount / 100), maskEdge: Float(pow(detail.sharpenMasking / 100, 2) * 0.08),
                                 vignette: Float(effects.vignetteAmount / 100), vignetteStart: Float(max(0.02, middle - feather)), vignetteEnd: Float(middle + feather),
                                 vignetteRoundness: Float(effects.vignetteRoundness / 100), vignetteHighlights: Float(effects.vignetteHighlights / 100),
-                                showsMask: plan.showsSharpenMask ? 1 : 0, vertical: 0, radius: Int32(looksAround(plan) ? radius(plan) : 0))
+                                showsMask: plan.showsSharpenMask ? 1 : 0, hasMoved: input.moved == nil ? 0 : 1, vertical: 0, radius: Int32(looksAround(plan) ? radius(plan) : 0))
         let size = (width: input.grid.width, height: input.grid.height)
         let clear = try gpu.pool.texture(size.width, size.height), light = try gpu.pool.texture(size.width, size.height)
-        try gpu.run("effects_prepare", on: encoder, textures: [input.color.texture, input.surroundings?.texture, clear.texture, light.texture],
+        try gpu.run("effects_prepare", on: encoder, textures: [input.color.texture, input.surroundings?.texture, clear.texture, light.texture, input.moved?.texture],
                     uniforms: uniforms, size: size)
         var blurred = light
         if looksAround(plan) {

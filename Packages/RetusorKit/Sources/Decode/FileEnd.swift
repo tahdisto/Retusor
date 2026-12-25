@@ -21,11 +21,11 @@ enum FileEnd {
         return bytes[place..<place + size].reduce(0) { $0 << 8 | Int($1) }
     }
 
-    /// Boxes, each with its length in front.
+    /// Boxes, each with its length in front. Only those a photo is made of count: something else may follow them.
     private static func isBoxFileCut(_ bytes: UnsafeRawBufferPointer) -> Bool {
         var place = 0
         while place < bytes.count {
-            guard var length = number(bytes, at: place, size: 4), place <= bytes.count - 8 else { return true }
+            guard var length = number(bytes, at: place, size: 4), place <= bytes.count - 8 else { return false }
             // To the end of the file, however long that is.
             if length == 0 { return false }
             if length == 1 {
@@ -33,7 +33,10 @@ enum FileEnd {
                 guard let long = number(bytes, at: place + 8, size: 8), long > 0 else { return true }
                 length = long
             }
-            guard length >= 8, length <= bytes.count - place else { return true }
+            guard length >= 8, length <= bytes.count - place else {
+                // ftyp, meta and mdat.
+                return [0x6674_7970, 0x6D65_7461, 0x6D64_6174].contains(number(bytes, at: place + 4, size: 4))
+            }
             place += length
         }
         return false

@@ -15,6 +15,7 @@ struct ToneUniforms {
     float vibrance;
     float saturation;
     uint mixes;
+    uint tellsMoved;
 };
 
 /// Where the sliders move a tone, in stops. Highlights and Shadows go by the brightness around the pixel, so what's
@@ -61,7 +62,7 @@ static float3 recolored(float3 color, constant ToneUniforms &u, constant float4 
 }
 
 kernel void tone(texture2d<float, access::read> source [[texture(0)]], texture2d<float, access::read> around [[texture(1)]],
-                 texture2d<float, access::write> target [[texture(2)]], constant ToneUniforms &u [[buffer(0)]],
+                 texture2d<float, access::write> target [[texture(2)]], texture2d<float, access::write> moved [[texture(3)]], constant ToneUniforms &u [[buffer(0)]],
                  constant float4 *mixer [[buffer(1)]], uint2 position [[thread_position_in_grid]]) {
     float4 pixel = source.read(position);
     Surroundings surroundings(around.read(position));
@@ -69,7 +70,9 @@ kernel void tone(texture2d<float, access::read> source [[texture(0)]], texture2d
     float before = stops(brightness(color));
     color = max(u.whiteBalance * color * exp2(u.gainWeight * surroundings.gain), 0.0) * exp2(u.exposure);
     float p = stops(brightness(color));
-    color *= exp2(toneMoved(p, surroundings.base + p - before, u) - p);
+    float change = toneMoved(p, surroundings.base + p - before, u) - p;
+    color *= exp2(change);
+    if (u.tellsMoved) { moved.write(float4(u.gainWeight * surroundings.gain + u.exposure + change), position); }
     if (u.mixes || u.vibrance != 0 || u.saturation != 0) { color = recolored(color, u, mixer); }
     target.write(float4(color, pixel.a), position);
 }

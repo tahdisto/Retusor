@@ -141,7 +141,7 @@ import simd
             try data.prefix(Int(Double(data.count) * share)).write(to: cut)
             do {
                 let photo = try await decoder.decode(cut)
-                #expect(photo.isCutShort && type != .heic, "\(share)")
+                #expect(photo.isCutShort, "\(share)")
             } catch {
                 #expect(error as? DecodeError == .unreadable, "\(share)")
             }

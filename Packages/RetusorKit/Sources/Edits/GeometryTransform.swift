@@ -173,20 +173,50 @@ public struct GeometryTransform: Equatable, Sendable {
         let width = Double(frame.width), height = Double(frame.height)
         let shape = aspect ?? width / height
         let full = shape > width / height ? CGSize(width: width, height: width / shape) : CGSize(width: height * shape, height: height)
-        var center = CGPoint(x: width / 2, y: height / 2)
-        var scale = largestScale(full, at: center)
-        // The best center isn't the photo's once perspective is on: feel around for a better one, closer each time.
-        var reach = max(width, height) / 8
-        while reach > 0.5 {
-            var moved = false
-            for (dx, dy) in [(1.0, 0.0), (-1, 0), (0, 1), (0, -1)] {
-                let next = CGPoint(x: center.x + dx * reach, y: center.y + dy * reach)
-                let nextScale = largestScale(full, at: next)
-                if nextScale > scale * 1.00001 { center = next; scale = nextScale; moved = true }
-            }
-            if !moved { reach /= 2 }
+        let center = bestCenter(full)
+        return Self.rect(full, scale: largestScale(full, at: center), at: center)
+    }
+
+    /// Where a crop of a shape can be the largest. Many places are nearly as good once the photo is turned, so nearer to
+    /// the middle counts for a little: otherwise the crop would jump among them while a slider is dragged.
+    private func bestCenter(_ shape: CGSize) -> CGPoint {
+        let width = Double(frame.width), height = Double(frame.height), middle = CGPoint(x: width / 2, y: height / 2)
+        if fromFrame == matrix_identity_double3x3 { return middle }
+        // The photo and the frame are both cut out by straight lines, `normal · point ≤ limit`. The lens's distortion hardly
+        // moves the best center.
+        let corners = [(0, 0), (source.width, 0), (source.width, source.height), (0, source.height)].compactMap { Self.apply(fromSource, SIMD2(Double($0.0), Double($0.1))) }
+        guard corners.count == 4 else { return middle }
+        let inner = corners.reduce(SIMD2()) { $0 + $1 / 4 }
+        var across = SIMD8<Double>(-1, 0, 1, 0, 0, 0, 0, 0), down = SIMD8<Double>(0, -1, 0, 1, 0, 0, 0, 0), limits = SIMD8<Double>(0, 0, width, height, 0, 0, 0, 0)
+        for index in 0..<4 {
+            let from = corners[index], to = corners[(index + 1) % 4]
+            var normal = simd_normalize(SIMD2(to.y - from.y, from.x - to.x))
+            if simd_dot(normal, inner - from) > 0 { normal = -normal }
+            (across[index + 4], down[index + 4], limits[index + 4]) = (normal.x, normal.y, simd_dot(normal, from))
         }
-        return Self.rect(full, scale: scale, at: center)
+        // How far a crop of full size reaches past its center toward each line.
+        var reaches: SIMD8<Double> = simd_abs(across) * (Double(shape.width) / 2)
+        reaches += simd_abs(down) * (Double(shape.height) / 2)
+        func worth(_ x: Double, _ y: Double) -> Double {
+            var room: SIMD8<Double> = limits
+            room -= across * x
+            room -= down * y
+            let scale: Double = (room / reaches).min()
+            let aside = (x - middle.x) / width, below = (y - middle.y) / height
+            return scale - 0.3 * (aside * aside + below * below)
+        }
+        // One hill, so each step can leave out the lower third.
+        func top(_ range: ClosedRange<Double>, _ worth: (Double) -> Double) -> Double {
+            var low = range.lowerBound, high = range.upperBound
+            for _ in 0..<32 {
+                let third = (high - low) / 3
+                if worth(low + third) < worth(high - third) { low += third } else { high -= third }
+            }
+            return (low + high) / 2
+        }
+        func bestX(_ y: Double) -> Double { top(0...width) { worth($0, y) } }
+        let y = top(0...height) { worth(bestX($0), $0) }
+        return CGPoint(x: bestX(y), y: y)
     }
 
     private static func rect(_ size: CGSize, scale: Double, at center: CGPoint) -> CGRect {
@@ -196,7 +226,7 @@ public struct GeometryTransform: Equatable, Sendable {
 
     private func largestScale(_ size: CGSize, at center: CGPoint) -> Double {
         var low = 0.0, high = 2.0
-        for _ in 0..<18 {
+        for _ in 0..<30 {
             let middle = (low + high) / 2
             if contains(Self.rect(size, scale: middle, at: center)) { low = middle } else { high = middle }
         }

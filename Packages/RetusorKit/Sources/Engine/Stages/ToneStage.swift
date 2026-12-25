@@ -18,6 +18,7 @@ struct ToneStage: RenderStage {
         var vibrance: Float
         var saturation: Float
         var mixes: UInt32
+        var tellsMoved: UInt32
     }
 
     private struct Key: Hashable {
@@ -25,6 +26,7 @@ struct ToneStage: RenderStage {
         var color: ColorSettings
         var mixer: MixerSettings
         var gainWeight: Double
+        var tellsMoved: Bool
     }
 
     static func adjusts(_ plan: RenderPlan) -> Bool {
@@ -36,20 +38,22 @@ struct ToneStage: RenderStage {
 
     func key(_ plan: RenderPlan) -> AnyHashable? {
         guard Self.adjusts(plan) else { return nil }
-        return Key(light: plan.settings.light, color: plan.settings.color, mixer: plan.settings.mixer, gainWeight: Self.gainWeight(plan))
+        return Key(light: plan.settings.light, color: plan.settings.color, mixer: plan.settings.mixer, gainWeight: Self.gainWeight(plan),
+                   tellsMoved: plan.settings.effects.dehaze != 0)
     }
 
     func encode(_ input: StageImage, grid: GridRect, plan: RenderPlan, gpu: GPU, encoder: MTLComputeCommandEncoder) throws -> StageImage {
+        let tellsMoved = plan.settings.effects.dehaze != 0
         let light = plan.settings.light, look = plan.settings.color, mixer = plan.settings.mixer
         let uniforms = Uniforms(whiteBalance: WhiteBalanceMath.matrix(look.whiteBalance, source: plan.source) ?? matrix_identity_float3x3,
                                 exposure: Float(light.exposure), gainWeight: Float(Self.gainWeight(plan)),
                                 contrast: Float(light.contrast / 100), highlights: Float(light.highlights / 100), shadows: Float(light.shadows / 100),
                                 whites: Float(light.whites / 100), blacks: Float(light.blacks / 100),
-                                vibrance: Float(look.vibrance / 100), saturation: Float(look.saturation / 100), mixes: mixer.adjusts ? 1 : 0)
+                                vibrance: Float(look.vibrance / 100), saturation: Float(look.saturation / 100), mixes: mixer.adjusts ? 1 : 0, tellsMoved: tellsMoved ? 1 : 0)
         let table = try gpu.buffer(ColorWheel.mixerTable(mixer))
-        let color = try gpu.pool.texture(grid.width, grid.height)
-        try gpu.run("tone", on: encoder, textures: [input.color.texture, input.surroundings?.texture, color.texture], buffers: [table], uniforms: uniforms,
+        let color = try gpu.pool.texture(grid.width, grid.height), moved = tellsMoved ? try gpu.pool.texture(grid.width, grid.height) : nil
+        try gpu.run("tone", on: encoder, textures: [input.color.texture, input.surroundings?.texture, color.texture, moved?.texture], buffers: [table], uniforms: uniforms,
                     size: (grid.width, grid.height))
-        return StageImage(color: color, surroundings: input.surroundings, grid: grid)
+        return StageImage(color: color, surroundings: input.surroundings, moved: moved, grid: grid)
     }
 }

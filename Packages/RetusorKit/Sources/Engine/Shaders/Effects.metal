@@ -18,6 +18,7 @@ struct EffectsUniforms {
     float vignetteRoundness;
     float vignetteHighlights;
     uint showsMask;
+    uint hasMoved;
     uint vertical;
     int radius;
 };
@@ -28,13 +29,14 @@ static float held(float x, float most) { return x / (1 + abs(x) / most); }
 /// Dehaze and clarity, and the brightness the later steps work on.
 kernel void effects_prepare(texture2d<float, access::read> source [[texture(0)]], texture2d<float, access::read> around [[texture(1)]],
                             texture2d<float, access::write> target [[texture(2)]], texture2d<float, access::write> light [[texture(3)]],
-                            constant EffectsUniforms &u [[buffer(0)]], uint2 position [[thread_position_in_grid]]) {
+                            texture2d<float, access::read> moved [[texture(4)]], constant EffectsUniforms &u [[buffer(0)]],
+                            uint2 position [[thread_position_in_grid]]) {
     float4 pixel = source.read(position);
     Surroundings surroundings(around.read(position));
     float3 color = max(pixel.rgb, 0.0);
     if (u.dehaze != 0) {
         // Haze was measured before the tone sliders, so it's taken out as it was then.
-        float change = exp2(stops(brightness(color)) - surroundings.base - surroundings.detail);
+        float change = u.hasMoved ? exp2(moved.read(position).r) : 1;
         float3 before = color / change;
         float haze = clamp(surroundings.haze, 0.0, 0.8);
         if (u.dehaze > 0) {

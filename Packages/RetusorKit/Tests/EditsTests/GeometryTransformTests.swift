@@ -101,6 +101,21 @@ private func distance(_ a: CGPoint, _ b: CGPoint) -> Double { hypot(a.x - b.x, a
         #expect(abs(Double(size.width) / Double(size.height) - 4.0 / 3) < 0.002)
     }
 
+    /// Many places hold nearly the same crop. It has to stay near the middle rather than jump among them.
+    @Test func theAutomaticCropMovesSmoothly() {
+        for angle in [3.0, 5, -8] {
+            var last: CGRect?
+            for vertical in 0...100 {
+                var geometry = GeometrySettings()
+                geometry.angle = angle
+                geometry.vertical = Double(vertical)
+                let crop = GeometryTransform(geometry, distortion: 0, source: photo).crop
+                if let last { #expect(hypot(crop.midX - last.midX, crop.midY - last.midY) < 14 && abs(crop.width - last.width) < 14, "\(angle), \(vertical): \(last) \(crop)") }
+                last = crop
+            }
+        }
+    }
+
     /// Perspective pushes some of the photo out of the frame, where the Crop tab doesn't show it.
     @Test func cropsStayInTheFrame() {
         let size = PixelSize(width: 4000, height: 3000), frame = CGRect(x: 0, y: 0, width: 4000, height: 3000).insetBy(dx: -0.02, dy: -0.02)

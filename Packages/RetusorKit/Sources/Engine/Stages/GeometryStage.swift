@@ -37,9 +37,10 @@ struct GeometryStage {
     func encode(_ part: SourcePart, local: MTLTexture, aberration: ChromaticAberration, grid: GridRect, plan: RenderPlan, gpu: GPU, encoder: MTLComputeCommandEncoder) throws -> StageImage {
         let full = plan.source.size
         let size = SIMD2(Float(full.width), Float(full.height))
-        let isExact = plan.scale == 1 && plan.transform.isRightAngled && Double(part.texture.width) == part.rect.width && aberration == .none
+        let isAligned = plan.scale == 1 && plan.transform.isRightAngled
+        let isExact = isAligned && Double(part.texture.width) == part.rect.width && aberration == .none
         var matrix = plan.transform.matrix
-        if isExact {
+        if isAligned {
             // A crop that starts between two pixels starts at one of them, rather than blurring the whole photo.
             matrix.columns.2.x = matrix.columns.2.x.rounded(.down)
             matrix.columns.2.y = matrix.columns.2.y.rounded(.down)

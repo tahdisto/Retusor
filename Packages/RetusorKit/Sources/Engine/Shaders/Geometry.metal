@@ -59,7 +59,9 @@ static float4 sampleSource(texture2d<float> source, float2 point, float level, c
     // A smaller texture stands in for the source when it's already been made at the size it's shown.
     float2 ratio = float2(source.get_width(), source.get_height()) / u.partSize;
     float2 inside = point - u.partOrigin;
-    level = max(0.0, level + log2(ratio.x));
+    // Half a level sharper than it takes to have none of the detail that's too fine for the screen: with it all gone, a lot
+    // of what isn't too fine goes too.
+    level = max(0.0, level + log2(ratio.x) - 0.5);
     if (level >= 1 && source.get_num_mip_levels() > 1) { return source.sample(smooth, inside / u.partSize, metal::level(level)); }
     float4 sharp = bicubic(source, inside * ratio);
     if (level <= 0.001) { return sharp; }

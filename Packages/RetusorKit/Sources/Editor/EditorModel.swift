@@ -139,7 +139,7 @@ import Observation
             let photo = try await decoder.decode(url, options: options)
             guard ticket == self.ticket else { return }
             take(photo, decodedWith: options)
-            if photo.isCutShort, notice == nil { notice = "This photo's file was cut short, so a part of the picture is missing. If it was copied from somewhere, copy it again." }
+            if photo.isCutShort, notice == nil { notice = "This photo's file was cut short, so a part of the picture is missing. Copy the file again if you can." }
             phase = .ready
         } catch {
             guard ticket == self.ticket else { return }
@@ -495,8 +495,9 @@ import Observation
     /// through links.
     private func isOriginal(_ destination: URL) -> Bool {
         guard case .file(let url) = id else { return false }
-        guard let original else { return destination.standardizedFileURL == url.standardizedFileURL }
-        return Self.identity(of: destination)?.isEqual(original) ?? false
+        guard let there = Self.identity(of: destination) else { return original == nil && destination.standardizedFileURL == url.standardizedFileURL }
+        // Another app may also have saved the photo by putting a new file in its place.
+        return [original, Self.identity(of: url)].contains { $0?.isEqual(there) == true }
     }
 
     private static func identity(of url: URL) -> (any NSObjectProtocol)? {
