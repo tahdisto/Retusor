@@ -55,9 +55,15 @@ PAPERS = [
      {-1: "KODAK_POLYMAX_GRADE_MINUS_1"} | {g: f"KODAK_POLYMAX_GRADE_{g}" for g in range(6)}),
 ]
 EXPOSURES = range(-3, 4)
-# How strongly the layers hold each other back. Makers don't publish it, and the source takes 0.5 for every film, with which
-# slides are paler than what was photographed. These are ours, by eye: Velvia is known for its color, Provia for being true.
-SEPARATION = {"fuji-velvia-50": 1.4, "kodak-kodachrome-64": 1.1, "fuji-provia-100f": 0.9, "kodak-ektachrome-100d": 0.7}
+# How strongly the layers hold each other back. Makers don't publish it, and the source takes 0.5 for every film, which leaves
+# negatives alike and slides pale. These are ours, set so that films differ in saturation as they do in other emulations and
+# in a test of real films: docs/samples.md says which. Films that aren't here keep 0.5.
+SEPARATION = {
+    "kodak-portra-160": 0.3, "kodak-portra-400": 0.3, "kodak-ultramax-400": 0.7,
+    "kodak-vericolor-iii": 0.25, "fuji-pro-160s": 0.25, "fuji-pro-160c": 0.25, "fuji-pro-400h": 0.25, "fuji-c200": 0.25,
+    "fuji-superia-reala": 0.25, "fuji-superia-xtra-400": 0.25, "fuji-natura-1600": 0.25, "agfa-vista-100": 0.25,
+    "fuji-velvia-50": 1.5, "kodak-kodachrome-64": 0.8, "fuji-provia-100f": 1.1, "kodak-ektachrome-100d": 0.7,
+}
 
 
 def main():

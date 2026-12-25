@@ -32,7 +32,8 @@ The Film tab isn't a set of filters. The photo is exposed on a film and printed,
 Halation and grain also work without a film. The datasheets were digitized by
 [spectral_film_lut](https://github.com/JanLohse/spectral_film_lut); on the same settings, prints differ from its own by
 CIEDE2000 1.2 at most. Not everything is in a datasheet: the dyes of negatives are reconstructed, the granularity of most
-films is a related film's or an estimate, and how strong halation is was set by eye. The profiles say which is which.
+films is a related film's or an estimate, how saturated each film is was set against other emulations and a test of real
+films, and how strong halation is was set by eye. The profiles say which is which.
 
 ## Status
 

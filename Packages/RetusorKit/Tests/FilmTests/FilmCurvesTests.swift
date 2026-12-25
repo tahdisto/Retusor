@@ -84,13 +84,29 @@ import Testing
         }
     }
 
+    /// The mean chroma of the 18 colors of the chart, as a share of the scene's own.
+    private func saturation(_ film: String) -> Double {
+        let isSlide = FilmCatalog.shared.film(film)?.group == .slide
+        let picture = PaperPicture(film, paper: isSlide ? nil : "kodak-endura-premier"), patches = FilmReference.shared.patches[..<18].map { SIMD3($0[0], $0[1], $0[2]) }
+        func mean(_ labs: [Lab]) -> Double { labs.reduce(0) { $0 + hypot($1.a, $1.b) } }
+        return mean(patches.map { Lab(rec2020: picture.color(density: picture.density(xyz: $0))) }) / mean(patches.map { Lab(xyz: $0) })
+    }
+
     @Test func velviaIsStrongerThanLifeAndProviaIsTrue() {
-        func chroma(_ film: String) -> Double {
-            let picture = PaperPicture(film), patches = FilmReference.shared.patches[..<18].map { SIMD3($0[0], $0[1], $0[2]) }
-            func mean(_ labs: [Lab]) -> Double { labs.reduce(0) { $0 + hypot($1.a, $1.b) } }
-            return mean(patches.map { Lab(rec2020: picture.color(density: picture.density(xyz: $0))) }) / mean(patches.map { Lab(xyz: $0) })
+        let velvia = saturation("fuji-velvia-50"), provia = saturation("fuji-provia-100f"), kodachrome = saturation("kodak-kodachrome-64")
+        #expect(velvia > 1.15 && abs(provia - 1) < 0.12, "\(velvia) \(provia)")
+        #expect(velvia > provia * 1.08 && provia > kodachrome * 1.05, "\(velvia) \(provia) \(kodachrome)")
+    }
+
+    /// Of the films photographed side by side under one light, UltraMax was the most saturated and Portra 400 among the least.
+    @Test func negativesDifferAsRealOnesDo() {
+        let ultramax = saturation("kodak-ultramax-400"), portra = saturation("kodak-portra-400")
+        for film in ["kodak-gold-200", "kodak-ektar-100", "kodak-portra-800"] {
+            let other = saturation(film)
+            #expect(ultramax > other * 1.03 && portra < other * 0.97, "\(film): \(ultramax) \(other) \(portra)")
         }
-        #expect(chroma("fuji-velvia-50") > 1.15 && abs(chroma("fuji-provia-100f") - 1) < 0.12, "\(chroma("fuji-velvia-50")) \(chroma("fuji-provia-100f"))")
+        #expect(saturation("kodak-portra-160") < portra * 1.01)
+        for film in ["fuji-pro-160c", "fuji-pro-160s", "fuji-pro-400h", "fuji-superia-reala", "fuji-superia-xtra-400"] { #expect(saturation(film) < ultramax * 0.97, "\(film)") }
     }
 
     @Test func separationKeepsColorsApart() {
