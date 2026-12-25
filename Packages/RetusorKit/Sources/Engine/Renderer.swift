@@ -34,9 +34,9 @@ public actor Renderer {
         }
         var image = result.image
         if case .clipping(let highlights, let shadows) = request.overlay, highlights || shadows {
-            image = try await marked(image, highlights: highlights, shadows: shadows)
+            image = try await marked(image, highlights: highlights, shadows: shadows, peak: plan.peak)
         }
-        return RenderedFrame(region: plan.region, scale: plan.scale, milliseconds: (ContinuousClock.now - start) / .milliseconds(1),
+        return RenderedFrame(region: plan.region, scale: plan.scale, peak: plan.peak, milliseconds: (ContinuousClock.now - start) / .milliseconds(1),
                              computed: result.computed, image: image)
     }
 
@@ -99,12 +99,13 @@ public actor Renderer {
     }
 
     /// Paints clipped pixels over a finished frame.
-    private func marked(_ image: StageImage, highlights: Bool, shadows: Bool) async throws -> StageImage {
+    private func marked(_ image: StageImage, highlights: Bool, shadows: Bool, peak: Double) async throws -> StageImage {
         guard let commands = gpu.queue.makeCommandBuffer(), let encoder = commands.makeComputeCommandEncoder() else { throw EngineError.allocation }
+        struct Uniforms { var highlights, shadows: UInt32, peak: Float }
         let color: PooledTexture
         do {
             color = try gpu.pool.texture(image.grid.width, image.grid.height)
-            try gpu.run("overlay_clipping", on: encoder, textures: [image.color.texture, color.texture], uniforms: SIMD2<UInt32>(highlights ? 1 : 0, shadows ? 1 : 0),
+            try gpu.run("overlay_clipping", on: encoder, textures: [image.color.texture, color.texture], uniforms: Uniforms(highlights: highlights ? 1 : 0, shadows: shadows ? 1 : 0, peak: Float(peak)),
                         size: (image.grid.width, image.grid.height))
         } catch {
             encoder.endEncoding()

@@ -69,11 +69,11 @@ import Testing
     }
 
     @Test func newerFormatIsNotOverwritten() async throws {
-        let newer = Data(#"{"format":2,"something":"else"}"#.utf8)
+        let newer = Data(#"{"format":3,"something":"else"}"#.utf8)
         try newer.write(to: sidecar)
-        #expect(try await store.load(.file(photo)) == .newerFormat(2))
-        await #expect(throws: EditStoreError.newerFormat(2)) { try await store.save(document(exposure: 1), for: .file(photo)) }
-        await #expect(throws: EditStoreError.newerFormat(2)) { try await store.save(EditDocument(seed: 1), for: .file(photo)) }
+        #expect(try await store.load(.file(photo)) == .newerFormat(3))
+        await #expect(throws: EditStoreError.newerFormat(3)) { try await store.save(document(exposure: 1), for: .file(photo)) }
+        await #expect(throws: EditStoreError.newerFormat(3)) { try await store.save(EditDocument(seed: 1), for: .file(photo)) }
         #expect(try Data(contentsOf: sidecar) == newer)
     }
 

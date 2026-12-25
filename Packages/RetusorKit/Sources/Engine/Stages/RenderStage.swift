@@ -12,6 +12,8 @@ struct RenderPlan {
     let grid: GridRect
     let showsWholeFrame: Bool
     let showsSharpenMask: Bool
+    /// The brightest the picture may be, 1 unless it's in HDR.
+    let peak: Double
     /// What will be kept of the picture, in the same pixels as the region at full size.
     let crop: CGRect
 
@@ -29,6 +31,7 @@ struct RenderPlan {
         crop = showsWholeFrame ? GeometryTransform(settings.geometry, distortion: distortion, source: source.size).crop
             : CGRect(origin: .zero, size: transform.crop.size)
         showsSharpenMask = request.overlay == .sharpenMask
+        peak = source.isHDR(settings) && request.peak.isFinite ? min(16, max(1, request.peak)) : 1
         // Neighboring regions share their rounded edge, so tiles meet.
         let left = Int((region.minX * scale).rounded()), top = Int((region.minY * scale).rounded())
         grid = GridRect(x: left, y: top, width: max(1, Int((region.maxX * scale).rounded()) - left),

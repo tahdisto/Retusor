@@ -1,5 +1,5 @@
 import CoreGraphics
-import Decode
+@testable import Decode
 import Edits
 import Engine
 import Foundation
@@ -225,5 +225,65 @@ import simd
         private var list: [Double] = []
         var values: [Double] { lock.withLock { list } }
         func add(_ value: Double) { lock.withLock { list.append(value) } }
+    }
+
+    // MARK: HDR
+
+    private func hdrPhoto() async throws -> DecodedPhoto {
+        let url = folder.appending(path: "hdr.heic")
+        try FixtureFiles.gainMapPhoto(at: url, type: .heic)
+        return try await decoder.decode(url)
+    }
+
+    private func gainMap(_ url: URL) throws -> Bool {
+        let source = try #require(CGImageSourceCreateWithURL(url as CFURL, nil))
+        return [kCGImageAuxiliaryDataTypeHDRGainMap, kCGImageAuxiliaryDataTypeISOGainMap].contains { CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, 0, $0) != nil }
+    }
+
+    @Test(arguments: [ExportOptions.Format.heic, .jpeg]) func hdrIsWrittenBesideTheOrdinaryPicture(format: ExportOptions.Format) async throws {
+        let photo = try await hdrPhoto(), url = folder.appending(path: "out.\(format.fileExtension)"), plain = folder.appending(path: "plain.\(format.fileExtension)")
+        try await exporter.export(photo, settings: EditSettings(), options: ExportOptions(format: format, quality: 1), to: url)
+        var settings = EditSettings()
+        settings.hdr = false
+        try await exporter.export(photo, settings: settings, options: ExportOptions(format: format, quality: 1), to: plain)
+        #expect(try gainMap(url) && !gainMap(plain))
+
+        // Where HDR can't be shown, both look the same.
+        let ordinary = try stored(url).pixels, same = try stored(plain).pixels
+        #expect(zip(ordinary, same).allSatisfy { abs($0.x - $1.x) < 0.02 && abs($0.y - $1.y) < 0.02 })
+        // Read back, the light is what it was.
+        let again = try await decoder.decode(url).source
+        #expect(again.opensInHDR && abs(again.headroom - 4) < 0.4, "\(again.headroom)")
+        var request = RenderRequest(settings: EditSettings(), region: CGRect(origin: .zero, size: again.size.cgSize), scale: 1)
+        request.peak = 8
+        let picture = try await Self.renderer.render(request, source: again).read()
+        #expect(abs(picture[256, 256].y - 0.5) < 0.03 && abs(picture[768, 256].y - 4) < 0.4, "\(picture[768, 256].y)")
+    }
+
+    @Test func otherFormatsGetTheOrdinaryPicture() async throws {
+        let photo = try await hdrPhoto()
+        for format in [ExportOptions.Format.tiff, .png] {
+            let url = folder.appending(path: "out.\(format.fileExtension)")
+            try await exporter.export(photo, settings: EditSettings(), options: ExportOptions(format: format), to: url)
+            #expect(try !gainMap(url))
+            #expect(!format.keepsHDR)
+        }
+    }
+
+    @Test func hdrFilesKeepMetadataAndLoseLocationWhenAsked() async throws {
+        let original = try await hdrPhoto()
+        let properties: [CFString: Any] = [
+            kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFModel: "iPhone 17"], kCGImagePropertyExifDictionary: [kCGImagePropertyExifISOSpeedRatings: [64]],
+            kCGImagePropertyGPSDictionary: [kCGImagePropertyGPSLatitude: 47.0, kCGImagePropertyGPSLatitudeRef: "N", kCGImagePropertyGPSLongitude: 28.8, kCGImagePropertyGPSLongitudeRef: "E"],
+        ]
+        let photo = DecodedPhoto(source: original.source, format: .heic, metadata: PhotoMetadata(properties, pixelSize: original.source.size))
+        for (keeps, location) in [(true, true), (true, false), (false, false)] {
+            let url = folder.appending(path: "\(keeps)\(location).heic")
+            try await exporter.export(photo, settings: EditSettings(), options: ExportOptions(format: .heic, longSide: 512, keepsMetadata: keeps, keepsLocation: location), to: url)
+            let saved = try self.properties(url)
+            #expect(((saved[kCGImagePropertyTIFFDictionary] as? [CFString: Any])?[kCGImagePropertyTIFFModel] as? String == "iPhone 17") == keeps)
+            #expect((saved[kCGImagePropertyGPSDictionary] != nil) == location)
+            #expect(try saved[kCGImagePropertyPixelWidth] as? Int == 512 && gainMap(url))
+        }
     }
 }

@@ -15,7 +15,10 @@ static float3 decoded(float3 x) { return select(pow((max(x, 0.0) + 0.055) / 1.05
 kernel void finish(texture2d<float, access::read> source [[texture(0)]], texture2d<float, access::write> target [[texture(1)]],
                    constant FinishUniforms &u [[buffer(0)]], constant float4 *table [[buffer(1)]], uint2 position [[thread_position_in_grid]]) {
     float4 pixel = source.read(position);
-    float3 color = saturate(pixel.rgb);
+    // Everything here is made for 0…1. HDR light past that gets what white gets, and its extra brightness back.
+    float3 color = max(pixel.rgb, 0.0);
+    float extra = max(1.0, max3(color.r, color.g, color.b));
+    color /= extra;
     if (u.hasCurve) {
         float3 place = saturate(encoded(color)) * 1023;
         int3 low = min(int3(place), 1022);
@@ -32,5 +35,5 @@ kernel void finish(texture2d<float, access::read> source [[texture(0)]], texture
         lab.x *= 1 + change.z;
         color = saturate(fromOklab(lab));
     }
-    target.write(float4(color, pixel.a), position);
+    target.write(float4(color * extra, pixel.a), position);
 }

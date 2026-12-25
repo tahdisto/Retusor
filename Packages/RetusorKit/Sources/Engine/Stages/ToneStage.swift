@@ -24,18 +24,25 @@ struct ToneStage: RenderStage {
         var light: LightSettings
         var color: ColorSettings
         var mixer: MixerSettings
+        var gainWeight: Double
     }
 
-    static func adjusts(_ settings: EditSettings) -> Bool { settings.light.adjusts || settings.color.adjusts || settings.mixer.adjusts }
+    static func adjusts(_ plan: RenderPlan) -> Bool {
+        let settings = plan.settings
+        return settings.light.adjusts || settings.color.adjusts || settings.mixer.adjusts || gainWeight(plan) > 0
+    }
+
+    private static func gainWeight(_ plan: RenderPlan) -> Double { ToneCurves.gainWeight(plan.settings.light, source: plan.source, peak: plan.peak) }
 
     func key(_ plan: RenderPlan) -> AnyHashable? {
-        Self.adjusts(plan.settings) ? AnyHashable(Key(light: plan.settings.light, color: plan.settings.color, mixer: plan.settings.mixer)) : nil
+        guard Self.adjusts(plan) else { return nil }
+        return Key(light: plan.settings.light, color: plan.settings.color, mixer: plan.settings.mixer, gainWeight: Self.gainWeight(plan))
     }
 
     func encode(_ input: StageImage, grid: GridRect, plan: RenderPlan, gpu: GPU, encoder: MTLComputeCommandEncoder) throws -> StageImage {
         let light = plan.settings.light, look = plan.settings.color, mixer = plan.settings.mixer
         let uniforms = Uniforms(whiteBalance: WhiteBalanceMath.matrix(look.whiteBalance, source: plan.source) ?? matrix_identity_float3x3,
-                                exposure: Float(light.exposure), gainWeight: Float(ToneCurves.gainWeight(light, source: plan.source)),
+                                exposure: Float(light.exposure), gainWeight: Float(Self.gainWeight(plan)),
                                 contrast: Float(light.contrast / 100), highlights: Float(light.highlights / 100), shadows: Float(light.shadows / 100),
                                 whites: Float(light.whites / 100), blacks: Float(light.blacks / 100),
                                 vibrance: Float(look.vibrance / 100), saturation: Float(look.saturation / 100), mixes: mixer.adjusts ? 1 : 0)

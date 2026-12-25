@@ -47,7 +47,6 @@ The base is a fork of `tahdisto/Compositor` (a Photoshop analog, MIT). Only what
 - Motion picture film and print film in the selection list. The profile converter will support them, they will not appear in the interface **[my decision]**
 - An "effect strength" slider for film as a whole: mixing a developed frame with an undeveloped one is physically meaningless **[my decision]**
 - LUT import (`.cube`), scratches, dust, gate weave
-- HDR output to the screen
 - App Store, auto-updates, signing for distribution
 
 ## 3. Constraints
@@ -130,7 +129,7 @@ The reference is Photomator: dark, calm, the photo takes the main place. One win
 
 | Section | Contents |
 | --- | --- |
-| Light | exposure, contrast, highlights, shadows, whites, blacks |
+| Light | HDR switch, exposure, contrast, highlights, shadows, whites, blacks |
 | Color | white balance (Kelvin and tint for RAW, a relative scale for other formats), eyedropper, auto, vibrance, saturation |
 | Curve | parametric and point: combined, R, G, B |
 | Mixer | 8 colors: hue, saturation, luminance |
@@ -209,7 +208,11 @@ Working space: linear Rec.2020, 16-bit floating point, highlights brighter than 
 | ProRAW (iPhone 16 Pro) | DNG 12 and 48 MP, JPEG Lossless, JPEG XL Lossless and Lossy compression |
 | Ordinary RAW | DNG from third-party cameras on iPhone, including on models without ProRAW, such as iPhone 17 |
 
-- **HEIC, JPEG and PNG** are converted to linear light according to their profile. Without edits the gain map is not applied: the photo looks like an ordinary SDR version. It is blended in when film or halation is on, or gradually, as "Highlights" and exposure are lowered, without a jump at zero.
+- **HEIC, JPEG and PNG** are converted to linear light according to their profile. With HDR off the gain map is not applied to an unedited photo, which looks like an ordinary SDR version. It is blended in when film or halation is on, or gradually, as "Highlights" and exposure are lowered, without a jump at zero.
+- **HDR [user's decision, 2026-12-25]** is a switch in the Light section, for each photo, saved with its edits. A photo with a gain map opens with it on, as on the iPhone; any other opens with it off **[my decision]**.
+  - On screen the map is applied as far as the screen can go above white at the moment, as ISO 21496-1 describes. The last stages (curve, grading) give brighter light what they give white, and its extra brightness back.
+  - HEIC and JPEG are exported with the ordinary picture and a gain map. TIFF and PNG get the ordinary picture.
+  - ProRAW shows no HDR until it is switched on. Then its lights are taken from the system's extended rendering, and the tones under white stay as they were.
 - **The gain map is the basis of film for HEIC.** It holds the brightness of lights and sky that the SDR version clipped. If there is no map (PNG, old JPEG), the brightness of clipped sources is set by the Highlight Recovery parameter.
 - **RAW** is decoded by the system into linear light: without a tone curve, without gamut compression, preserving highlight headroom. ProRAW without film opens looking similar to its appearance in Photos, with the tone map from the file. With film, this map is removed.
 - **RAW from other cameras** opens if macOS supports it, but nothing is specifically tuned for it.

@@ -11,6 +11,8 @@ public struct EditSettings: Hashable, Sendable {
     public var detail = DetailSettings()
     public var optics = OpticsSettings()
     public var geometry = GeometrySettings()
+    /// Whether bright light may be brighter than white, or nil for as the photo was taken.
+    public var hdr: Bool?
 
     public init() {}
 
@@ -36,7 +38,7 @@ public struct EditSettings: Hashable, Sendable {
 /// doesn't change a photo edited before it.
 extension EditSettings: Codable {
     private enum Key: String, CodingKey {
-        case light, color, curve, mixer, grading, effects, detail, optics, geometry
+        case light, color, curve, mixer, grading, effects, detail, optics, geometry, hdr
     }
 
     public init(from decoder: any Decoder) throws {
@@ -53,6 +55,7 @@ extension EditSettings: Codable {
         detail = try group(.detail)
         optics = try group(.optics)
         geometry = try group(.geometry)
+        hdr = try values.decodeIfPresent(Bool.self, forKey: .hdr)
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -69,5 +72,6 @@ extension EditSettings: Codable {
         try write(detail, .detail)
         try write(optics, .optics)
         try write(geometry, .geometry)
+        try values.encodeIfPresent(hdr, forKey: .hdr)
     }
 }

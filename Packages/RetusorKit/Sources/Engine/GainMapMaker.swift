@@ -29,10 +29,10 @@ extension SourceImage {
     /// The most pixels a photo can have on a side.
     public static let largestSide = GPU.largestSide
 
-    /// The least and the most of each channel anywhere in a texture.
+    /// The least and the most of each channel anywhere in a texture of one or four.
     public static func extremes(_ texture: MTLTexture) throws -> (least: SIMD4<Float>, most: SIMD4<Float>) {
-        let device = texture.device
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba32Float, width: 2, height: 1, mipmapped: false)
+        let device = texture.device, isSingle = texture.pixelFormat == .r16Float
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: isSingle ? .r32Float : .rgba32Float, width: 2, height: 1, mipmapped: false)
         descriptor.usage = [.shaderRead, .shaderWrite]
         descriptor.storageMode = .shared
         guard let ends = device.makeTexture(descriptor: descriptor), let commands = device.makeCommandQueue()?.makeCommandBuffer() else { throw EngineError.allocation }
@@ -40,6 +40,11 @@ extension SourceImage {
         commands.commit()
         commands.waitUntilCompleted()
         if let error = commands.error { throw EngineError.failed(error.localizedDescription) }
+        if isSingle {
+            var values = SIMD2<Float>()
+            ends.getBytes(&values, bytesPerRow: 8, from: MTLRegionMake2D(0, 0, 2, 1), mipmapLevel: 0)
+            return (SIMD4(values.x, 0, 0, 0), SIMD4(values.y, 0, 0, 0))
+        }
         var values = [SIMD4<Float>](repeating: .zero, count: 2)
         ends.getBytes(&values, bytesPerRow: 32, from: MTLRegionMake2D(0, 0, 2, 1), mipmapLevel: 0)
         return (values[0], values[1])

@@ -10,6 +10,8 @@ import Metal
 public actor PhotoExporter {
     /// Pixels on a side of the pieces the picture is rendered in, so a large one doesn't hold up the screen.
     private static let tile = 2048
+    /// How many times brighter than white the HDR version may get, as on iPhones.
+    private static let peak = 8.0
     private static let linear = CGColorSpace(name: CGColorSpace.extendedLinearITUR_2020)!
 
     private let renderer: Renderer
@@ -28,17 +30,25 @@ public actor PhotoExporter {
     public func export(_ photo: DecodedPhoto, settings: EditSettings, options: ExportOptions, to url: URL,
                        replacing: Bool = false, progress: @Sendable (Double) -> Void = { _ in }) async throws {
         guard replacing || !exists(url) else { throw ExportError.exists }
-        let picture = try await render(photo.source, settings) { progress($0 * 0.8) }
+        let isHDR = photo.source.isHDR(settings) && options.format.keepsHDR, share = isHDR ? 0.4 : 0.8
+        let picture = try finished(await render(photo.source, settings, peak: 1) { progress($0 * share) }, options)
+        let bright = isHDR ? try finished(await render(photo.source, settings, peak: Self.peak) { progress(share + $0 * share) }, options) : nil
         try Task.checkCancellation()
-        let image = try encoded(picture, options)
-        try Task.checkCancellation()
-        progress(0.9)
-        try write(image, metadata: Self.metadata(photo.metadata, options, image), options, to: url, replacing: replacing)
+        let size = PixelSize(width: Int(picture.extent.width), height: Int(picture.extent.height)), metadata = Self.metadata(photo.metadata, options, size)
+        try write(to: url, replacing: replacing) { draft in
+            if let bright {
+                try writeHDR(picture.settingProperties(metadata), bright: bright, options, to: draft)
+            } else {
+                try writeOrdinary(encoded(picture, options), metadata, options, to: draft)
+            }
+            try Task.checkCancellation()
+            progress(0.95)
+        }
         progress(1)
     }
 
     /// The whole picture in linear Rec.2020, alpha not multiplied in.
-    private func render(_ source: SourceImage, _ settings: EditSettings, progress: (Double) -> Void) async throws -> MTLTexture {
+    private func render(_ source: SourceImage, _ settings: EditSettings, peak: Double, progress: (Double) -> Void) async throws -> MTLTexture {
         let size = renderer.outputSize(settings, source: source)
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: size.width, height: size.height, mipmapped: false)
         descriptor.usage = [.shaderRead]
@@ -51,6 +61,7 @@ public actor PhotoExporter {
             let width = min(Self.tile, size.width - x), height = min(Self.tile, size.height - y)
             var request = RenderRequest(settings: settings, region: CGRect(x: x, y: y, width: width, height: height), scale: 1)
             request.caches = false
+            request.peak = peak
             let frame = try await renderer.render(request, source: source)
             guard let commands = queue.makeCommandBuffer(), let encoder = commands.makeBlitCommandEncoder() else { throw EngineError.allocation }
             encoder.copy(from: frame.texture, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(), sourceSize: MTLSize(width: width, height: height, depth: 1),
@@ -65,8 +76,8 @@ public actor PhotoExporter {
         return picture
     }
 
-    /// At its final size, in the file's color space and depth.
-    private func encoded(_ picture: MTLTexture, _ options: ExportOptions) throws -> CGImage {
+    /// At its final size, on white where the format has no transparency.
+    private func finished(_ picture: MTLTexture, _ options: ExportOptions) throws -> CIImage {
         let full = CGRect(x: 0, y: 0, width: picture.width, height: picture.height)
         let bounds = CGRect(origin: .zero, size: options.size(of: PixelSize(width: picture.width, height: picture.height)).cgSize)
         // Metal counts rows from the top, Core Image from the bottom.
@@ -77,9 +88,13 @@ public actor PhotoExporter {
                 kCIInputScaleKey: bounds.height / full.height, kCIInputAspectRatioKey: (bounds.width / full.width) / (bounds.height / full.height),
             ]).cropped(to: bounds)
         }
-        if !options.format.keepsTransparency { image = image.composited(over: CIImage(color: .white).cropped(to: bounds)) }
+        return options.format.keepsTransparency ? image : image.composited(over: CIImage(color: .white).cropped(to: bounds))
+    }
+
+    /// In the file's color space and depth.
+    private func encoded(_ image: CIImage, _ options: ExportOptions) throws -> CGImage {
         let depth: CIFormat = options.format == .tiff || options.format == .heic ? .RGBA16 : .RGBA8
-        guard let result = context.createCGImage(image, from: bounds, format: depth, colorSpace: options.profile.space) else { throw EngineError.allocation }
+        guard let result = context.createCGImage(image, from: image.extent, format: depth, colorSpace: options.profile.space) else { throw EngineError.allocation }
         // One that's solid is written without the channel.
         return options.format.keepsTransparency ? result : Self.opaque(result)
     }
@@ -93,7 +108,7 @@ public actor PhotoExporter {
 
     // MARK: Metadata
 
-    private static func metadata(_ metadata: PhotoMetadata, _ options: ExportOptions, _ image: CGImage) -> [CFString: Any] {
+    private static func metadata(_ metadata: PhotoMetadata, _ options: ExportOptions, _ size: PixelSize) -> [CFString: Any] {
         guard options.keepsMetadata else { return [kCGImagePropertyOrientation: 1] }
         var result: [CFString: Any] = [kCGImagePropertyOrientation: 1]
         let kept = [kCGImagePropertyExifDictionary, kCGImagePropertyExifAuxDictionary, kCGImagePropertyTIFFDictionary, kCGImagePropertyIPTCDictionary,
@@ -102,8 +117,8 @@ public actor PhotoExporter {
 
         // What was true of the original's pixels only.
         var exif = result[kCGImagePropertyExifDictionary] as? [CFString: Any] ?? [:]
-        exif[kCGImagePropertyExifPixelXDimension] = image.width
-        exif[kCGImagePropertyExifPixelYDimension] = image.height
+        exif[kCGImagePropertyExifPixelXDimension] = size.width
+        exif[kCGImagePropertyExifPixelYDimension] = size.height
         exif[kCGImagePropertyExifColorSpace] = nil
         exif[kCGImagePropertyExifCompressedBitsPerPixel] = nil
         result[kCGImagePropertyExifDictionary] = exif
@@ -127,31 +142,48 @@ public actor PhotoExporter {
     private func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) }
 
     /// Beside its destination first, then into place, so a failure leaves no half of a file.
-    private func write(_ image: CGImage, metadata: [CFString: Any], _ options: ExportOptions, to url: URL, replacing: Bool) throws {
+    private func write(to url: URL, replacing: Bool, _ writeDraft: (URL) throws -> Void) throws {
         let files = FileManager.default
         do {
             let folder = try files.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: url, create: true)
             defer { try? files.removeItem(at: folder) }
             let draft = folder.appending(path: url.lastPathComponent, directoryHint: .notDirectory)
-            guard let destination = CGImageDestinationCreateWithURL(draft as CFURL, options.format.type.identifier as CFString, 1, nil) else { throw CocoaError(.fileWriteUnknown) }
-            var properties = metadata
-            if options.format.hasQuality { properties[kCGImageDestinationLossyCompressionQuality] = min(1, max(0, options.quality)) }
-            if options.format == .tiff {
-                var tiff = properties[kCGImagePropertyTIFFDictionary] as? [CFString: Any] ?? [:]
-                tiff[kCGImagePropertyTIFFCompression] = 5 // LZW
-                properties[kCGImagePropertyTIFFDictionary] = tiff
-            }
-            CGImageDestinationAddImage(destination, image, properties as CFDictionary)
-            guard CGImageDestinationFinalize(destination) else { throw CocoaError(.fileWriteUnknown) }
+            try writeDraft(draft)
             if replacing, exists(url) {
                 _ = try files.replaceItemAt(url, withItemAt: draft)
             } else {
                 try files.moveItem(at: draft, to: url)
             }
+        } catch let error as CancellationError {
+            throw error
         } catch CocoaError.fileWriteFileExists {
             throw ExportError.exists
         } catch {
             throw ExportError.cannotWrite(error.localizedDescription)
+        }
+    }
+
+    private func writeOrdinary(_ image: CGImage, _ metadata: [CFString: Any], _ options: ExportOptions, to url: URL) throws {
+        guard let destination = CGImageDestinationCreateWithURL(url as CFURL, options.format.type.identifier as CFString, 1, nil) else { throw CocoaError(.fileWriteUnknown) }
+        var properties = metadata
+        if options.format.hasQuality { properties[kCGImageDestinationLossyCompressionQuality] = min(1, max(0, options.quality)) }
+        if options.format == .tiff {
+            var tiff = properties[kCGImagePropertyTIFFDictionary] as? [CFString: Any] ?? [:]
+            tiff[kCGImagePropertyTIFFCompression] = 5 // LZW
+            properties[kCGImagePropertyTIFFDictionary] = tiff
+        }
+        CGImageDestinationAddImage(destination, image, properties as CFDictionary)
+        guard CGImageDestinationFinalize(destination) else { throw CocoaError(.fileWriteUnknown) }
+    }
+
+    /// The ordinary picture, and a map of how much brighter each part of it is in HDR. An app that knows nothing of the
+    /// map shows the picture.
+    private func writeHDR(_ image: CIImage, bright: CIImage, _ options: ExportOptions, to url: URL) throws {
+        let settings: [CIImageRepresentationOption: Any] = [.hdrImage: bright, CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): min(1, max(0, options.quality))]
+        if options.format == .heic {
+            try context.writeHEIF10Representation(of: image, to: url, colorSpace: options.profile.space, options: settings)
+        } else {
+            try context.writeJPEGRepresentation(of: image, to: url, colorSpace: options.profile.space, options: settings)
         }
     }
 }

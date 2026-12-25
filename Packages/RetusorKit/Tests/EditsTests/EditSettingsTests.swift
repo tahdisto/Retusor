@@ -54,3 +54,14 @@ import Testing
         #expect(!settings.detail.adjusts && !settings.effects.adjusts && !settings.optics.adjusts)
     }
 }
+
+@Suite struct HDRSettingTests {
+    @Test func theChoiceIsSavedOnlyWhenMade() throws {
+        var settings = EditSettings()
+        let untouched = String(decoding: try JSONEncoder().encode(settings), as: UTF8.self)
+        #expect(settings.hdr == nil && !untouched.contains("hdr"))
+        settings.hdr = false
+        #expect(!settings.isIdentity && settings.normalized().hdr == false)
+        #expect(try JSONDecoder().decode(EditSettings.self, from: JSONEncoder().encode(settings)) == settings)
+    }
+}

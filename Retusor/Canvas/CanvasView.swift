@@ -18,6 +18,9 @@ final class CanvasView: NSView, CALayerDelegate {
     var covered = EdgeInsets() { didSet { if covered != oldValue { resized() } } }
     /// Where the crop's frame is, for the pointer's shape.
     var cropFrame: CGRect?
+    /// Looks at how bright the screen can go, while that matters: it changes with the screen's brightness, a moment after
+    /// HDR appears, and nothing tells when.
+    private var headroomWatch: Timer?
     private var isToolPressed = false
     private var isHandHeld = false { didSet { window?.invalidateCursorRects(for: self) } }
 
@@ -37,6 +40,8 @@ final class CanvasView: NSView, CALayerDelegate {
         metal.colorspace = CGColorSpace(name: CGColorSpace.extendedLinearITUR_2020)
         metal.framebufferOnly = true
         metal.isOpaque = true
+        // The engine has already fitted the light to what the screen can show.
+        metal.toneMapMode = .never
         previewLayer.contentsGravity = .resizeAspect
         previewLayer.isHidden = true
         metal.addSublayer(previewLayer)
@@ -92,6 +97,29 @@ final class CanvasView: NSView, CALayerDelegate {
             model.viewport.covered = covered
         }
     }
+
+    // MARK: HDR
+
+    /// Asks the screen for as much brightness above white as the photo has, and tells the engine how much there is.
+    func followHeadroom() {
+        let isHDR = model.isHDR && window != nil
+        metal.preferredDynamicRange = isHDR ? .high : .standard
+        metal.contentsHeadroom = isHDR ? min(Self.mostHeadroom, max(2, Double(model.photo?.source.headroom ?? 1))) : 1
+        if isHDR, headroomWatch == nil {
+            let watch = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.followHeadroom() } }
+            RunLoop.main.add(watch, forMode: .common)
+            headroomWatch = watch
+        } else if !isHDR {
+            headroomWatch?.invalidate()
+            headroomWatch = nil
+        }
+        let peak = isHDR ? min(Self.mostHeadroom, max(1, Double(window?.screen?.maximumExtendedDynamicRangeColorComponentValue ?? 1))) : 1
+        // Not for every flicker of it.
+        if abs(peak / model.displayPeak - 1) > 0.02 || (peak == 1) != (model.displayPeak == 1) { model.displayPeak = peak }
+    }
+
+    /// Photos from phones have no more.
+    private static let mostHeadroom = 8.0
 
     // MARK: Drawing
 

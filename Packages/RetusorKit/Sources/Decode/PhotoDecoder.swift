@@ -21,7 +21,11 @@ public struct DecodeOptions: Hashable, Sendable {
     /// The map in a ProRAW that brightens and darkens its areas, as Photos shows it.
     public var localToneMap: Bool
 
-    public init(decoderVersion: String? = nil, lensProfile: Bool = true, localToneMap: Bool = true) {
+    /// Finds out how much brighter than white a ProRAW's lights are. Other RAW files have them anyway.
+    public var hdr: Bool
+
+    public init(decoderVersion: String? = nil, lensProfile: Bool = true, localToneMap: Bool = true, hdr: Bool = false) {
+        self.hdr = hdr
         self.decoderVersion = decoderVersion
         self.lensProfile = lensProfile
         self.localToneMap = localToneMap

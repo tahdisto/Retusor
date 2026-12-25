@@ -69,6 +69,7 @@ private struct ImageItems: View {
         Group {
             Button("Crop", systemImage: "crop") { state.tab = .crop }
                 .disabled(state.tab == .crop)
+            Toggle("HDR", systemImage: "sun.max", isOn: Binding(get: { model.isHDR }, set: { model.setHDR($0) }))
             Divider()
             Button("Rotate Left", systemImage: "rotate.left") { state.crop.turn(clockwise: false) }
                 .keyboardShortcut("[")

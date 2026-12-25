@@ -27,6 +27,10 @@ struct ExportSheet: View {
                     Picker("Color Profile", selection: $state.exportOptions.profile) {
                         ForEach(ExportOptions.Profile.allCases, id: \.self) { Text($0.title).tag($0) }
                     }
+                    if model.isHDR {
+                        LabeledContent("HDR", value: state.exportOptions.format.keepsHDR ? "Included" : "Not in this format")
+                            .help("HEIC and JPEG files have both versions of the photo: one for HDR screens and one for the rest.")
+                    }
                 }
                 Section {
                     TextField("Long Side", value: $state.exportOptions.longSide, format: .number.grouping(.never), prompt: Text("Full size"))

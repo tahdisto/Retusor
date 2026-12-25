@@ -58,6 +58,28 @@ private enum Samples {
         #expect(abs(light.ours / light.theirs - 1) < 0.05, "\(light.ours / light.theirs)")
     }
 
+    /// The system darkens a ProRAW to make room for its lights. Here everything under white stays as it was.
+    @Test func proRAWHasLightsOfItsOwnInHDR() async throws {
+        let url = Samples.url("iphone12pro-proraw.dng"), ordinary = try await decoder.decode(url), photo = try await decoder.decode(url, options: DecodeOptions(hdr: true))
+        #expect(ordinary.source.gain == nil && !ordinary.source.opensInHDR)
+        #expect(photo.source.gain != nil && photo.source.headroom > 1.3 && photo.source.headroom < 8 && !photo.source.opensInHDR, "\(photo.source.headroom)")
+        var settings = EditSettings()
+        let plain = try await Self.renderer.whole(photo.source, settings, scale: 0.125)
+        settings.hdr = true
+        let size = Self.renderer.outputSize(settings, source: photo.source)
+        var request = RenderRequest(settings: settings, region: CGRect(origin: .zero, size: size.cgSize), scale: 0.125)
+        request.peak = 8
+        let bright = try await Self.renderer.render(request, source: photo.source).read()
+        var middle: [Float] = [], most: Float = 0
+        for (a, b) in zip(plain.values, bright.values) {
+            if (0.05...0.3).contains(a.y) { middle.append(b.y / a.y) }
+            most = max(most, b.y)
+        }
+        middle.sort()
+        #expect(abs(middle[middle.count / 2] - 1) < 0.06, "\(middle[middle.count / 2])")
+        #expect(most > 1.2, "\(most)")
+    }
+
     @Test func bayerRAWEditsAndExports() async throws {
         let photo = try await decoder.decode(Samples.url("iphonexs-bayer.dng"))
         #expect(photo.format == .raw && photo.source.encoding == .sceneNeutral)

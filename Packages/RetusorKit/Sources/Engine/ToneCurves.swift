@@ -3,14 +3,17 @@ import Foundation
 
 /// The numbers the tone and develop shaders share.
 enum ToneCurves {
-    /// How much of the gain map shows: none in an untouched photo, more as highlights or exposure come down.
-    static func gainWeight(_ light: LightSettings, source: SourceImage) -> Double {
-        source.gain == nil ? 0 : min(1, max(0, -light.highlights / 100, -light.exposure / 2))
+    /// How much of the gain map shows. In HDR it's what there's room for under the peak, as ISO 21496-1 has it. Without,
+    /// it's none in an untouched photo, and more as highlights or exposure come down.
+    static func gainWeight(_ light: LightSettings, source: SourceImage, peak: Double) -> Double {
+        guard source.gain != nil else { return 0 }
+        let room = source.headroom > 1 ? log2(peak) / log2(Double(source.headroom)) : 0
+        return min(1, max(0, room, -light.highlights / 100, -light.exposure / 2))
     }
 
-    /// Where the brightest white the photo can hold ends up, 1 at least. The roll-off brings it back to 1.
-    static func brightestWhite(_ light: LightSettings, source: SourceImage) -> Double {
-        let weight = source.encoding == .display ? gainWeight(light, source: source) : 1
+    /// Where the brightest white the photo can hold ends up, 1 at least. The roll-off brings it back to the peak.
+    static func brightestWhite(_ light: LightSettings, source: SourceImage, peak: Double) -> Double {
+        let weight = source.gain != nil ? gainWeight(light, source: source, peak: peak) : 1
         let stops = log2(Double(source.headroom)) * weight + light.exposure
         return max(1, exp2(moved(stops, by: light)))
     }

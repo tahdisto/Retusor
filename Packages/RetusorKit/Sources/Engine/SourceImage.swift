@@ -41,6 +41,10 @@ public final class SourceImage: @unchecked Sendable {
 
     public var size: PixelSize { PixelSize(width: color.width, height: color.height) }
 
+    /// Phones save photos with a gain map, and show them with it.
+    public var opensInHDR: Bool { encoding == .display && gain != nil && headroom > 1 }
+    public func isHDR(_ settings: EditSettings) -> Bool { settings.hdr ?? opensInHDR }
+
     public init(color: MTLTexture, gain: MTLTexture? = nil, headroom: Float = 1, encoding: Encoding, asShot: WhitePoint? = nil,
                 toneCurve: [Float]? = nil, hasAlpha: Bool = false) throws {
         precondition(toneCurve?.count ?? ToneCurves.apple.count == ToneCurves.apple.count)

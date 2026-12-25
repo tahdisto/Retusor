@@ -26,7 +26,9 @@ struct EditTab: View {
 
     @ViewBuilder private func controls(_ section: EditSection) -> some View {
         switch section {
-        case .light: SettingSliders([\.light.exposure, \.light.contrast, \.light.highlights, \.light.shadows, \.light.whites, \.light.blacks], model: model)
+        case .light:
+            HDRToggle(model: model)
+            SettingSliders([\.light.exposure, \.light.contrast, \.light.highlights, \.light.shadows, \.light.whites, \.light.blacks], model: model)
         case .color: ColorSection(state: state, model: model)
         case .curve: CurveEditor(model: model)
         case .mixer: MixerSection(model: model)
@@ -53,6 +55,18 @@ struct EditTab: View {
             .disabled(!model.settings.detail.adjustsSharpening)
         Subheading("Noise Reduction")
         SettingSliders([\.detail.noiseLuminance, \.detail.noiseColor], model: model)
+    }
+}
+
+private struct HDRToggle: View {
+    let model: EditorModel
+
+    var body: some View {
+        Toggle(isOn: Binding(get: { model.isHDR }, set: { model.setHDR($0) })) { Text("HDR").frame(maxWidth: .infinity, alignment: .leading) }
+            .toggleStyle(.switch)
+            .controlSize(.mini)
+            .font(.callout)
+            .help("Lets bright light shine brighter than white, where the screen can. HEIC and JPEG files keep it.")
     }
 }
 

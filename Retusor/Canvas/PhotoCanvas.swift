@@ -12,7 +12,7 @@ struct PhotoCanvas: View {
             // Read here, so that SwiftUI updates the canvas when any of it changes.
             Canvas(state: state, model: model, frame: model.frame, viewport: model.viewport,
                    hasPreview: model.preview != nil && model.frame == nil, picksWhite: state.picksWhite, cropFrame: state.tab == .crop ? state.crop.frame : nil,
-                   drawsGuides: state.crop.drawsGuides, covered: covered(room.safeAreaInsets))
+                   drawsGuides: state.crop.drawsGuides, isHDR: model.isHDR, covered: covered(room.safeAreaInsets))
                 .ignoresSafeArea()
         }
         .overlay { if state.tab == .crop, model.phase == .ready { CropOverlay(tool: state.crop).ignoresSafeArea() } }
@@ -34,6 +34,7 @@ struct PhotoCanvas: View {
         let picksWhite: Bool
         let cropFrame: CGRect?
         let drawsGuides: Bool
+        let isHDR: Bool
         /// By the toolbar and the panel.
         let covered: EdgeInsets
 
@@ -41,6 +42,8 @@ struct PhotoCanvas: View {
         func updateNSView(_ view: CanvasView, context: Context) {
             view.covered = covered
             view.cropFrame = cropFrame
+            // Not in the middle of SwiftUI's own update: it may change what's drawn.
+            Task { view.followHeadroom() }
             view.needsDisplay = true
             view.window?.invalidateCursorRects(for: view)
         }

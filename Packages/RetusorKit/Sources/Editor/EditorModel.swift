@@ -45,6 +45,8 @@ import Observation
     var overlay: Overlay? {
         peek ?? (showsClippedHighlights || showsClippedShadows ? .clipping(highlights: showsClippedHighlights, shadows: showsClippedShadows) : nil)
     }
+    /// How many times brighter than white the screen can be now. It changes with the screen's brightness.
+    public var displayPeak = 1.0 { didSet { if displayPeak != oldValue, isHDR { refresh() } } }
     /// Shows what the crop cuts off as well.
     public var showsWholeFrame = false { didSet { if showsWholeFrame != oldValue { viewport.showAll(); refresh() } } }
     /// Sections left out of the picture on the canvas. Files are written with them.
@@ -223,6 +225,14 @@ import Observation
     public func resetAll() { change { $0 = EditSettings() } }
     public func reset(_ section: EditSection) { change { section.reset(&$0) } }
 
+    /// Whether bright light may be brighter than white.
+    public var isHDR: Bool { photo?.source.isHDR(settings) ?? false }
+
+    public func setHDR(_ isOn: Bool) {
+        guard let source = photo?.source else { return }
+        change { $0.hdr = isOn == source.opensInHDR ? nil : isOn }
+    }
+
     public func autoWhiteBalance() async {
         guard let photo, let balance = try? await WhiteBalanceMath.auto(photo.source), photo.source.id == self.photo?.source.id else { return }
         change { $0.color.whiteBalance = balance }
@@ -254,7 +264,9 @@ import Observation
 
     // MARK: Decoding
 
-    private var decodeOptions: DecodeOptions { DecodeOptions(decoderVersion: document.decoder, lensProfile: settings.optics.lensProfile) }
+    private var decodeOptions: DecodeOptions {
+        DecodeOptions(decoderVersion: document.decoder, lensProfile: settings.optics.lensProfile, hdr: settings.hdr == true)
+    }
 
     /// For a choice the RAW decoder makes. The photo stays on screen as it is until it's done.
     private func decodeAgain() {
@@ -341,6 +353,7 @@ import Observation
         guard !layout.region.isEmpty else { return }
         var request = RenderRequest(settings: shownSettings, region: layout.region, scale: min(1, layout.scale) * (isDraft ? 0.5 : 1), overlay: overlay)
         request.showsWholeFrame = showsWholeFrame
+        request.peak = displayPeak
         do {
             let frame = try await renderer.render(request, source: source)
             renders += 1
@@ -355,6 +368,7 @@ import Observation
                 let size = renderer.outputSize(request.settings, source: source)
                 var small = RenderRequest(settings: request.settings, region: CGRect(origin: .zero, size: size.cgSize), scale: min(1, 1024 / Double(size.longSide)))
                 small.caches = false
+                small.peak = displayPeak
                 counted = try await renderer.render(small, source: source)
             }
             let histogram = try await renderer.histogram(counted)

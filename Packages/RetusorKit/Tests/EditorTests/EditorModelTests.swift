@@ -134,7 +134,7 @@ import UniformTypeIdentifiers
     }
 
     @Test func readOnlyForNewerFormat() async throws {
-        let url = try photo("a.png"), newer = Data(#"{"format":2}"#.utf8)
+        let url = try photo("a.png"), newer = Data(#"{"format":3}"#.utf8)
         try newer.write(to: sidecar(url))
         await model.open(url, as: .file(url))
         #expect(model.isReadOnly && model.notice != nil && model.phase == .ready)
@@ -237,6 +237,41 @@ import UniformTypeIdentifiers
         model.resetAll()
         await model.autoWhiteBalance()
         #expect(model.settings.color.whiteBalance != .original && model.canUndo)
+    }
+
+    /// The left half is 0.5; the right one is white, and 4 in HDR.
+    @Test func hdrFollowsThePhotoUntilItIsSwitched() async throws {
+        let url = folder.appending(path: "hdr.heic")
+        try FixtureFiles.gainMapPhoto(at: url, type: .heic)
+        model.displayPeak = 4
+        await model.open(url, as: .file(url))
+        await model.settle()
+        #expect(model.isHDR && model.settings.isIdentity)
+        let bright = try #require(model.frame)
+        #expect(bright.peak == 4 && bright.read()[bright.texture.width * 3 / 4, bright.texture.height / 2].y > 3.5)
+
+        model.setHDR(false)
+        await model.settle()
+        let ordinary = try #require(model.frame)
+        #expect(!model.isHDR && model.settings.hdr == false && ordinary.peak == 1)
+        #expect(ordinary.read()[ordinary.texture.width * 3 / 4, ordinary.texture.height / 2].y <= 1.001)
+
+        // Back to how the photo is by itself, there's nothing to save.
+        model.setHDR(true)
+        #expect(model.isHDR && model.settings.isIdentity)
+        model.undo()
+        #expect(!model.isHDR)
+    }
+
+    @Test func theScreensHeadroomIsFollowed() async throws {
+        let url = folder.appending(path: "hdr.heic")
+        try FixtureFiles.gainMapPhoto(at: url, type: .heic)
+        await model.open(url, as: .file(url))
+        await model.settle()
+        #expect(model.frame?.peak == 1)
+        model.displayPeak = 2
+        await model.settle()
+        #expect(model.frame?.peak == 2)
     }
 
     @Test func exportProblemsAreToldInWords() {

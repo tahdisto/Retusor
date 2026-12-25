@@ -18,7 +18,7 @@ extension Renderer {
               let commands = gpu.queue.makeCommandBuffer(), let encoder = commands.makeComputeCommandEncoder() else { throw EngineError.allocation }
         memset(bins.contents(), 0, length)
         do {
-            try gpu.run("histogram", on: encoder, textures: [frame.texture], buffers: [bins], uniforms: UInt32(0), size: (frame.texture.width, frame.texture.height))
+            try gpu.run("histogram", on: encoder, textures: [frame.texture], buffers: [bins], uniforms: Float(frame.peak), size: (frame.texture.width, frame.texture.height))
         } catch {
             encoder.endEncoding()
             throw error
