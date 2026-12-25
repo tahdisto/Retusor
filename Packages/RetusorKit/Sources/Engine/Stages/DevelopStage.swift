@@ -24,7 +24,7 @@ struct DevelopStage: RenderStage {
     }
 
     private struct CrystalUniforms {
-        /// The first pixel, counted from the picture's corner.
+        /// The first pixel, counted from the corner of the uncropped photo.
         var origin: SIMD2<Int32>
         var seed: UInt32
         var layers: UInt32
@@ -59,7 +59,7 @@ struct DevelopStage: RenderStage {
         let model = gpu.film.crystals(emulsion, grain), area = 1 / (emulsion.pixelsPerMicrometer * emulsion.pixelsPerMicrometer)
         // How many crystals are on a pixel, and what one of them adds to its density.
         let groups = model.groups.flatMap { $0.map { SIMD2(Float($0.perArea * area), Float($0.density / area)) } }
-        let uniforms = CrystalUniforms(origin: SIMD2(Int32(grid.x), Int32(grid.y)), seed: plan.seed, layers: UInt32(model.groups.count),
+        let uniforms = CrystalUniforms(origin: SIMD2(Int32(grid.x), Int32(grid.y)) &+ plan.frameOrigin, seed: plan.seed, layers: UInt32(model.groups.count),
                                        step: Float(Double(CrystalModel.points - 1) / model.densityRange), fog: Float(CrystalModel.fog),
                                        slope: emulsion.film == nil ? Float(CrystalModel.neutralSlope) : 0, toe: Float(CrystalModel.neutralToe))
         let crystals = try gpu.pool.texture(size.width, size.height)

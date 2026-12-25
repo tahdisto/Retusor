@@ -51,5 +51,12 @@ public enum SliderScale: Sendable {
         return min(range.upperBound, max(range.lowerBound, placed(low + fraction * (high - low))))
     }
 
+    /// The value next to one, a twentieth of the track away and a step at least, among the multiples of `step`.
+    public func stepped(_ value: Double, up: Bool, in range: ClosedRange<Double>, step: Double) -> Double {
+        let far = (self.value(at: fraction(of: value, in: range) + (up ? 0.05 : -0.05), in: range) / step).rounded() * step
+        let next = up ? max(far, value + step) : min(far, value - step)
+        return min(range.upperBound, max(range.lowerBound, next))
+    }
+
     private func placed(_ value: Double) -> Double { self == .linear ? value : 1 / value }
 }

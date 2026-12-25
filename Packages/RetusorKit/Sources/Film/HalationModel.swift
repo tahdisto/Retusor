@@ -8,8 +8,9 @@ import simd
 public struct HalationModel: Sendable {
     /// Of cellulose triacetate, which films are coated on.
     public static let refractiveIndex = 1.48
-    /// The density of the layer that keeps light from getting to the back and out again. Not in the datasheets; estimated.
-    public static let layerDensity = 0.6
+    /// The density of the layer that keeps light from getting to the back and out again. Not in the datasheets. Estimated, so that
+    /// a lamp the camera clipped has a halo one can see, and a lit wall hardly any.
+    public static let layerDensity = 0.35
     /// The part of the light that gets through the emulsion into the base. Estimated.
     public static let passing = 0.4
 

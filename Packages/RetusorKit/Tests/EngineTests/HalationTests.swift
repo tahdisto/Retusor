@@ -94,6 +94,19 @@ func halation(_ change: (inout EditSettings) -> Void = { _ in }) -> EditSettings
         #expect(clipped.1 > 4 * clipped.0 && abs(under.1 - under.0) < 0.0002, "\(clipped) \(under)")
     }
 
+    /// Switched on and nothing else touched, it's there to see around a lamp the camera clipped, and doesn't take over.
+    @Test func aLampHasAVisibleHaloAtOnce() async throws {
+        func encoded(_ x: Float) -> Float { (x <= 0.0031308 ? x * 12.92 : 1.055 * pow(x, 1 / 2.4) - 0.055) * 255 }
+        let source = TestImages.source(Self.strip) { x, y in hypot(Float(x - 2856), Float(y - 128)) < 28 ? TestImages.gray(1) : TestImages.gray(0.004) }
+        for edits in [halation(), film { $0.halation.isOn = true }] {
+            var without = edits
+            without.halation.isOn = false
+            let glow = try await render(source, edits)[128 + 34, 128], dark = try await render(source, without)[128 + 34, 128]
+            let more = encoded(glow.x) - encoded(dark.x)
+            #expect(more > 12 && more < 90 && encoded(glow.x) > encoded(glow.y) + 4, "\(more)")
+        }
+    }
+
     /// The gain map knows how bright the lamp was, whether the photo is shown in HDR or not.
     @Test func theGainMapLightsTheHalo() async throws {
         let source = { (stops: Float) in

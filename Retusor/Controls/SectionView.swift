@@ -73,11 +73,12 @@ struct SettingSliders: View {
 
 struct Subheading: View {
     private let title: String
+    @Environment(\.isEnabled) private var isEnabled
 
     init(_ title: String) { self.title = title }
 
     var body: some View {
-        Text(title).font(.subheadline.weight(.medium)).foregroundStyle(.secondary).padding(.top, 6)
+        Text(title).font(.subheadline.weight(.medium)).foregroundStyle(isEnabled ? .secondary : .quaternary).padding(.top, 6)
     }
 }
 
@@ -113,6 +114,7 @@ struct ChoiceRow<Value: Hashable>: View {
             .controlSize(.small)
             .fixedSize()
             .accessibilityLabel(title)
+            .accessibilityValue(choices.first { $0.value == choice }?.title ?? "")
         }
         .font(.callout)
         .frame(minHeight: 24)

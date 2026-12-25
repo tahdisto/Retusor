@@ -5,7 +5,7 @@ public struct HalationSettings: SettingGroup {
     public var antiHalation = 100.0
     /// Micrometers. The thicker the base, the wider the ring.
     public var baseThickness = 100.0
-    /// How far light spreads inside the emulsion, in micrometers.
+    /// How far light spreads inside the emulsion, in micrometers. Estimated, as are the ones below.
     public var scatter = 8.0
     /// How much of the returned light gets past the red layer to the green one, and from there to the blue one.
     public var penetration = 35.0

@@ -5,7 +5,7 @@ public struct GrainSettings: SettingGroup {
     public var crystalSize = 1.0
     /// How much the crystals differ in size, 50 as on the film.
     public var sizeVariation = 50.0
-    /// The width of the dye around a developed crystal, in micrometers.
+    /// The width of the dye around a developed crystal, in micrometers. Estimated.
     public var dyeCloud = 6.0
 
     public init() {}

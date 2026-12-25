@@ -22,16 +22,17 @@ It needs macOS 27 and a Mac with Apple silicon.
 
 The Film tab isn't a set of filters. The photo is exposed on a film and printed, step by step, from the makers' datasheets:
 
-- **15 color negatives, 4 slide films and Tri-X**, with their own sensitivity, curves, dyes and sharpness, pushed or pulled,
-  on 35 mm and four other formats. Negatives are printed on six papers, slides seen on a light table or printed too.
+- **15 color negatives, 4 slide films and Tri-X**, with their own sensitivity, curves and sharpness, pushed or pulled, on
+  35 mm and four other formats. Negatives are printed on six papers, slides seen on a light table or printed too.
 - **Halation** follows the light through the film: into the base, back from behind and into the layers again. The ring's size
   comes from the base's thickness, its red from the order of the layers.
 - **Grain** is counted: each pixel has large, medium and small crystals, and exposure decides how many develop. Their sizes
-  come from the granularity in the datasheets.
+  come from the film's granularity.
 
 Halation and grain also work without a film. The datasheets were digitized by
 [spectral_film_lut](https://github.com/JanLohse/spectral_film_lut); on the same settings, prints differ from its own by
-CIEDE2000 1.2 at most. What no datasheet tells, such as how strong halation is, is estimated and marked so in the code.
+CIEDE2000 1.2 at most. Not everything is in a datasheet: the dyes of negatives are reconstructed, the granularity of most
+films is a related film's or an estimate, and how strong halation is was set by eye. The profiles say which is which.
 
 ## Status
 

@@ -111,6 +111,14 @@ private func statistics(_ values: [Double]) -> (mean: Double, deviation: Double)
         }
     }
 
+    /// The crystals are the film's. Cropping shows fewer of them, and not others.
+    @Test func croppingLeavesTheGrainWhereItWas() async throws {
+        let size = PixelSize(width: 600, height: 400), whole = try await picture(grain(), size: size)
+        let edits = grain { $0.geometry.crop = CGRect(x: 0.25, y: 0.1, width: 0.5, height: 0.5) }
+        let part = try await picture(edits, size: size, region: CGRect(x: 0, y: 0, width: 300, height: 200))
+        #expect(part.difference(from: whole.cropped(x: 150, y: 40, width: 300, height: 200)) == 0)
+    }
+
     @Test func blackAndWhiteGrainHasNoColor() async throws {
         let values = try await picture(grain { $0.film.isOn = true; $0.film.film = "kodak-tri-x-400" }).values
         #expect(values.allSatisfy { max($0.x, $0.y, $0.z) - min($0.x, $0.y, $0.z) < 0.002 } && statistics(values.map { Double($0.y) }).deviation > 0.005)

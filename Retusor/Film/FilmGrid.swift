@@ -14,9 +14,10 @@ struct FilmGrid: View {
                 ForEach(FilmGroup.allCases, id: \.self) { Text($0.title).tag($0) }
             }
             .pickerStyle(.segmented)
+            .buttonSizing(.flexible)
             .labelsHidden()
             .controlSize(.small)
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8, alignment: .top), count: 3), spacing: 8) {
                 ForEach(FilmCatalog.shared.films.filter { $0.group == group }) { film in
                     FilmButton(film: film, picture: thumbnails[film.id], isChosen: model.isOnFilm && model.film?.id == film.id) { model.choose(film: film.id) }
                 }
@@ -47,10 +48,9 @@ private struct FilmButton: View {
                     .clipShape(.rect(cornerRadius: 6))
                     .overlay { if isChosen { RoundedRectangle(cornerRadius: 6).strokeBorder(Color.accentColor, lineWidth: 2) } }
                 Text(film.name)
-                    .font(.caption2)
-                    .foregroundStyle(isChosen ? .primary : .secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                    .font(.caption2.weight(isChosen ? .semibold : .regular))
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
             }
             .contentShape(Rectangle())
         }

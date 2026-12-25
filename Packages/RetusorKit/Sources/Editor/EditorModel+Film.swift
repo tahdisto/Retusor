@@ -20,7 +20,9 @@ extension EditorModel {
     /// Something to know about how the film is worked out.
     public var filmNote: String? {
         guard let film, !film.isMeasured(push: value(\.film.push)) else { return nil }
-        return "Nobody measured this film at this push, so its look is worked out from films that were."
+        let most = Int(film.curves[film.curves.count - 1].at)
+        return most > 0 ? "This film was measured pushed by up to \(most) stops. Here its look is worked out from that."
+            : "Nobody measured this film at this push, so its look is worked out from films that were."
     }
 
     public func choose(film id: String) {

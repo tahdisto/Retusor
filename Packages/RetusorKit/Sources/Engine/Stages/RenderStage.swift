@@ -16,6 +16,9 @@ struct RenderPlan {
     let peak: Double
     /// What will be kept of the picture, in the same pixels as the region at full size.
     let crop: CGRect
+    /// Where the picture begins on the turned photo, in rendered pixels. Crystals are counted from the photo's corner, so a
+    /// crop doesn't change them.
+    let frameOrigin: SIMD2<Int32>
     /// The film, when the photo is shown on one.
     let emulsion: Emulsion?
     let seed: UInt32
@@ -34,6 +37,7 @@ struct RenderPlan {
         crop = showsWholeFrame ? GeometryTransform(settings.geometry, distortion: distortion, source: source.size).crop
             : CGRect(origin: .zero, size: transform.crop.size)
         seed = request.seed
+        frameOrigin = SIMD2(Int32((transform.crop.minX * scale).rounded()), Int32((transform.crop.minY * scale).rounded()))
         showsSharpenMask = request.overlay == .sharpenMask
         peak = source.isHDR(settings) && request.peak.isFinite ? min(16, max(1, request.peak)) : 1
         emulsion = showsSharpenMask ? nil : Emulsion(settings, source: source.size, scale: scale)

@@ -19,7 +19,7 @@ import simd
     }
 
     /// Of the light that gets into the base, more than half comes back when nothing stops it.
-    @Test(arguments: [(0.0, 0.58), (50, 0.046), (100, 0.0054)]) func theLayerHoldsLightBack(amount: Double, share: Double) {
+    @Test(arguments: [(0.0, 0.58), (50, 0.120), (100, 0.0316)]) func theLayerHoldsLightBack(amount: Double, share: Double) {
         let model = model { $0.antiHalation = amount }
         #expect(abs(model.share / share - 1) < 0.05, "\(model.share)")
         let sum = stride(from: 0.5, to: 6000, by: 1).reduce(0) { $0 + model.irradiance(at: $1) * 2 * .pi * $1 }

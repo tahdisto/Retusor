@@ -25,6 +25,19 @@ import Testing
         }
     }
 
+    /// VoiceOver moves a slider a step at a time, both ways, however few steps it has.
+    @Test func everySliderMovesOneStepAtATime() {
+        for item in SliderList.all {
+            let step = pow(10, -Double(item.decimals)), scale = SliderScale.linear
+            for start in [item.range.lowerBound, item.initial, (item.range.lowerBound + item.range.upperBound) / 2, item.range.upperBound] {
+                let up = scale.stepped(start, up: true, in: item.range, step: step), down = scale.stepped(start, up: false, in: item.range, step: step)
+                #expect(up > start || start == item.range.upperBound, "\(item.section) \(item.title) \(start)")
+                #expect(down < start || start == item.range.lowerBound, "\(item.section) \(item.title) \(start)")
+                #expect(item.range.contains(up) && item.range.contains(down))
+            }
+        }
+    }
+
     @Test func slidersAreFoundByTheirPath() {
         #expect(SliderList[\.light.exposure].title == "Exposure" && SliderList[\.light.exposure].decimals == 2)
         #expect(SliderList[\.mixer.hue[3]].title == "Greens" && SliderList[\.mixer.hue[3]].section == .mixer)

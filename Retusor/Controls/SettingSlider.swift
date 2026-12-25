@@ -19,7 +19,7 @@ struct SettingSlider: View {
 
     var body: some View {
         SliderRow(title: item.title, help: item.help, value: model.value(item.path), range: range, step: pow(10, -Double(item.decimals)),
-                  decimals: item.decimals, track: item.track, peek: item.peek, model: model,
+                  decimals: item.decimals, track: item.track, peek: item.peek, hasMiddle: item.initial == 0, model: model,
                   set: { value in model.change { $0[keyPath: item.path] = value } },
                   reset: { model.change { $0[keyPath: item.path] = item.initial } })
     }
@@ -38,6 +38,8 @@ struct SliderRow: View {
     var scale = SliderScale.linear
     var track = SliderTrack.plain
     var peek: Overlay?
+    /// Whether zero is a place to start from in either direction, and not one value among others.
+    var hasMiddle = true
     let model: EditorModel
     let set: (Double) -> Void
     let reset: () -> Void
@@ -53,14 +55,11 @@ struct SliderRow: View {
                 .frame(width: labelWidth, alignment: .leading)
                 .onTapGesture(count: 2, perform: reset)
                 .scrubbable(value, step: step, onBegin: begin, onChange: { set(clamped($0)) }, onEnd: end)
-            SliderTrackView(fraction: scale.fraction(of: value, in: range), origin: range.lowerBound < 0 ? scale.fraction(of: 0, in: range) : nil, colors: track.colors?.map { Color(nsColor: $0) },
+            SliderTrackView(fraction: scale.fraction(of: value, in: range), origin: hasMiddle && range.lowerBound < 0 ? scale.fraction(of: 0, in: range) : nil, colors: track.colors?.map { Color(nsColor: $0) },
                             onBegin: begin, onChange: { set(clamped((scale.value(at: $0, in: range) / step).rounded() * step)) }, onEnd: end, onReset: reset)
                 .accessibilityLabel(title)
                 .accessibilityValue(Text(value, format: format))
-                .accessibilityAdjustableAction { direction in
-                    let fraction = scale.fraction(of: value, in: range) + (direction == .increment ? 0.05 : -0.05)
-                    set(clamped((scale.value(at: fraction, in: range) / step).rounded() * step))
-                }
+                .accessibilityAdjustableAction { direction in set(scale.stepped(value, up: direction == .increment, in: range, step: step)) }
             NumberField(title: title, value: value, decimals: decimals, step: decimals == 2 ? 0.1 : step, visit: model.visit) { set(clamped($0)) }
                 .frame(width: 44)
         }

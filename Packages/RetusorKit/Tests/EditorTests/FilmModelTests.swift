@@ -234,7 +234,7 @@ import UniformTypeIdentifiers
         model.choose(film: "kodak-portra-800")
         #expect(model.pushRange == -1...2 && model.settings.film.push == 2 && model.filmNote == nil)
         model.change { $0.film.push = -1 }
-        #expect(model.filmNote != nil)
+        #expect(model.filmNote == "This film was measured pushed by up to 2 stops. Here its look is worked out from that.")
     }
 
     /// Whether it's a ProRAW is only known once it's open.
@@ -300,11 +300,21 @@ import UniformTypeIdentifiers
         thumbnails.update(from: model)
         await thumbnails.settle()
         #expect(thumbnails.drawn == drawn + 20 && thumbnails["kodak-portra-400"] !== first)
+        // A choice of paper stays from film to film, so they're shown on it.
+        model.choose(film: "kodak-portra-400")
+        model.change { $0.film.paper = "fuji-crystal-archive-super-c" }
+        thumbnails.update(from: model)
+        await thumbnails.settle()
+        #expect(thumbnails.drawn == drawn + 40)
+        model.change { $0.film.paper = nil }
+        thumbnails.update(from: model)
+        await thumbnails.settle()
+        #expect(thumbnails.drawn == drawn + 60)
         // Closed before it began.
         model.change { $0.light.exposure = 1 }
         thumbnails.update(from: model)
         thumbnails.stop()
         await thumbnails.settle()
-        #expect(thumbnails.drawn == drawn + 20)
+        #expect(thumbnails.drawn == drawn + 60)
     }
 }

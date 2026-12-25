@@ -39,7 +39,7 @@ import Observation
         var settings = model.settings
         // The film is what differs, and grain and halos are too small to see.
         (settings.halation, settings.grain) = (HalationSettings(), GrainSettings())
-        (settings.film.isOn, settings.film.film, settings.film.paper, settings.film.format) = (true, "", nil, .small)
+        (settings.film.isOn, settings.film.film, settings.film.format) = (true, "", .small)
         let wanted = Shown(source: source.id, settings: settings)
         guard wanted != shown else { return }
         work?.cancel()

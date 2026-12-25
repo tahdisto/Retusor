@@ -266,7 +266,7 @@ A film profile contains: the spectral sensitivity of the three layers, character
 | Granularity of slides and Tri-X | Level from datasheets; for Velvia, Provia and Kodachrome the curve shape is taken from Ektachrome 100D |
 | Interlayer effects | Manufacturers do not publish them. The model is ported from `spectral_film_lut`, it has two quantities: dye inhibition and color masking |
 | Base thickness | From datasheets: for Portra 400 0.10 mm for 135 and 120, 0.19 mm for sheet film (the 2010 edition states 0.13 mm for 135) |
-| Anti-halation layer | Not in datasheets, the absorption is estimated: a density of 0.6, which lets 0.5% of the light that enters the base return, against 58% without the layer |
+| Anti-halation layer | Not in datasheets, the absorption is estimated: a density of 0.35, which lets 3% of the light that enters the base return, against 58% without the layer |
 
 Consequence: the character of the films will be recognizable, but there will be no 1:1 match with Dehancer or a real scan. Dehancer measures prints, we have no such measurements.
 
@@ -305,7 +305,7 @@ The interface offers only the papers compatible with the selected film.
 
    The clouds spread the crystals, not the picture: the film's sharpness was measured with the clouds in it.
 
-   The pattern is tied to frame coordinates and a fixed random number of the photo: it does not crawl when scrolling, the 100% view matches the export. The app has no ready-made grain textures. The basis is published models: the Nutting formula and the Boolean model (Newson et al., 2017).
+   The pattern is tied to the coordinates of the uncropped frame and a fixed random number of the photo: it does not crawl when scrolling, the 100% view matches the export. The app has no ready-made grain textures. The basis is published models: the Nutting formula and the Boolean model (Newson et al., 2017).
 6. **Print.** Enlarger light passes through the negative and the color head, exposes the paper, the paper develops along its curves. The print balance is fitted so that 18% gray prints neutral; with exposure compensation — also when over- or underexposed.
 7. **Viewing.** The reflectance spectrum of the paper or the transmission spectrum of the slide → color.
 
