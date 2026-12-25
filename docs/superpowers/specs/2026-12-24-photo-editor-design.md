@@ -56,7 +56,7 @@ The base is a fork of `tahdisto/Compositor` (a Photoshop analog, MIT). Only what
 - **Licenses:** the fork is under MIT, `spectral_film_lut` is under MIT. Their notices are kept in `LICENSE` and `THIRD-PARTY-NOTICES.md`. The code and data of `spektrafilm` (GPL-3.0, CC BY-SA) are not used: do not copy and do not port.
 - **Network:** the app itself makes no network requests. Two exceptions are performed by the system: downloading originals from iCloud Photos and Apple's RAW decoder models, the second only when the user presses a button. Updates via Sparkle must be removed: they currently point to the feed of the original Compositor, and the app would update itself into it.
 - **Sandbox** stays enabled **[my decision]**. The user grants access to folders through the system dialog, the app remembers it with bookmarks. Entitlements are needed to read and write selected folders and for the photo library. The fork's exceptions for ChatGPT, Claude, Sparkle and the network are removed.
-- **Signing:** there is currently no certificate on the machine. Stages 1, 2 and 4 work with local signing. Stage 3 needs a free Apple ID in Xcode, otherwise macOS will probably ask for access to Photos again after every build.
+- **Signing:** the app is signed locally, without a certificate or an Apple ID. macOS asks for access to Photos again after a build, which is fine: builds are rare **[user's decision, 2026-12-25]**.
 
 ## 4. Approaches considered
 
@@ -119,7 +119,7 @@ The reference is Photomator: dark, calm, the photo takes the main place. One win
   - The system's own toolbar, inspector, sheets and popovers are used, without backgrounds of ours.
   - The photo lies under the toolbar and the panel. Fitted to the window, it takes the part they leave free; enlarged, it runs underneath.
   - The toolbar holds icons in at most three groups, with one prominent button, Export. Everything in it is also in the menus.
-- **Two center modes:** a thumbnail grid and a single frame with a filmstrip. Space or a double click opens a frame, Esc returns to the grid.
+- **Two center modes:** a thumbnail grid and a single frame with a filmstrip. Space, Return or a double click opens a frame, Esc returns to the grid. With a photo open, Space stays the hand **[my decision]**. The arrows step from photo to photo. In the grid nothing can change a photo that isn't on screen.
 - **Viewing:** fit to window, 100%, smooth zoom, the `\` key shows the original while held.
 - **Panels are hidden** with keys; `F` leaves only the photo on screen.
 - **Language [user's decision]:** English only. No translation or string catalogs are made.
@@ -343,17 +343,20 @@ Edits are a set of settings, not pixels. The original is never changed.
 
 - While work is in progress, edits are kept in the app's data.
 - They get into the library only on the Save to Photos command **[my decision]**: the finished frame plus the settings, to continue later. Reverting to the original is the standard one, by means of Photos.
-- **The photo has already been edited in Photos or another app [my decision]:** the current appearance opens, as in the library itself. The Start from Original button takes the source file, including RAW; before saving such a variant the app warns that the previous edits will be replaced.
+- Saved as HEIC where Photos takes it, full size, quality 0.9, with all metadata, whatever the export options are **[my decision]**.
+- **The photo has already been edited in Photos or another app [my decision]:** the current appearance opens, as in the library itself. The Start from Original button takes the source file, including RAW; before saving such a variant the app warns that the previous edits will be replaced. The camera's own automatic adjustments don't count as edits.
 - **Divergence:** if a photo was changed in the library after the last save, and the app has unsaved edits, the app asks which to keep. Without unsaved edits the library wins.
-- **Live Photo [my decision]:** they stay live. Edits are applied to both the still frame and the video, this is the path Apple provides for. Retouching acts only on the still frame. If the path does not work in practice, the photo is saved as a new one, and the source one is not touched.
+- **Live Photo [my decision]:** they stay live. Edits are applied to both the still frame and the video, this is the path Apple provides for. Retouching acts only on the still frame. If the path fails, the app offers to save a new photo, and the source one is not touched. Apple's path always writes the still without HDR, so the app writes its own over it; if Photos does not accept that, the still loses its HDR, and the user is told. The video is SDR and gets no noise reduction. Loops, Bounces and Long Exposures are exported only.
 - Originals from iCloud are downloaded on opening, with an indicator.
-- No access to the library: the section shows an explanation and a settings button, folders keep working.
+- No access to the library: the section shows an explanation and a settings button, folders keep working. The app asks for access only when a button for it is pressed.
+- Recents and Favorites are sorted by date, newest first, albums as the user arranged them. Shared albums and hidden photos are not shown.
 
 ### Folders
 
 - Subfolders are shown as a tree, changes on disk are picked up automatically.
-- RAW supported by macOS, JPEG, HEIC, TIFF, PNG, WebP are shown. A RAW+JPEG pair is one item, the RAW is edited.
-- Sorting by capture date or name.
+- RAW supported by macOS, JPEG, HEIC, TIFF, PNG, WebP are shown. A RAW with a JPEG or HEIC of the same name is one item, the RAW is edited. Exports of a RAW are therefore called `IMG_1 Edited.jpg`.
+- Sorting by capture date, newest first, or by name.
+- A folder that moved is followed. One that vanished, or whose disk is not connected, stays in the sidebar, dimmed, until the user removes it.
 - A thumbnail is first taken from the file, for frames with edits it is rendered. The thumbnail cache is limited to 2 GB.
 
 ### Presets and copying
@@ -391,7 +394,7 @@ Engine input: source + settings + region and scale. Output: a texture. The view,
 - **Speed:** the targets from section 7.
 - **Live:** each stage of work ends with launching the app and checking on openly available samples.
 
-**Data safety during development:** tests do not touch real photos or the library. Writing to Photos is checked manually on one photo that the user will name.
+**Data safety during development:** tests do not touch real photos or the library. Writing to Photos is checked only on test items that the app itself adds to the library, made from open samples and synthetic files, and removes afterwards; the user's own photos are never edited **[user's decision, 2026-12-25: the photos are to be found without them]**.
 
 ### Samples
 
