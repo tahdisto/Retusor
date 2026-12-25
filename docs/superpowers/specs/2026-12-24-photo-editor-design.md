@@ -214,7 +214,8 @@ Working space: linear Rec.2020, 16-bit floating point, highlights brighter than 
   - HEIC and JPEG are exported with the ordinary picture and a gain map. TIFF and PNG get the ordinary picture.
   - ProRAW shows no HDR until it is switched on. Then its lights are taken from the system's extended rendering, and the tones under white stay as they were.
 - **The gain map is the basis of film for HEIC.** It holds the brightness of lights and sky that the SDR version clipped. If there is no map (PNG, old JPEG), the brightness of clipped sources is set by the Highlight Recovery parameter.
-- **RAW** is decoded by the system into linear light: without a tone curve, without gamut compression, preserving highlight headroom. ProRAW without film opens looking similar to its appearance in Photos, with the tone map from the file. With film, this map is removed.
+- **RAW** is decoded by the system into linear light: without a tone curve, without gamut compression, preserving highlight headroom. ProRAW without film opens looking similar to its appearance in Photos, with the tone map and the tone curve from the file. With film, both are removed.
+- **A file that was cut short** while it was copied opens with a message, as far as it goes: the system itself calls such a file complete.
 - **RAW from other cameras** opens if macOS supports it, but nothing is specifically tuned for it.
 - **The decoder version** is the newest available for the file and is remembered in the edits. If it needs an Apple model that is not on disk, the previous version is used, and the app offers a download button.
 - **The lens profile** is applied by the decoder, before retouching, and only as "on/off". Switching decodes the frame again and recomputes the patches in their previous places. No profile in the file — no toggle.
@@ -229,8 +230,8 @@ Working space: linear Rec.2020, 16-bit floating point, highlights brighter than 
 The user's Mac, an M4 Pro, is what speed is tuned for **[user's decision, 2026-12-24]**.
 
 - Only the visible area is rendered, at screen resolution. At 100% — the visible portion with a margin for blurs.
-- The result of each stage is cached by the values of its settings. Moving a slider recomputes only the stages after it.
-- If a frame does not fit the budget, half resolution is allowed while dragging, with a final pass after release.
+- The result of each stage is cached by the values of its settings. Moving a slider recomputes only the stages after it. Everything from white balance to the neutral development is one stage and, unless something needs a blur, one pass of the GPU: reading and writing the picture costs more than the arithmetic.
+- If three frames in a row do not fit the budget, half resolution is allowed while dragging, with a final pass after release.
 
 | Operation (24 MP HEIC, canvas 3024×1964, M4 Pro) | Target |
 | --- | --- |
@@ -331,7 +332,8 @@ Edits are a set of settings, not pixels. The original is never changed.
 - The file appears only after the first edit and is deleted on a full reset.
 - A file next to the photo requires access to the folder. When a single file is opened, the app offers once to grant access to its folder. Without access, on a read-only disk and for photos from Photos, edits are stored in the app's data, and the interface shows this. As soon as access appears, they move into a file next to the photo.
 - A damaged edit file is not overwritten: it is renamed to `.retusor.bak`, the photo opens without edits with a message.
-- A file of a newer, unknown version opens for viewing only.
+- A file of a newer, unknown version opens for viewing only. So does one that can't be read at the moment, such as a file iCloud has taken off the disk: writing would replace edits nobody has seen.
+- The file also remembers the photo's pixel size and capture date **[my decision]**. If another photo now has the name, it opens without the edits, which are renamed to `.retusor.bak`, with a message.
 - If a photo is renamed outside the app, the edits are not found automatically.
 
 ### Apple Photos
