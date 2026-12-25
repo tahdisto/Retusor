@@ -1,4 +1,5 @@
 #include "Common.h"
+#include "Tones.h"
 
 struct PrintUniforms {
     /// The highest density each table goes to.
@@ -55,4 +56,11 @@ kernel void print_film(texture2d<float, access::read> source [[texture(0)]], tex
     }
     // Paper has nothing brighter than its white.
     target.write(float4(saturate(color * color * color), pixel.a), position);
+}
+
+/// The picture without a film: its light is developed the usual way.
+kernel void print_light(texture2d<float, access::read> source [[texture(0)]], texture2d<float, access::write> target [[texture(1)]],
+                        constant DevelopUniforms &u [[buffer(0)]], constant float *apple [[buffer(1)]], uint2 position [[thread_position_in_grid]]) {
+    float4 pixel = source.read(position);
+    target.write(float4(developed(pixel.rgb, u, apple), pixel.a), position);
 }

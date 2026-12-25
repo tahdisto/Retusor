@@ -72,7 +72,7 @@ public actor Renderer {
         do {
             var image = found?.entry.image
             for index in ((found?.index ?? -1) + 1)..<names.count {
-                let next: StageImage
+                var next: StageImage
                 switch names[index] {
                 case .denoise:
                     next = try denoise.encode(cleaning!, plan: plan, gpu: gpu, encoder: encoder)
@@ -85,6 +85,8 @@ public actor Renderer {
                     let step = index - (names.count - active.count)
                     next = try active[step].stage.encode(image!, grid: grids[step + 1], plan: plan, gpu: gpu, encoder: encoder)
                 }
+                // The stages up to the film may want it.
+                if names[index].rawValue < Stage.light.rawValue, next.cut == nil { next.cut = image?.cut }
                 results.append((names[index], keys[index], next))
                 image = next
             }

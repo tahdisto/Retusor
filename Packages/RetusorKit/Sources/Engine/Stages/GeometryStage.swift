@@ -57,6 +57,6 @@ struct GeometryStage {
         let colorGain = plan.source.colorGain == nil ? nil : try gpu.pool.texture(grid.width, grid.height)
         try gpu.run("geometry_color", on: encoder, textures: [part.texture, local, plan.source.gain ?? local, color.texture, surroundings.texture, plan.source.colorGain, colorGain?.texture],
                     uniforms: uniforms, size: (grid.width, grid.height))
-        return StageImage(color: color, surroundings: surroundings, colorGain: colorGain, grid: grid)
+        return StageImage(color: color, surroundings: surroundings, colorGain: colorGain, grid: grid, cut: CutPicture(color: color, surroundings: surroundings, grid: grid))
     }
 }

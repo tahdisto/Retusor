@@ -8,6 +8,17 @@ struct StageImage {
     /// The stops HDR adds to red, green and blue, where they differ.
     var colorGain: PooledTexture?
     let grid: GridRect
+    /// The picture as it was cut out, for a later stage that asks what the camera had.
+    var cut: CutPicture?
+}
+
+/// The picture right after geometry.
+final class CutPicture {
+    let color: PooledTexture
+    let surroundings: PooledTexture
+    let grid: GridRect
+
+    init(color: PooledTexture, surroundings: PooledTexture, grid: GridRect) { (self.color, self.surroundings, self.grid) = (color, surroundings, grid) }
 }
 
 /// Whole rendered pixels, counted from the picture's top left.

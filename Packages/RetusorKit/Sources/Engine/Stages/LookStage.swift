@@ -47,7 +47,7 @@ struct LookStage: RenderStage {
         var radius: Int32
     }
 
-    private struct DevelopUniforms {
+    struct DevelopUniforms {
         /// The tone that becomes the brightest there is, `peak`.
         var white: Float
         var peak: Float
@@ -75,7 +75,7 @@ struct LookStage: RenderStage {
 
     func key(_ plan: RenderPlan) -> AnyHashable? {
         let settings = plan.settings, detail = settings.detail
-        let isToned = settings.light.adjusts || settings.color.adjusts || settings.mixer.adjusts || gainWeight(plan) > 0
+        let isToned = settings.light.adjusts || settings.color.adjusts || settings.mixer.adjusts || Self.gainWeight(plan) > 0
         // An untouched picture is already what a screen can show.
         guard plan.source.encoding != .display && plan.emulsion == nil || isToned || settings.effects.adjusts || detail.adjustsSharpening || plan.showsSharpenMask else { return nil }
         return Key(light: settings.light, color: settings.color, mixer: settings.mixer, effects: settings.effects,
@@ -83,7 +83,7 @@ struct LookStage: RenderStage {
                    showsMask: plan.showsSharpenMask, crop: settings.effects.vignetteAmount == 0 ? nil : plan.crop, peak: plan.peak, encoding: plan.source.encoding, isDeveloped: plan.emulsion == nil)
     }
 
-    private func gainWeight(_ plan: RenderPlan) -> Double { ToneCurves.gainWeight(plan.settings.light, source: plan.source, peak: plan.peak, onFilm: plan.emulsion?.film != nil) }
+    static func gainWeight(_ plan: RenderPlan) -> Double { ToneCurves.gainWeight(plan.settings.light, source: plan.source, peak: plan.peak, onFilm: plan.emulsion?.film != nil) }
 
     /// Whether anything looks at the pixels around.
     private func looksAround(_ plan: RenderPlan) -> Bool {
@@ -100,7 +100,10 @@ struct LookStage: RenderStage {
     func margin(_ plan: RenderPlan) -> Int { looksAround(plan) ? radius(plan) + 1 : 0 }
 
     func encode(_ input: StageImage, grid: GridRect, plan: RenderPlan, gpu: GPU, encoder: MTLComputeCommandEncoder) throws -> StageImage {
-        let tone = toneUniforms(plan), develop = developUniforms(plan)
+        let tone = toneUniforms(plan)
+        var develop = Self.developUniforms(plan)
+        // Left for later.
+        if plan.emulsion != nil { develop.encoding = 3 }
         var effects = effectsUniforms(plan, input: input, grid: grid)
         let mixer = try gpu.buffer(ColorWheel.mixerTable(plan.settings.mixer)), curve = try gpu.buffer(plan.source.toneCurve ?? ToneCurves.apple)
         let color = try gpu.pool.texture(grid.width, grid.height)
@@ -126,7 +129,7 @@ struct LookStage: RenderStage {
     private func toneUniforms(_ plan: RenderPlan) -> ToneUniforms {
         let light = plan.settings.light, look = plan.settings.color
         return ToneUniforms(whiteBalance: WhiteBalanceMath.matrix(look.whiteBalance, source: plan.source) ?? matrix_identity_float3x3,
-                            exposure: Float(light.exposure), gainWeight: Float(gainWeight(plan)),
+                            exposure: Float(light.exposure), gainWeight: Float(Self.gainWeight(plan)),
                             contrast: Float(light.contrast / 100), highlights: Float(light.highlights / 100), shadows: Float(light.shadows / 100),
                             whites: Float(light.whites / 100), blacks: Float(light.blacks / 100),
                             vibrance: Float(look.vibrance / 100), saturation: Float(look.saturation / 100), mixes: plan.settings.mixer.adjusts ? 1 : 0, hasColorGain: plan.source.colorGain == nil ? 0 : 1)
@@ -145,15 +148,14 @@ struct LookStage: RenderStage {
                                showsMask: plan.showsSharpenMask ? 1 : 0, vertical: 0, radius: Int32(looksAround(plan) ? radius(plan) : 0))
     }
 
-    private func developUniforms(_ plan: RenderPlan) -> DevelopUniforms {
+    /// How the photo's light becomes a picture. Also for the stage that does it when there's halation or grain before it.
+    static func developUniforms(_ plan: RenderPlan) -> DevelopUniforms {
         let white = ToneCurves.brightestWhite(plan.settings.light, source: plan.source, peak: plan.peak)
         // y = top · xⁿ / (xⁿ + half), through middle gray and through the peak at `white`.
         let most = min(plan.peak, white)
         let steepness = 1.35, gray = pow(0.18, steepness), end = pow(white, steepness)
         let half = (most - 0.18) * gray / (0.18 - most * gray / end)
-        let usual: UInt32 = switch plan.source.encoding { case .display: 0; case .sceneNeutral: 1; case .sceneApple: 2 }
-        // 3 leaves it to the film.
-        let encoding = plan.emulsion == nil ? usual : 3
+        let encoding: UInt32 = switch plan.source.encoding { case .display: 0; case .sceneNeutral: 1; case .sceneApple: 2 }
         return DevelopUniforms(white: Float(white), peak: Float(plan.peak), encoding: encoding, steepness: Float(steepness), half: Float(half), top: Float(most * (1 + half / end)))
     }
 

@@ -3,15 +3,35 @@
 // Light on the film: from the picture's color to what each of the three layers gets, and its spread in the emulsion.
 // Alpha is carried along.
 
+struct Coarse {
+    int2 origin;
+    int size;
+    int unused;
+    int2 last;
+};
+
 struct LightUniforms {
+    Coarse wide;
+    Coarse halo;
+    int2 origin;
     int2 offset;
+    int2 cutOffset;
     uint undoesCurve;
     int radius;
-    int coarse;
-    int2 coarseOrigin;
-    int2 origin;
-    float3 wide;
+    float3 wideShare;
+    float3 returned;
+    float recovery;
+    float most;
+    float missingGain;
+    int taps;
 };
+
+constexpr sampler smooth(coord::normalized, address::clamp_to_edge, filter::linear);
+
+/// A pixel's place in a coarse copy, for the sampler.
+static float2 placed(int2 position, Coarse coarse, texture2d<float> copy) {
+    return ((float2(position) + 0.5) / coarse.size - float2(coarse.origin)) / float2(copy.get_width(), copy.get_height());
+}
 
 constant int tableSide = 33;
 constant float3x3 xyzFromRGB = float3x3(float3(0.6369580, 0.2627002, 0), float3(0.1446169, 0.6779981, 0.0280727), float3(0.1688810, 0.0593017, 1.0609851));
@@ -45,16 +65,63 @@ kernel void light_expose(texture2d<float, access::read> source [[texture(0)]], t
     target.write(float4(min(layers * sum, 65504.0), pixel.a), position);
 }
 
-/// A coarse copy: the mean of `coarse` by `coarse` pixels, or of those of them that are there.
+/// The pixels one of a coarse copy covers, of those that are there.
+static int4 covered(uint2 position, Coarse coarse, int2 origin, int2 size) {
+    int2 from = (int2(position) + coarse.origin) * coarse.size - origin;
+    return int4(max(from, 0), min(from + coarse.size, size));
+}
+
 kernel void light_shrink(texture2d<float, access::read> source [[texture(0)]], texture2d<float, access::write> target [[texture(1)]],
                          constant LightUniforms &u [[buffer(0)]], uint2 position [[thread_position_in_grid]]) {
-    int2 from = (int2(position) + u.coarseOrigin) * u.coarse - u.origin, size = int2(source.get_width(), source.get_height());
-    int2 first = max(from, 0), last = min(from + u.coarse, size);
+    int4 part = covered(position, u.wide, u.origin, int2(source.get_width(), source.get_height()));
     float3 sum = 0;
-    for (int y = first.y; y < last.y; y++) {
-        for (int x = first.x; x < last.x; x++) { sum += source.read(uint2(x, y)).rgb; }
+    for (int y = part.y; y < part.w; y++) {
+        for (int x = part.x; x < part.z; x++) { sum += source.read(uint2(x, y)).rgb; }
     }
-    target.write(float4(sum / max(1, (last.x - first.x) * (last.y - first.y)), 1), position);
+    target.write(float4(sum / max(1, (part.z - part.x) * (part.w - part.y)), 1), position);
+}
+
+/// The same with all the light there was: the camera clips lamps and the sun, and a halo is made of just that light. Each
+/// pixel is shared between the coarse ones around it by how near they are, so a lamp's halo is centered on the lamp and not
+/// on the coarse pixel it's in.
+kernel void light_shrink_lit(texture2d<float, access::read> source [[texture(0)]], texture2d<float, access::write> target [[texture(1)]],
+                             texture2d<float, access::read> cut [[texture(2)]], texture2d<float, access::read> around [[texture(3)]],
+                             constant LightUniforms &u [[buffer(0)]], uint2 position [[thread_position_in_grid]]) {
+    int2 size = int2(source.get_width(), source.get_height());
+    float2 middle = (float2(int2(position) + u.halo.origin) + 0.5) * u.halo.size - float2(u.origin);
+    int2 first = max(int2(floor(middle - u.halo.size)), 0), last = min(int2(ceil(middle + u.halo.size)), size);
+    float4 sum = 0;
+    for (int y = first.y; y < last.y; y++) {
+        for (int x = first.x; x < last.x; x++) {
+            float2 near = max(1 - abs(float2(x, y) + 0.5 - middle) / u.halo.size, 0.0);
+            if (near.x * near.y == 0) { continue; }
+            uint2 there = uint2(int2(x, y) + u.cutOffset);
+            float4 camera = cut.read(there);
+            float lift = u.recovery * smoothstep(0.9, 1.0, max3(camera.r, camera.g, camera.b) / u.most) + u.missingGain * around.read(there).g;
+            sum += float4(source.read(uint2(x, y)).rgb * exp2(lift), 1) * near.x * near.y;
+        }
+    }
+    target.write(float4(min(sum.rgb / max(sum.a, 1e-6), 65504.0), 1), position);
+}
+
+/// What comes back to each place from everywhere around it.
+kernel void light_halo(texture2d<float> source [[texture(0)]], texture2d<float, access::write> target [[texture(1)]],
+                       constant LightUniforms &u [[buffer(0)]], constant float3 *kernel_ [[buffer(1)]], uint2 position [[thread_position_in_grid]]) {
+    float2 pixel = 1 / float2(source.get_width(), source.get_height()), middle = (float2(position) + 0.5) * pixel;
+    float3 sum = 0;
+    for (int tap = 0; tap < u.taps; tap++) { sum += source.sample(smooth, middle + kernel_[tap].xy * pixel).rgb * kernel_[tap].z; }
+    target.write(float4(sum, 1), position);
+}
+
+/// Adds the light that came back. An evenly lit film stays as it was: its speed was measured with that light in it.
+static float3 lit(float3 layers, float3 glow, constant LightUniforms &u) { return (layers + glow * u.returned) / (1 + u.returned); }
+
+/// Halation on an emulsion as sharp as the picture.
+kernel void light_add(texture2d<float, access::read> source [[texture(0)]], texture2d<float> glow [[texture(1)]], texture2d<float, access::write> target [[texture(2)]],
+                      constant LightUniforms &u [[buffer(0)]], uint2 position [[thread_position_in_grid]]) {
+    int2 place = int2(position) + u.offset;
+    float4 pixel = source.read(uint2(place));
+    target.write(float4(lit(pixel.rgb, glow.sample(smooth, placed(place + u.origin, u.halo, glow)).rgb, u), pixel.a), position);
 }
 
 /// One bell for each layer, one way.
@@ -90,8 +157,7 @@ kernel void light_across(texture2d<float, access::read> source [[texture(0)]], t
 /// developer left, which makes edges crisper.
 kernel void light_down(texture2d<float, access::read> one [[texture(0)]], texture2d<float, access::read> two [[texture(1)]],
                        texture2d<float> wide [[texture(2)]], texture2d<float, access::write> target [[texture(3)]],
-                       constant LightUniforms &u [[buffer(0)]], constant float4 *weights [[buffer(1)]], uint2 position [[thread_position_in_grid]]) {
-    constexpr sampler smooth(coord::normalized, address::clamp_to_edge, filter::linear);
+                       texture2d<float> glow [[texture(4)]], constant LightUniforms &u [[buffer(0)]], constant float4 *weights [[buffer(1)]], uint2 position [[thread_position_in_grid]]) {
     int2 place = int2(position) + u.offset;
     int last = one.get_height() - 1;
     float4 middle = one.read(uint2(place));
@@ -101,7 +167,7 @@ kernel void light_down(texture2d<float, access::read> one [[texture(0)]], textur
         uint2 above = uint2(place.x, max(place.y - tap, 0)), below = uint2(place.x, min(place.y + tap, last));
         sum += (one.read(above).rgb + one.read(below).rgb) * weights[tap].rgb + (two.read(above).rgb + two.read(below).rgb) * broad[tap].rgb;
     }
-    float2 coarse = ((float2(place + u.origin) + 0.5) / u.coarse - float2(u.coarseOrigin)) / float2(wide.get_width(), wide.get_height());
-    sum -= wide.sample(smooth, coarse).rgb * u.wide;
-    target.write(float4(max(sum, 0.0), middle.a), position);
+    sum = max(sum - wide.sample(smooth, placed(place + u.origin, u.wide, wide)).rgb * u.wideShare, 0.0);
+    if (u.taps > 0) { sum = lit(sum, glow.sample(smooth, placed(place + u.origin, u.halo, glow)).rgb, u); }
+    target.write(float4(sum, middle.a), position);
 }

@@ -10,7 +10,12 @@ struct PrintStage: RenderStage {
     /// Points on each side of a table.
     static let side = 33
 
-    private struct Key: Hashable { var settings: FilmSettings }
+    private struct Key: Hashable {
+        /// Nil without a film.
+        var settings: FilmSettings?
+        var light: LightSettings?
+        var peak: Double
+    }
 
     private struct TableUniforms { var range: Float, isLogarithm: UInt32 }
 
@@ -23,10 +28,14 @@ struct PrintStage: RenderStage {
         var paperPoints: Int32
     }
 
-    func key(_ plan: RenderPlan) -> AnyHashable? { plan.emulsion.map { Key(settings: $0.settings) } }
+    func key(_ plan: RenderPlan) -> AnyHashable? {
+        plan.emulsion.map { $0.film == nil ? Key(light: plan.settings.light, peak: plan.peak) : Key(settings: $0.settings, peak: 1) }
+    }
 
     func encode(_ input: StageImage, grid: GridRect, plan: RenderPlan, gpu: GPU, encoder: MTLComputeCommandEncoder) throws -> StageImage {
-        let emulsion = plan.emulsion!, setup = gpu.film.print(emulsion, emulsion.film!), points = setup.paperCurves.count, hasPaper = points > 0
+        let emulsion = plan.emulsion!
+        guard let profile = emulsion.film else { return try develop(input, grid: grid, plan: plan, gpu: gpu, encoder: encoder) }
+        let setup = gpu.film.print(emulsion, profile), points = setup.paperCurves.count, hasPaper = points > 0
         func table(_ dyes: [SIMD4<Float>], _ light: [SIMD4<Float>], range: Float, isLogarithm: Bool) throws -> MTLTexture {
             let table = try gpu.table(Self.side)
             try gpu.run("print_table", on: encoder, textures: [table], buffers: [gpu.buffer(dyes), gpu.buffer(light)],
@@ -41,6 +50,14 @@ struct PrintStage: RenderStage {
         let color = try gpu.pool.texture(grid.width, grid.height)
         try gpu.run("print_film", on: encoder, textures: [input.color.texture, film, paper, color.texture], buffers: [gpu.buffer(hasPaper ? setup.paperCurves : [.zero])],
                     uniforms: uniforms, size: (grid.width, grid.height))
+        return StageImage(color: color, surroundings: nil, grid: grid)
+    }
+
+    /// Without a film the light is developed as it would have been before it.
+    private func develop(_ input: StageImage, grid: GridRect, plan: RenderPlan, gpu: GPU, encoder: MTLComputeCommandEncoder) throws -> StageImage {
+        let color = try gpu.pool.texture(grid.width, grid.height)
+        try gpu.run("print_light", on: encoder, textures: [input.color.texture, color.texture], buffers: [gpu.buffer(plan.source.toneCurve ?? ToneCurves.apple)],
+                    uniforms: LookStage.developUniforms(plan), size: (grid.width, grid.height))
         return StageImage(color: color, surroundings: nil, grid: grid)
     }
 }

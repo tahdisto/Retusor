@@ -45,20 +45,23 @@ final class FilmTables {
     }
 }
 
-/// What the photo is exposed on in this render.
+/// What the photo is exposed on in this render: a film, or an emulsion that changes no color or tone but still has halation
+/// and grain.
 struct Emulsion {
     let film: FilmProfile?
     /// Nil also for a slide on a light table.
     let paper: FilmProfile?
     let settings: FilmSettings
+    let halation: HalationSettings?
     /// Rendered pixels for each micrometer of the film.
     let pixelsPerMicrometer: Double
 
     init?(_ settings: EditSettings, source: PixelSize, scale: Double) {
-        let catalog = FilmCatalog.shared
-        film = catalog.film(for: settings.film)
-        guard let film else { return nil }
-        paper = catalog.paper(for: settings.film, film: film)
+        let catalog = FilmCatalog.shared, film = catalog.film(for: settings.film)
+        halation = settings.halation.adjusts ? settings.halation : nil
+        guard film != nil || halation != nil else { return nil }
+        self.film = film
+        paper = film.flatMap { catalog.paper(for: settings.film, film: $0) }
         self.settings = settings.film
         pixelsPerMicrometer = settings.film.format.pixelsPerMicrometer(longSide: Double(source.longSide)) * scale
     }

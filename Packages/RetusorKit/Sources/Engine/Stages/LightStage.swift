@@ -1,46 +1,77 @@
+import Edits
 import Film
 import Foundation
 import Metal
 import simd
 
-/// The exposure each layer of the film gets, and how far the light spreads in it.
+/// The exposure each layer of the film gets, how far the light spreads in it, and what comes back from behind.
 struct LightStage: RenderStage {
     let stage = Stage.light
+    static let largestRadius = 63
 
     private struct Key: Hashable {
         var film: String?
         var exposure: Double
+        var halation: HalationSettings?
+        /// The part of the gain map the picture itself has already.
+        var gainWeight: Double
         var pixelsPerMicrometer: Double
-        var encoding: SourceImage.Encoding
+    }
+
+    /// A copy in which one pixel covers `size` by `size`, counted from the picture's corner and not the region's, so that
+    /// every tile sees the same one.
+    private struct Coarse {
+        var origin: SIMD2<Int32>
+        var size: Int32
+        private var unused: Int32 = 0
+
+        init(_ grid: GridRect, by size: Int) {
+            func down(_ value: Int) -> Int32 { Int32((Double(value) / Double(size)).rounded(.down)) }
+            origin = SIMD2(down(grid.x), down(grid.y))
+            self.size = Int32(size)
+            last = SIMD2(down(grid.x + grid.width - 1), down(grid.y + grid.height - 1))
+        }
+
+        private var last: SIMD2<Int32>
+        var pixels: (width: Int, height: Int) { (Int(last.x - origin.x) + 1, Int(last.y - origin.y) + 1) }
     }
 
     private struct Uniforms {
-        /// From the input's pixels to the result's.
-        var offset: SIMD2<Int32>
-        var undoesCurve: UInt32
-        var radius: Int32
-        /// The coarse copy: how many pixels one of it covers, and where it begins, in its own pixels.
-        var coarse: Int32
-        var coarseOrigin: SIMD2<Int32>
+        /// The copies for the widest bell and for halation.
+        var wide: Coarse
+        var halo: Coarse
+        /// The first pixel of the input, and how far from it the result and the cut picture begin.
         var origin: SIMD2<Int32>
+        var offset: SIMD2<Int32>
+        var cutOffset: SIMD2<Int32>
+        var undoesCurve: UInt32 = 0
+        var radius: Int32 = 0
         /// How much of the widest bell is taken off, by layer.
-        var wide: SIMD3<Float>
+        var wideShare = SIMD3<Float>.zero
+        /// How much of its exposure each layer gets again.
+        var returned = SIMD3<Float>.zero
+        /// Stops given back to what's as bright as `most`, the most the source can hold.
+        var recovery: Float = 0
+        var most: Float = 1
+        /// How much of the gain map isn't in the picture.
+        var missingGain: Float = 0
+        var taps: Int32 = 0
     }
 
     func key(_ plan: RenderPlan) -> AnyHashable? {
-        guard let emulsion = plan.emulsion else { return nil }
-        return Key(film: emulsion.film?.id, exposure: emulsion.settings.exposure, pixelsPerMicrometer: emulsion.pixelsPerMicrometer, encoding: plan.source.encoding)
+        guard let emulsion = plan.emulsion, emulsion.film != nil || emulsion.halation != nil else { return nil }
+        return Key(film: emulsion.film?.id, exposure: emulsion.film == nil ? 0 : emulsion.settings.exposure, halation: emulsion.halation,
+                   gainWeight: LookStage.gainWeight(plan), pixelsPerMicrometer: emulsion.pixelsPerMicrometer)
     }
 
-    /// Three bells for each layer, in rendered pixels.
+    /// The film's sharpness: three bells for each layer.
     private struct Spread {
         let bells: [FilmProfile.Sharpness]
         let radius: Int
         let coarse: Int
         let coarseRadius: Int
 
-        init(_ emulsion: Emulsion, film: FilmProfile) {
-            let scale = emulsion.pixelsPerMicrometer
+        init(_ film: FilmProfile, scale: Double) {
             bells = (0..<3).map { film.sharpness[min($0, film.layers - 1)] }
             radius = min(LightStage.largestRadius, Int((3 * scale * bells.map { max($0.s1, $0.s2) }.max()!).rounded(.up)) + 2)
             coarse = max(1, Int(scale * bells.map(\.s3).min()! / 2))
@@ -51,32 +82,70 @@ struct LightStage: RenderStage {
         var margin: Int { max(radius, (coarseRadius + 2) * coarse) }
     }
 
-    static let largestRadius = 63
+    /// Halation on a copy just fine enough to show the ring.
+    private struct Halo {
+        let model: HalationModel
+        let coarse: Int
+        let micrometersPerPixel: Double
+
+        init(_ settings: HalationSettings, scale: Double) {
+            model = HalationModel(settings)
+            coarse = max(1, Int((model.ringRadius * scale / 5).rounded(.up)))
+            micrometersPerPixel = Double(coarse) / scale
+        }
+
+        var margin: Int { (model.reach(micrometersPerPixel: micrometersPerPixel) + 3) * coarse }
+    }
 
     func margin(_ plan: RenderPlan) -> Int {
-        guard let emulsion = plan.emulsion, let film = emulsion.film else { return 0 }
-        return Spread(emulsion, film: film).margin
+        guard let emulsion = plan.emulsion else { return 0 }
+        let scale = emulsion.pixelsPerMicrometer
+        return max(emulsion.film.map { Spread($0, scale: scale).margin } ?? 0, emulsion.halation.map { Halo($0, scale: scale).margin } ?? 0)
     }
 
     func encode(_ input: StageImage, grid: GridRect, plan: RenderPlan, gpu: GPU, encoder: MTLComputeCommandEncoder) throws -> StageImage {
-        let emulsion = plan.emulsion!, film = emulsion.film!, spread = Spread(emulsion, film: film)
-        let size = (width: input.grid.width, height: input.grid.height), coarse = spread.coarse, scale = emulsion.pixelsPerMicrometer
-        func down(_ value: Int) -> Int { Int((Double(value) / Double(coarse)).rounded(.down)) }
-        let first = SIMD2(down(input.grid.x), down(input.grid.y))
-        // Counted from the picture's corner, not the region's, so that every tile sees the same coarse copy.
-        let small = (width: down(input.grid.x + input.grid.width - 1) - first.x + 1, height: down(input.grid.y + input.grid.height - 1) - first.y + 1)
-        var uniforms = Uniforms(offset: SIMD2(Int32(grid.x - input.grid.x), Int32(grid.y - input.grid.y)), undoesCurve: plan.source.encoding == .display ? 1 : 0,
-                                radius: Int32(spread.radius), coarse: Int32(coarse), coarseOrigin: SIMD2(Int32(first.x), Int32(first.y)),
-                                origin: SIMD2(Int32(input.grid.x), Int32(input.grid.y)), wide: .zero)
-        for layer in 0..<3 { uniforms.wide[layer] = Float(spread.bells[layer].a) }
+        let emulsion = plan.emulsion!, scale = emulsion.pixelsPerMicrometer, size = (width: input.grid.width, height: input.grid.height)
+        let spread = emulsion.film.map { Spread($0, scale: scale) }, halo = emulsion.halation.map { Halo($0, scale: scale) }, cut = input.cut!
+        var uniforms = Uniforms(wide: Coarse(input.grid, by: spread?.coarse ?? 1), halo: Coarse(input.grid, by: halo?.coarse ?? 1),
+                                origin: SIMD2(Int32(input.grid.x), Int32(input.grid.y)), offset: SIMD2(Int32(grid.x - input.grid.x), Int32(grid.y - input.grid.y)),
+                                cutOffset: SIMD2(Int32(input.grid.x - cut.grid.x), Int32(input.grid.y - cut.grid.y)))
+        var exposed = input.color
+        if let film = emulsion.film {
+            uniforms.undoesCurve = plan.source.encoding == .display ? 1 : 0
+            exposed = try gpu.pool.texture(size.width, size.height)
+            try gpu.run("light_expose", on: encoder, textures: [input.color.texture, exposed.texture],
+                        buffers: [gpu.buffer(gpu.film.exposure(emulsion, film).values), gpu.buffer(ToneCurves.sceneTable)], uniforms: uniforms, size: size)
+        }
+        var glow: PooledTexture?
+        if let halo, let settings = emulsion.halation {
+            uniforms.returned = SIMD3<Float>(halo.model.returned)
+            uniforms.recovery = Float(settings.highlightRecovery)
+            uniforms.most = plan.source.encoding == .display ? 1 : plan.source.headroom
+            uniforms.missingGain = plan.source.gain == nil ? 0 : Float(1 - LookStage.gainWeight(plan))
+            let kernel = halo.model.kernel(micrometersPerPixel: halo.micrometersPerPixel), small = uniforms.halo.pixels
+            uniforms.taps = Int32(kernel.count)
+            let shrunk = try gpu.pool.texture(small.width, small.height), spread = try gpu.pool.texture(small.width, small.height)
+            try gpu.run("light_shrink_lit", on: encoder, textures: [exposed.texture, shrunk.texture, cut.color.texture, cut.surroundings.texture], uniforms: uniforms, size: small)
+            try gpu.run("light_halo", on: encoder, textures: [shrunk.texture, spread.texture], buffers: [gpu.buffer(kernel)], uniforms: uniforms, size: small)
+            glow = spread
+        }
+        let result = try gpu.pool.texture(grid.width, grid.height)
+        if let spread {
+            try sharpen(spread, exposed, glow: glow, into: result, grid: grid, scale: scale, uniforms: &uniforms, size: size, gpu: gpu, encoder: encoder)
+        } else {
+            try gpu.run("light_add", on: encoder, textures: [exposed.texture, glow!.texture, result.texture], uniforms: uniforms, size: (grid.width, grid.height))
+        }
+        return StageImage(color: result, surroundings: nil, grid: grid)
+    }
 
-        let table = try gpu.buffer(gpu.film.exposure(emulsion, film).values), undone = try gpu.buffer(ToneCurves.sceneTable)
-        let exposed = try gpu.pool.texture(size.width, size.height)
-        try gpu.run("light_expose", on: encoder, textures: [input.color.texture, exposed.texture], buffers: [table, undone], uniforms: uniforms, size: size)
-
+    private func sharpen(_ spread: Spread, _ exposed: PooledTexture, glow: PooledTexture?, into result: PooledTexture, grid: GridRect, scale: Double, uniforms: inout Uniforms,
+                         size: (width: Int, height: Int), gpu: GPU, encoder: MTLComputeCommandEncoder) throws {
+        for layer in 0..<3 { uniforms.wideShare[layer] = Float(spread.bells[layer].a) }
+        uniforms.radius = Int32(spread.radius)
+        let small = uniforms.wide.pixels
         let shrunk = try gpu.pool.texture(small.width, small.height), halfway = try gpu.pool.texture(small.width, small.height), wide = try gpu.pool.texture(small.width, small.height)
         try gpu.run("light_shrink", on: encoder, textures: [exposed.texture, shrunk.texture], uniforms: uniforms, size: small)
-        let bell = try gpu.buffer(Self.weights(spread.bells.map { $0.s3 * scale / Double(coarse) }, shares: [1, 1, 1], radius: spread.coarseRadius))
+        let bell = try gpu.buffer(Self.weights(spread.bells.map { $0.s3 * scale / Double(spread.coarse) }, shares: [1, 1, 1], radius: spread.coarseRadius))
         var blur = SIMD2(Int32(spread.coarseRadius), 0)
         try gpu.run("light_blur", on: encoder, textures: [shrunk.texture, halfway.texture], buffers: [bell], uniforms: blur, size: small)
         blur.y = 1
@@ -87,10 +156,10 @@ struct LightStage: RenderStage {
         func pair(_ shares: Bool) throws -> MTLBuffer {
             try gpu.buffer([fine, broad].flatMap { bells in Self.weights(bells.map(\.0), shares: bells.map { shares ? $0.1 : 1 }, radius: spread.radius) })
         }
-        let one = try gpu.pool.texture(size.width, size.height), two = try gpu.pool.texture(size.width, size.height), result = try gpu.pool.texture(grid.width, grid.height)
+        let one = try gpu.pool.texture(size.width, size.height), two = try gpu.pool.texture(size.width, size.height)
         try gpu.run("light_across", on: encoder, textures: [exposed.texture, one.texture, two.texture], buffers: [pair(true)], uniforms: uniforms, size: size)
-        try gpu.run("light_down", on: encoder, textures: [one.texture, two.texture, wide.texture, result.texture], buffers: [pair(false)], uniforms: uniforms, size: (grid.width, grid.height))
-        return StageImage(color: result, surroundings: nil, grid: grid)
+        try gpu.run("light_down", on: encoder, textures: [one.texture, two.texture, wide.texture, result.texture, (glow ?? wide).texture], buffers: [pair(false)],
+                    uniforms: uniforms, size: (grid.width, grid.height))
     }
 
     /// Weights from the middle pixel out whose effect on every wave up to two pixels long is exactly the bell's, for each
