@@ -211,7 +211,7 @@ Working space: linear Rec.2020, 16-bit floating point, highlights brighter than 
 - **HEIC, JPEG and PNG** are converted to linear light according to their profile. With HDR off the gain map is not applied to an unedited photo, which looks like an ordinary SDR version. It is blended in when film or halation is on, or gradually, as "Highlights" and exposure are lowered, without a jump at zero.
 - **HDR [user's decision, 2026-12-25]** is a switch in the Light section, for each photo, saved with its edits. A photo with a gain map opens with it on, as on the iPhone; any other opens with it off **[my decision]**.
   - On screen the map is applied as far as the screen can go above white at the moment, as ISO 21496-1 describes. The last stages (curve, grading) give brighter light what they give white, and its extra brightness back.
-  - HEIC and JPEG are exported with the ordinary picture and a gain map. TIFF and PNG get the ordinary picture.
+  - HEIC and JPEG are exported with the ordinary picture and a gain map, which has a channel for each color so that bright colored lights stay as they were. TIFF and PNG get the ordinary picture.
   - ProRAW shows no HDR until it is switched on. Then its lights are taken from the system's extended rendering, and the tones under white stay as they were.
 - **The gain map is the basis of film for HEIC.** It holds the brightness of lights and sky that the SDR version clipped. If there is no map (PNG, old JPEG), the brightness of clipped sources is set by the Highlight Recovery parameter.
 - **RAW** is decoded by the system into linear light: without a tone curve, without gamut compression, preserving highlight headroom. ProRAW without film opens looking similar to its appearance in Photos, with the tone map and the tone curve from the file. With film, both are removed.
@@ -362,7 +362,7 @@ Edits are a set of settings, not pixels. The original is never changed.
 
 ## 10. Export
 
-A single photo: format, quality, long-side size, profile (sRGB, Display P3, Adobe RGB), capture metadata. By default all of it is kept, including geolocation; both the metadata as a whole and geolocation separately can be turned off in settings **[user's decision]**. Full-resolution rendering with the same shaders as the view. An existing file is not overwritten without asking.
+A single photo: format, quality, long-side size, profile (sRGB, Display P3, Adobe RGB), capture metadata. By default all of it is kept, including geolocation; both the metadata as a whole and geolocation separately can be turned off in settings **[user's decision]**. The picture is rendered at the file's size with the same shaders as the view, so a smaller file looks like the preview. An existing file is not overwritten without asking.
 
 ## 11. Code structure
 
