@@ -158,7 +158,7 @@ Three sections are enabled independently. If film is off, halation and grain are
    - Base Thickness: thickness of the base in micrometers, sets the halo radius; by default taken from the format
    - Emulsion Scatter: light scattering inside the emulsion, in micrometers
    - Layer Penetration: how deep the reflected light reaches, shifts the halo from red to orange
-   - Highlight Recovery: by how many stops to restore brightness to sources clipped by the camera, 0…8, 4 by default. Only the halo gets this light, not the picture itself
+   - Highlight Recovery: by how many stops to restore brightness to sources clipped by the camera, 0…8, 3 by default. Only the halo gets this light, not the picture itself
 3. **Grain** — parameters of the emulsion, not of noise:
    - Crystal Size: crystal size relative to the film data, ×0.5…×3
    - Size Variation: spread of sizes
