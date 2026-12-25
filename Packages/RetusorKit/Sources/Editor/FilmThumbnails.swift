@@ -1,0 +1,77 @@
+import CoreGraphics
+import CoreImage
+import Edits
+import Engine
+import Film
+import Foundation
+import Observation
+
+/// The open photo on every film, small, to choose one by. Drawn once sliders rest, one film after the other.
+@MainActor @Observable public final class FilmThumbnails {
+    /// The long side, in pixels.
+    public static let side = 160
+
+    private var images: [String: CGImage] = [:]
+    /// Films drawn so far, for tests.
+    @ObservationIgnored private(set) var drawn = 0
+    @ObservationIgnored private var work: Task<Void, Never>?
+    @ObservationIgnored private var shown: Shown?
+    @ObservationIgnored private let delay: Duration
+    @ObservationIgnored private let context = CIContext(options: [.cacheIntermediates: false])
+
+    /// Everything a thumbnail depends on.
+    private struct Shown: Equatable { var source: UUID, settings: EditSettings }
+
+    public init(delay: Duration = .milliseconds(300)) { self.delay = delay }
+
+    /// Nil until it's drawn.
+    public subscript(id: String) -> CGImage? { images[id] }
+
+    /// To be called whenever the photo or its settings may have changed, while the films are on screen.
+    public func update(from model: EditorModel) {
+        guard let source = model.photo?.source else {
+            stop()
+            images = [:]
+            shown = nil
+            return
+        }
+        var settings = model.settings
+        // The film is what differs, and grain and halos are too small to see.
+        (settings.halation, settings.grain) = (HalationSettings(), GrainSettings())
+        (settings.film.isOn, settings.film.film, settings.film.paper, settings.film.format) = (true, "", nil, .small)
+        let wanted = Shown(source: source.id, settings: settings)
+        guard wanted != shown else { return }
+        work?.cancel()
+        shown = wanted
+        let renderer = model.renderer, delay = delay
+        work = Task {
+            try? await Task.sleep(for: delay)
+            let size = renderer.outputSize(settings, source: source), scale = min(1, Double(Self.side) / Double(size.longSide))
+            for film in FilmCatalog.shared.films {
+                guard !Task.isCancelled else { return }
+                settings.film.film = film.id
+                var request = RenderRequest(settings: settings, region: CGRect(origin: .zero, size: size.cgSize), scale: scale)
+                request.caching = .none
+                guard let frame = try? await renderer.render(request, source: source), !Task.isCancelled else { continue }
+                images[film.id] = picture(frame)
+                drawn += 1
+            }
+        }
+    }
+
+    /// The films are out of sight.
+    public func stop() {
+        guard let work, !work.isCancelled else { return }
+        work.cancel()
+        // They may be half done.
+        shown = nil
+        self.work = nil
+    }
+
+    func settle() async { await work?.value }
+
+    private func picture(_ frame: RenderedFrame) -> CGImage? {
+        guard let image = CIImage(mtlTexture: frame.texture, options: [.colorSpace: CGColorSpace(name: CGColorSpace.extendedLinearITUR_2020)!])?.oriented(.downMirrored) else { return nil }
+        return context.createCGImage(image, from: image.extent, format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.displayP3)!)
+    }
+}

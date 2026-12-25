@@ -23,6 +23,6 @@ let package = Package(
         .testTarget(name: "DecodeTests", dependencies: ["Decode", "TestSupport"]),
         .testTarget(name: "LibraryTests", dependencies: ["Library"]),
         .testTarget(name: "ExportTests", dependencies: ["Export", "TestSupport"]),
-        .testTarget(name: "EditorTests", dependencies: ["Editor", "TestSupport"]),
+        .testTarget(name: "EditorTests", dependencies: ["Editor", "Film", "TestSupport"]),
     ]
 )

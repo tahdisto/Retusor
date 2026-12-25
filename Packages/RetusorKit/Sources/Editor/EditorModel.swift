@@ -2,8 +2,8 @@ import CoreGraphics
 import Decode
 import Edits
 import Engine
-import Film
 import Export
+import Film
 import Foundation
 import Library
 import Observation
@@ -39,7 +39,7 @@ import Observation
     public var viewport = Viewport() { didSet { if viewport != oldValue { refresh() } } }
     /// In the screen's own pixels.
     public var canvasSize = PixelSize(width: 0, height: 0) { didSet { if canvasSize != oldValue { refresh() } } }
-    public var showsOriginal = false { didSet { if showsOriginal != oldValue { settingsVersion += 1; refresh() } } }
+    public var showsOriginal = false { didSet { if showsOriginal != oldValue { settingsChanged() } } }
     /// Marks what's too bright or too dark to keep its detail.
     public var showsClippedHighlights = false { didSet { if showsClippedHighlights != oldValue { refresh() } } }
     public var showsClippedShadows = false { didSet { if showsClippedShadows != oldValue { refresh() } } }
@@ -53,7 +53,7 @@ import Observation
     /// Shows what the crop cuts off as well.
     public var showsWholeFrame = false { didSet { if showsWholeFrame != oldValue { viewport.showAll(); refresh() } } }
     /// Sections left out of the picture on the canvas. Files are written with them.
-    public var hiddenSections: Set<EditSection> = [] { didSet { if hiddenSections != oldValue { settingsVersion += 1; refresh() } } }
+    public var hiddenSections: Set<EditSection> = [] { didSet { if hiddenSections != oldValue { settingsChanged() } } }
 
     /// All of them. A view that reads this is drawn again at every step of any slider: `value(_:)` is for views.
     public var settings: EditSettings { history.current }
@@ -73,7 +73,7 @@ import Observation
     @ObservationIgnored private var watched: [PartialKeyPath<EditSettings>: any WatchedPart] = [:]
     /// The same as `settings`, to be read without observing them all.
     @ObservationIgnored private var published = EditSettings()
-    @ObservationIgnored private let renderer: Renderer
+    @ObservationIgnored let renderer: Renderer
     @ObservationIgnored private let decoder: PhotoDecoder
     @ObservationIgnored private let store: EditStore
     @ObservationIgnored private let exporter: PhotoExporter
@@ -92,6 +92,8 @@ import Observation
     /// Asked for and not possible, so not to be tried again at every step of a slider.
     @ObservationIgnored private var failedOptions: DecodeOptions?
     @ObservationIgnored private var decoding: Task<Void, Never>?
+    /// The same ProRAW read the other way, for film or for looking as in Photos, to go back to at once.
+    @ObservationIgnored private var otherReading: (options: DecodeOptions, photo: DecodedPhoto)?
 
     @ObservationIgnored private var rendering: Task<Void, Never>?
     @ObservationIgnored private var needsRender = false
@@ -189,6 +191,7 @@ import Observation
         visit += 1
         (isReadOnly, isDirty, isDragging, drafts) = (false, false, false, false)
         (original, stamp) = (nil, nil)
+        otherReading = nil
         hiddenSections = []
         viewport.showAll()
         peek = nil
@@ -205,6 +208,9 @@ import Observation
             document = saved
             history = EditHistory(saved.settings)
             bringBackHistory(of: saved.settings)
+            if saved.settings.film.isOn, FilmCatalog.shared.film(for: saved.settings.film) == nil {
+                notice = "This photo is on a film this version of Retușor doesn't have, so it's shown without it. The choice is kept."
+            }
         case .newerFormat:
             isReadOnly = true
             notice = "This photo was edited with a newer version of Retușor, so it's shown without those edits and can't be changed."
@@ -346,10 +352,13 @@ import Observation
     public func resetAll() { change { $0 = EditSettings() } }
     public func reset(_ section: EditSection) { change { section.reset(&$0) } }
 
-    /// Whether bright light may be brighter than white.
-    public var isHDR: Bool { photo?.source.isHDR(value(\.hdr)) ?? false }
-    /// The same for what the canvas shows, which may be the original, or without Light.
-    public var isShownInHDR: Bool { photo?.source.isHDR(showsOriginal || hiddenSections.contains(.light) ? nil : value(\.hdr)) ?? false }
+    /// Whether bright light may be brighter than white. On film it may not: paper has a white of its own.
+    public var isHDR: Bool { !isOnFilm && photo?.source.isHDR(value(\.hdr)) ?? false }
+    /// The same for what the canvas shows, which may be the original, or without Light or Film.
+    public var isShownInHDR: Bool {
+        guard showsOriginal || hiddenSections.contains(.film) || !isOnFilm else { return false }
+        return photo?.source.isHDR(showsOriginal || hiddenSections.contains(.light) ? nil : value(\.hdr)) ?? false
+    }
 
     public func setHDR(_ isOn: Bool) {
         guard let source = photo?.source else { return }
@@ -391,9 +400,11 @@ import Observation
 
     // MARK: Decoding
 
-    private var decodeOptions: DecodeOptions {
+    private var decodeOptions: DecodeOptions { decodeOptions(showing: shownSettings) }
+
+    private func decodeOptions(showing shown: EditSettings) -> DecodeOptions {
         // Film has a curve of its own, and is exposed by the light that was there.
-        let isOnFilm = FilmCatalog.shared.film(for: settings.film) != nil && photo?.format ?? .proRAW == .proRAW
+        let isOnFilm = FilmCatalog.shared.film(for: shown.film) != nil && photo?.format ?? .proRAW == .proRAW
         return DecodeOptions(decoderVersion: document.decoder, lensProfile: settings.optics.lensProfile, localToneMap: !isOnFilm,
                       // Other RAW files have all of their light anyway.
                       hdr: settings.hdr == true && !isOnFilm && photo?.format ?? .proRAW == .proRAW)
@@ -409,9 +420,10 @@ import Observation
             let options = decodeOptions
             guard ticket == self.ticket, options != decodedWith else { return }
             do {
-                let photo = try await decoder.decode(url, options: options)
+                let reading = try await reading(options, of: url)
                 guard ticket == self.ticket else { return }
-                take(photo, decodedWith: options)
+                if let photo, photo.format == .proRAW { otherReading = (decodedWith, photo) }
+                take(reading, decodedWith: options)
                 settingsVersion += 1
                 refresh()
             } catch {
@@ -420,6 +432,11 @@ import Observation
                 notice = Self.words(error)
             }
         }
+    }
+
+    private func reading(_ options: DecodeOptions, of url: URL) async throws -> DecodedPhoto {
+        if let otherReading, otherReading.options == options { return otherReading.photo }
+        return try await decoder.decode(url, options: options)
     }
 
     /// Gets Apple's newer RAW decoder and shows the photo with it. Only ever called from a button.
@@ -574,12 +591,15 @@ import Observation
 
     /// Writes the photo with all of its edits, hidden sections included.
     public func export(_ options: ExportOptions, to destination: URL, replacing: Bool) async throws {
-        guard let photo else { return }
+        guard var photo else { return }
         guard exportProgress == nil else { throw ExportError.busy }
         guard !isOriginal(destination) else { throw ExportError.isOriginal }
         exportProgress = 0
         defer { exportProgress = nil }
-        try await exporter.export(photo, settings: settings, options: options, to: destination, replacing: replacing, seed: document.seed) { progress in
+        let settings = settings, seed = document.seed, needed = decodeOptions(showing: settings)
+        // What's on screen may be without the film.
+        if photo.format == .proRAW, needed != decodedWith, let url { photo = try await reading(needed, of: url) }
+        try await exporter.export(photo, settings: settings, options: options, to: destination, replacing: replacing, seed: seed) { progress in
             Task { @MainActor in
                 if let shown = self.exportProgress { self.exportProgress = max(shown, progress) }
             }

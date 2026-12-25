@@ -1,0 +1,179 @@
+import CoreGraphics
+import Decode
+import Edits
+import Engine
+import Export
+import Film
+import Foundation
+import Library
+import TestSupport
+import Testing
+import UniformTypeIdentifiers
+@testable import Editor
+
+@MainActor @Suite struct FilmModelTests {
+    private static let renderer = try! Renderer(device: TestGPU.device)
+    private nonisolated static let proRAW = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../../../Samples/iphone12pro-proraw.dng").standardizedFileURL
+    private nonisolated static var hasProRAW: Bool { FileManager.default.fileExists(atPath: proRAW.path(percentEncoded: false)) }
+    private let folder: URL
+    private let model: EditorModel
+
+    init() throws {
+        folder = try FixtureFiles.folder()
+        model = EditorModel(renderer: Self.renderer, decoder: PhotoDecoder(device: TestGPU.device), store: EditStore(appData: folder.appending(path: "App")),
+                            exporter: PhotoExporter(renderer: Self.renderer, device: TestGPU.device), folders: FolderAccess(storage: folder.appending(path: "folders.plist")))
+        model.canvasSize = PixelSize(width: 640, height: 400)
+    }
+
+    private func open(_ name: String = "a.png") async throws -> URL {
+        let url = folder.appending(path: name)
+        try FixtureFiles.flat(at: url, type: .png, size: PixelSize(width: 600, height: 400), color: CGColor(colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!, components: [0.6, 0.4, 0.3, 1])!, space: CGColorSpace.sRGB)
+        await model.open(url, as: .file(url))
+        return url
+    }
+
+    @Test func choosingAFilmTurnsItOn() async throws {
+        _ = try await open()
+        model.choose(film: "kodak-gold-200")
+        #expect(model.settings.film.isOn && model.settings.film.film == "kodak-gold-200" && model.canUndo)
+        model.undo()
+        #expect(model.settings.isIdentity && !model.canUndo)
+    }
+
+    @Test func aPaperThatDoesNotFitIsDropped() async throws {
+        _ = try await open()
+        model.choose(film: "kodak-portra-400")
+        #expect(model.papers.count == 6)
+        model.change { $0.film.paper = "fuji-crystal-archive-dpii" }
+        model.choose(film: "kodak-gold-200")
+        #expect(model.settings.film.paper == "fuji-crystal-archive-dpii")
+        model.choose(film: "fuji-velvia-50")
+        #expect(model.settings.film.paper == nil && model.papers.map(\.id) == ["kodak-ektachrome-radiance-iii"])
+    }
+
+    @Test func theBaseFollowsTheFormat() async throws {
+        _ = try await open()
+        model.choose(format: .sheet)
+        #expect(model.settings.film.format == .sheet && model.settings.halation.baseThickness == 190)
+        model.change { $0.halation.baseThickness = 130 }
+        model.choose(format: .small)
+        #expect(model.settings.halation.baseThickness == 130)
+    }
+
+    @Test func aModeledPushIsSaidToBe() async throws {
+        _ = try await open()
+        model.choose(film: "kodak-gold-200")
+        #expect(model.filmNote == nil)
+        model.change { $0.film.push = 1 }
+        #expect(model.filmNote == "Nobody measured this film pushed or pulled, so its look is worked out from films that were.")
+        model.choose(film: "kodak-portra-800")
+        #expect(model.filmNote == nil)
+    }
+
+    @Test func anUnknownFilmShowsANoticeAndIsKept() async throws {
+        let url = try await open()
+        model.change { $0.film.isOn = true; $0.film.film = "agfa-optima" }
+        await model.flush()
+        await model.open(url, as: .file(url))
+        #expect(model.notice == "This photo is on a film this version of Retușor doesn't have, so it's shown without it. The choice is kept.")
+        #expect(!model.isOnFilm)
+        model.change { $0.light.exposure = 1 }
+        await model.flush()
+        #expect(try String(contentsOf: url.appendingPathExtension("retusor"), encoding: .utf8).contains("agfa-optima"))
+    }
+
+    @Test func thereIsNoHDRWithFilm() async throws {
+        let url = folder.appending(path: "hdr.heic")
+        try FixtureFiles.gainMapPhoto(at: url, type: .heic)
+        model.displayPeak = 4
+        await model.open(url, as: .file(url))
+        #expect(model.isHDR && model.isShownInHDR && !model.isOnFilm)
+        model.choose(film: "kodak-portra-400")
+        #expect(!model.isHDR && !model.isShownInHDR && model.isOnFilm)
+        await model.settle()
+        #expect(model.frame?.peak == 1)
+        // The original is shown as it was.
+        model.showsOriginal = true
+        #expect(model.isShownInHDR)
+        model.showsOriginal = false
+        model.hiddenSections = [.film]
+        #expect(model.isShownInHDR && !model.isHDR)
+        model.hiddenSections = []
+        model.setOn(.film, false)
+        #expect(model.isHDR && model.isShownInHDR)
+    }
+
+    @Test func sectionsSwitchResetAndHide() async throws {
+        _ = try await open()
+        for section in EditSection.onFilm {
+            model.setOn(section, true)
+            #expect(model.isOn(section) && model.changedSections.contains(section), "\(section)")
+            await model.settle()
+            let with = try #require(model.frame).read()
+            model.hiddenSections = [section]
+            await model.settle()
+            let without = try #require(model.frame).read()
+            // Nothing in this photo is bright enough for a halo.
+            if section != .halation { #expect(without.difference(from: with) > 0.005, "\(section)") }
+            model.hiddenSections = []
+            model.reset(section)
+            #expect(!model.isOn(section) && model.settings.isIdentity, "\(section)")
+        }
+    }
+
+    /// Compared with film, the original is what Photos shows, and not the same RAW without Apple's part of it. A file is
+    /// written with film whatever is on screen.
+    @Test(.enabled(if: hasProRAW, "Run scripts/fetch-samples.sh first.")) func theOriginalOfAProRAWLooksAsBefore() async throws {
+        let url = folder.appending(path: "a.dng")
+        try FileManager.default.copyItem(at: Self.proRAW, to: url)
+        await model.open(url, as: .file(url))
+        await model.settle()
+        let before = try #require(model.frame).read()
+        model.choose(film: "kodak-portra-400")
+        await model.settle()
+        #expect(model.photo?.source.encoding == .sceneNeutral)
+        let onFilm = try #require(model.frame).read()
+        model.showsOriginal = true
+        await model.settle()
+        #expect(try #require(model.frame).read().difference(from: before) == 0)
+        model.showsOriginal = false
+        await model.settle()
+        #expect(try #require(model.frame).read().difference(from: onFilm) == 0)
+
+        model.hiddenSections = [.film]
+        await model.settle()
+        #expect(model.photo?.source.encoding == .sceneApple)
+        let result = folder.appending(path: "result.png"), options = ExportOptions(format: .png, longSide: onFilm.size.longSide, profile: .displayP3)
+        try await model.export(options, to: result, replacing: false)
+        let file = try await Self.renderer.whole(PhotoDecoder(device: TestGPU.device).decode(result).source, EditSettings())
+        func mean(_ picture: PixelBuffer) -> Float { picture.values.reduce(0) { $0 + $1.y } / Float(picture.values.count) }
+        #expect(abs(mean(file) / mean(onFilm) - 1) < 0.02 && abs(mean(before) / mean(onFilm) - 1) > 0.1, "\(mean(file)) \(mean(onFilm)) \(mean(before))")
+    }
+
+    @Test func thumbnailsFollowTheSliders() async throws {
+        _ = try await open()
+        await model.settle()
+        let thumbnails = FilmThumbnails(delay: .milliseconds(1))
+        thumbnails.update(from: model)
+        await thumbnails.settle()
+        let first = try #require(thumbnails["kodak-portra-400"])
+        #expect(FilmCatalog.shared.films.allSatisfy { thumbnails[$0.id] != nil } && max(first.width, first.height) == FilmThumbnails.side)
+        let drawn = thumbnails.drawn
+        // Nothing they show has changed.
+        model.choose(film: "kodak-gold-200")
+        model.change { $0.grain.isOn = true; $0.halation.isOn = true; $0.film.film = "fuji-velvia-50" }
+        thumbnails.update(from: model)
+        await thumbnails.settle()
+        #expect(thumbnails.drawn == drawn)
+        model.change { $0.light.exposure = -1 }
+        thumbnails.update(from: model)
+        await thumbnails.settle()
+        #expect(thumbnails.drawn == drawn + 20 && thumbnails["kodak-portra-400"] !== first)
+        // Closed before it began.
+        model.change { $0.light.exposure = 1 }
+        thumbnails.update(from: model)
+        thumbnails.stop()
+        await thumbnails.settle()
+        #expect(thumbnails.drawn == drawn + 20)
+    }
+}

@@ -55,22 +55,21 @@ import Testing
     }
 
     /// No place of the slider turns a gray ramp back or takes color away again.
-    @Test func separationNeverFolds() {
+    @Test(arguments: FilmCatalog.shared.films.filter { $0.group != .bw }.map(\.id)) func separationNeverFolds(id: String) throws {
+        let film = try #require(FilmCatalog.shared.film(id))
         let reference = FilmReference.shared.patches[..<18].map { SIMD3($0[0], $0[1], $0[2]) }
-        for film in FilmCatalog.shared.films where film.group != .bw {
-            for push in [0.0, 2] {
-                var before = 0.0
-                for separation in [0.0, 25, 50, 75, 100] {
-                    let picture = PaperPicture(film.id, paper: film.group == .slide ? nil : "kodak-endura-premier") { $0.separation = separation; $0.push = push }
-                    // Lightness as the eye sees it. The curves in the datasheets have small waves in the deepest shadows.
-                    let ramp = stride(from: -8.0, through: 4, by: 0.25).map { Lab(rec2020: picture.color(gray: 0.18 * pow(2, $0))).l }
-                    let fall = zip(ramp, ramp.dropFirst()).map { $0 - $1 }.max()!
-                    #expect(fall < 0.5, "\(film.id) \(separation) \(push): \(fall)")
-                    guard push == 0 else { continue }
-                    let chroma = reference.reduce(0) { let lab = Lab(rec2020: picture.color(density: picture.density(xyz: $1))); return $0 + hypot(lab.a, lab.b) / 18 }
-                    #expect(chroma > before, "\(film.id) \(separation): \(chroma) after \(before)")
-                    before = chroma
-                }
+        for push in [0.0, 2] {
+            var before = 0.0
+            for separation in [0.0, 25, 50, 75, 100] {
+                let picture = PaperPicture(film.id, paper: film.group == .slide ? nil : "kodak-endura-premier") { $0.separation = separation; $0.push = push }
+                // Lightness as the eye sees it. The curves in the datasheets have small waves in the deepest shadows.
+                let ramp = stride(from: -8.0, through: 4, by: 0.25).map { Lab(rec2020: picture.color(gray: 0.18 * pow(2, $0))).l }
+                let fall = zip(ramp, ramp.dropFirst()).map { $0 - $1 }.max()!
+                #expect(fall < 0.5, "\(film.id) \(separation) \(push): \(fall)")
+                guard push == 0 else { continue }
+                let chroma = reference.reduce(0) { let lab = Lab(rec2020: picture.color(density: picture.density(xyz: $1))); return $0 + hypot(lab.a, lab.b) / 18 }
+                #expect(chroma > before, "\(film.id) \(separation): \(chroma) after \(before)")
+                before = chroma
             }
         }
     }
