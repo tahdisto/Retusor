@@ -27,8 +27,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let window = event.window, window.isMainWindow, window.attachedSheet == nil, !(window.firstResponder is NSText),
                   let key = CanvasKey(event) else { return event }
             if event.isARepeat, key != .hand { return nil }
-            // After a number was typed nobody has the keyboard, and the space bar is the canvas's own.
-            if key == .hand, window.firstResponder === window { window.makeFirstResponder(AppState.shared.canvas) }
+            // The space bar also presses a button that has the keyboard.
+            if key == .hand, event.type == .keyDown, window.firstResponder !== window, !(window.firstResponder is CanvasView) { return event }
             return AppState.shared.press(key, isDown: event.type == .keyDown) ? nil : event
         }
     }
@@ -36,6 +36,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidResignActive(_ notification: Notification) {
         // Its key-up goes to another app.
         AppState.shared.model.showsOriginal = false
+        AppState.shared.isHandHeld = false
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
@@ -45,6 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        AppState.shared.finishTyping()
         Task { sender.reply(toApplicationShouldTerminate: await mayQuit()) }
         return .terminateLater
     }

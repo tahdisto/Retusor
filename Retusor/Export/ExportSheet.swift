@@ -66,7 +66,7 @@ struct ExportSheet: View {
                 Button("Export…") { write() }
                     .keyboardShortcut(.defaultAction)
                     .buttonStyle(.glassProminent)
-                    .disabled(writing != nil)
+                    .disabled(writing != nil || model.exportProgress != nil)
             }
             .buttonStyle(.glass)
             .buttonBorderShape(.capsule)
@@ -79,13 +79,15 @@ struct ExportSheet: View {
 
     private func write() {
         problem = nil
+        let visit = model.visit
         writing = Task {
             defer { writing = nil }
             guard let destination = await state.askWhereToExport() else { return }
             do {
                 // The system has already asked about replacing a file.
                 try await model.export(state.exportOptions, to: destination, replacing: true)
-                state.exports = false
+                // The sheet may be another photo's by now.
+                if visit == model.visit { state.exports = false }
             } catch is CancellationError {
                 // Back to the choices, with nothing written.
             } catch {

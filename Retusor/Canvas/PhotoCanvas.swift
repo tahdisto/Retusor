@@ -11,7 +11,7 @@ struct PhotoCanvas: View {
         GeometryReader { room in
             // Read here, so that SwiftUI updates the canvas when any of it changes.
             Canvas(state: state, model: model, frame: model.frame, viewport: model.viewport,
-                   hasPreview: model.preview != nil && model.frame == nil, picksWhite: state.picksWhite, cropFrame: state.tab == .crop ? state.crop.frame : nil,
+                   hasPreview: model.preview != nil && model.frame == nil, picksWhite: state.picksWhite, isHandHeld: state.isHandHeld, cropFrame: state.tab == .crop ? state.crop.frame : nil,
                    drawsGuides: state.crop.drawsGuides, isHDR: model.isHDR, covered: covered(room.safeAreaInsets))
                 .ignoresSafeArea()
         }
@@ -32,6 +32,7 @@ struct PhotoCanvas: View {
         let viewport: Viewport
         let hasPreview: Bool
         let picksWhite: Bool
+        let isHandHeld: Bool
         let cropFrame: CGRect?
         let drawsGuides: Bool
         let isHDR: Bool
@@ -43,6 +44,7 @@ struct PhotoCanvas: View {
             view.covered = covered
             view.cropFrame = cropFrame
             view.tool = drawsGuides || picksWhite
+            view.isHandHeld = isHandHeld
             view.isHDR = isHDR
             view.needsDisplay = true
         }

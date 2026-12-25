@@ -185,5 +185,9 @@ import Testing
         tool.choose(.original)
         tool.choose(.free)
         #expect(tool.frame.map { abs($0.width / $0.height - 1.5) < 0.01 } == true)
+        // With nothing but a tilt, the crop goes on following the angle.
+        model.change { $0.geometry = GeometrySettings(); $0.geometry.angle = 5 }
+        tool.choose(.free)
+        #expect(geometry.crop == nil)
     }
 }

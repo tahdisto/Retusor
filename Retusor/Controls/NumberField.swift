@@ -3,59 +3,67 @@ import Carbon.HIToolbox
 import Editor
 import SwiftUI
 
-/// A number beside its slider. What's typed counts once it's finished, by Return or by leaving the field; Esc takes it back.
-/// Up and Down nudge it, with Shift by ten times as much.
+/// A number beside its slider. What's typed counts once it's finished, by Return or by leaving the field: half of it would
+/// already change the photo. Esc takes it back. Up and Down nudge it, with Shift by ten times as much.
 struct NumberField: View {
     let title: String
     let value: Double
     let decimals: Int
     /// For Up and Down.
     let step: Double
+    /// Changes when another photo is opened: what was being typed isn't for that one.
+    let visit: Int
     let set: (Double) -> Void
-    @State private var text = ""
+    /// Nil while nothing has been typed.
+    @State private var typed: String?
     @State private var keys = FieldKeys()
     @FocusState private var isFocused: Bool
 
-    private var shown: String { value.formatted(.number.precision(.fractionLength(0...decimals)).grouping(.never)) }
-
     var body: some View {
         // As they are now: the value may have changed together with another one.
-        let _ = keys.nudge = { amount in set((typed ?? value) + amount * step) }
+        let _ = keys.nudge = { amount in
+            let start = typed.flatMap(number) ?? value
+            typed = nil
+            set(start + amount * step)
+        }
         let _ = keys.cancel = {
-            text = shown
+            typed = nil
             isFocused = false
         }
-        TextField(title, text: $text)
+        TextField(title, text: Binding(get: { typed ?? shown }, set: { if $0 != typed ?? shown { typed = $0 } }))
             .labelsHidden()
             .textFieldStyle(.plain)
             .multilineTextAlignment(.trailing)
             .monospacedDigit()
             .focused($isFocused)
-            .onChange(of: shown, initial: true) { text = shown }
-            .onChange(of: isFocused) { _, isEditing in
-                if isEditing {
-                    keys.listen()
-                } else {
-                    keys.stopListening()
-                    finish()
-                }
-            }
+            .onChange(of: isFocused) { _, isEditing in if isEditing { keys.listen() } else { keys.stopListening() } }
+            .onChange(of: visit) { typed = nil }
             .onDisappear { keys.stopListening() }
+            // Right away, before whatever ended the typing goes on: opening another photo, exporting or quitting.
+            .onReceive(NotificationCenter.default.publisher(for: NSControl.textDidEndEditingNotification)) { _ in take() }
             // Done typing: the canvas's keys work again.
-            .onSubmit { isFocused = false }
+            .onSubmit {
+                take()
+                isFocused = false
+            }
             .accessibilityLabel(title)
     }
 
-    /// With no more decimals than are shown. Nil while it's the value's own text, which may leave some out.
-    private var typed: Double? {
+    /// Rounded first, or what's a little under zero would be shown with a minus.
+    private var shown: String { (rounded(value) + 0).formatted(.number.precision(.fractionLength(0...decimals)).grouping(.never)) }
+
+    private func rounded(_ value: Double) -> Double {
         let places = pow(10, Double(decimals))
-        return text == shown ? nil : TypedNumber.value(of: text, isWhole: decimals == 0).map { ($0 * places).rounded() / places }
+        return (value * places).rounded() / places
     }
 
-    private func finish() {
-        if let typed { set(typed) }
-        // Also when it wasn't a number, or was out of range.
-        text = shown
+    /// With no more decimals than are shown.
+    private func number(_ text: String) -> Double? { TypedNumber.value(of: text, isWhole: decimals == 0).map(rounded) }
+
+    private func take() {
+        guard let text = typed else { return }
+        typed = nil
+        if let number = number(text) { set(number) }
     }
 }
 

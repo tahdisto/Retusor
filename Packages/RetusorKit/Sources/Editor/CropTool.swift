@@ -1,6 +1,5 @@
 import CoreGraphics
 import Edits
-import Foundation
 import Observation
 
 /// What the Crop tab does to the photo. Places are on the canvas, in the screen's own pixels.
@@ -18,7 +17,7 @@ import Observation
     public var isDragging: Bool { press != nil }
 
     @ObservationIgnored private let model: EditorModel
-    @ObservationIgnored private var before: (photo: URL?, geometry: GeometrySettings) = (nil, GeometrySettings())
+    @ObservationIgnored private var before = (visit: 0, geometry: GeometrySettings())
     private var press: (handle: CropHandle, start: CGPoint, crop: CGRect, setting: CGRect?)?
 
     public init(model: EditorModel) { self.model = model }
@@ -28,7 +27,7 @@ import Observation
     public func open() {
         guard !isOpen, model.phase == .ready else { return }
         isOpen = true
-        before = (model.url, model.settings.geometry)
+        before = (model.visit, model.settings.geometry)
         model.showsWholeFrame = true
     }
 
@@ -45,7 +44,7 @@ import Observation
         let before = before
         close()
         // Another photo may have come meanwhile.
-        if before.photo == model.url { model.change { $0.geometry = before.geometry } }
+        if before.visit == model.visit { model.change { $0.geometry = before.geometry } }
     }
 
     // MARK: On the canvas
@@ -134,7 +133,7 @@ import Observation
         guard let transform = model.geometry else { return }
         model.change { settings in
             // Free starts from the crop that's there, which a ratio alone doesn't save.
-            if aspect == .free, settings.geometry.crop == nil, transform.crop.width < Double(transform.frame.width) - 1 || transform.crop.height < Double(transform.frame.height) - 1 {
+            if aspect == .free, settings.geometry.crop == nil, case .ratio = settings.geometry.aspect {
                 settings.geometry.setCrop(transform.crop, frame: transform.frame)
             }
             settings.geometry.aspect = aspect

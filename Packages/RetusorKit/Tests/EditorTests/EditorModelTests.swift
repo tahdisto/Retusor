@@ -389,7 +389,8 @@ import UniformTypeIdentifiers
         let opening = Task { await model.open(b, as: .file(b)) }
         var last = 1.0
         while model.url == a {
-            if last < 100 { last += 1; model.change { $0.light.contrast = last } }
+            model.change { $0.light.contrast += 1 }
+            if model.url == a { last = model.settings.light.contrast }
             await Task.yield()
         }
         await opening.value
@@ -434,7 +435,7 @@ import UniformTypeIdentifiers
 
     // MARK: Steps back
 
-    @Test func undoWaitsForTheDragToEnd() async throws {
+    @Test func undoInTheMiddleOfADragLeavesOneStep() async throws {
         let url = try photo("a.png")
         await model.open(url, as: .file(url))
         model.change { $0.light.exposure = 1 }
@@ -446,6 +447,8 @@ import UniformTypeIdentifiers
         #expect(model.settings.light.contrast == 20)
         model.undo()
         #expect(model.settings.light.contrast == 0 && model.settings.light.exposure == 1)
+        model.undo()
+        #expect(model.settings.isIdentity && !model.canUndo)
     }
 
     @Test func aDragDoesNotCarryOverToTheNextPhoto() async throws {
@@ -468,6 +471,11 @@ import UniformTypeIdentifiers
         model.hiddenSections = [.light, .effects]
         model.reset(.light)
         #expect(model.hiddenSections == [.effects])
+        // Also when its last change is taken back in another way.
+        model.undo()
+        model.hiddenSections = [.light, .effects]
+        model.change { $0.effects.clarity = 0 }
+        #expect(model.hiddenSections == [.light])
         model.resetAll()
         #expect(model.hiddenSections.isEmpty)
     }

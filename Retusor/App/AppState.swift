@@ -39,9 +39,9 @@ enum PanelTab: String, CaseIterable, Identifiable {
     private(set) var isCopying = false
     /// Goes up with every photo asked for, so that a slow copy knows it's no longer wanted.
     @ObservationIgnored private var request = 0
-    /// Takes the space bar after a number was typed, when nothing else has the keyboard.
-    @ObservationIgnored weak var canvas: NSView?
-    var exports = false
+    /// The space bar is down: a drag moves the photo, whatever tool is active.
+    var isHandHeld = false
+    var exports = false { didSet { if exports, !oldValue { finishTyping() } } }
     /// As they were for the last file, also after the app was closed.
     var exportOptions = AppState.savedExportOptions {
         didSet { UserDefaults.standard.set(try? JSONEncoder().encode(exportOptions), forKey: Self.exportOptionsKey) }
@@ -85,6 +85,7 @@ enum PanelTab: String, CaseIterable, Identifiable {
     }
 
     func open(_ url: URL) {
+        finishTyping()
         request += 1
         isCopying = false
         Task {
@@ -98,6 +99,7 @@ enum PanelTab: String, CaseIterable, Identifiable {
 
     /// `item` is what the system's photo picker handed over.
     func open(_ item: PickedPhoto) {
+        finishTyping()
         request += 1
         let request = request
         isCopying = true
@@ -116,6 +118,9 @@ enum PanelTab: String, CaseIterable, Identifiable {
             }
         }
     }
+
+    /// A number that's being typed is for the photo that's open now.
+    func finishTyping() { NSApp.mainWindow?.makeFirstResponder(nil) }
 
     private func leaveTools() {
         tab = .edit
@@ -184,7 +189,7 @@ enum PanelTab: String, CaseIterable, Identifiable {
                 }
             }
         case .hand:
-            return false
+            isHandHeld = isDown
         }
         return true
     }

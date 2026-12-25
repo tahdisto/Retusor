@@ -30,7 +30,7 @@ final class CanvasView: NSView, CALayerDelegate {
     /// HDR appears, and nothing tells when.
     private var headroomWatch: Timer?
     private var isToolPressed = false
-    private var isHandHeld = false { didSet { window?.invalidateCursorRects(for: self) } }
+    var isHandHeld = false { didSet { if isHandHeld != oldValue { window?.invalidateCursorRects(for: self) } } }
 
     init(state: AppState, model: EditorModel) {
         self.state = state
@@ -88,7 +88,6 @@ final class CanvasView: NSView, CALayerDelegate {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         window?.makeFirstResponder(self)
-        state.canvas = self
         resized()
         followHeadroom()
     }
@@ -241,14 +240,6 @@ final class CanvasView: NSView, CALayerDelegate {
     override func mouseUp(with event: NSEvent) {
         if isToolPressed { state.crop.release() }
         isToolPressed = false
-    }
-
-    override func keyDown(with event: NSEvent) {
-        if CanvasKey(event) == .hand { isHandHeld = true } else { super.keyDown(with: event) }
-    }
-
-    override func keyUp(with event: NSEvent) {
-        if CanvasKey(event) == .hand { isHandHeld = false } else { super.keyUp(with: event) }
     }
 
     override func resetCursorRects() {

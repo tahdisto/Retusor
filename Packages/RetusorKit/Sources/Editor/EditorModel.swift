@@ -30,6 +30,8 @@ import Observation
     /// 0…1 while a file is being written.
     public private(set) var exportProgress: Double?
     public private(set) var url: URL?
+    /// Goes up with every photo that's opened.
+    public private(set) var visit = 0
     /// Not from the Photos library, whose photos are opened from a copy.
     public var isFromFile: Bool { if case .file = id { true } else { false } }
 
@@ -91,6 +93,8 @@ import Observation
     @ObservationIgnored private var isDragging = false
     /// A control is still held from the photo before this one.
     @ObservationIgnored private var isDragLeftOver = false
+    /// Another photo has been asked for, and this one's edits are being written.
+    @ObservationIgnored private var isLeaving = false
     /// Half as many pixels until the drag ends, once a full frame has taken too long.
     @ObservationIgnored private var drafts = false
     /// Goes up when the picture changes, but not when it's only moved.
@@ -122,6 +126,8 @@ import Observation
     public func open(_ url: URL, as id: PhotoID) async {
         ticket += 1
         let ticket = ticket
+        // Or a slider that's still moving would hold the next photo up.
+        isLeaving = true
         await flush()
         guard ticket == self.ticket else { return }
         // Edits that couldn't be saved are worth more than what there is to say about the next photo.
@@ -170,6 +176,8 @@ import Observation
         document = EditDocument()
         (photo, preview, frame, histogram, notice, saveLocation, url, id) = (nil, nil, nil, nil, nil, nil, nil, nil)
         isDragLeftOver = isDragLeftOver || isDragging
+        isLeaving = false
+        visit += 1
         (isReadOnly, isDirty, isDragging, drafts) = (false, false, false, false)
         (original, stamp) = (nil, nil)
         hiddenSections = []
@@ -268,13 +276,14 @@ import Observation
     // MARK: Changing
 
     public func change(_ body: (inout EditSettings) -> Void) {
-        guard phase == .ready, !isReadOnly, !isDragLeftOver else { return }
+        guard phase == .ready, !isReadOnly, !isDragLeftOver, !isLeaving else { return }
         var settings = settings
         body(&settings)
         settings = settings.normalized()
         guard settings != self.settings else { return }
         history.update(settings)
         edited()
+        showWhatIsUnchanged()
     }
 
     /// Everything until `endDrag` is undone in one step.
@@ -292,26 +301,32 @@ import Observation
         isDragging = false
         slowFrames = 0
         history.end()
+        showWhatIsUnchanged()
         if drafts {
             drafts = false
             refresh()
         }
     }
 
-    /// Not in the middle of a drag, whose one step isn't finished.
-    public func undo() { if canUndo, !isDragging, history.undo() { edited() } }
-    public func redo() { if canRedo, !isDragging, history.redo() { edited() } }
+    public func undo() { step { $0.undo() } }
+    public func redo() { step { $0.redo() } }
 
-    public func resetAll() {
-        hiddenSections = []
-        change { $0 = EditSettings() }
+    private func step(_ body: (inout EditHistory) -> Bool) {
+        guard phase == .ready, !isReadOnly, !isLeaving, body(&history) else { return }
+        // What's left of a drag is one step too.
+        if isDragging { history.begin() }
+        edited()
+        showWhatIsUnchanged()
     }
 
-    /// Shows it too: with nothing in it, there'd be no eye to open again.
-    public func reset(_ section: EditSection) {
-        hiddenSections.remove(section)
-        change { section.reset(&$0) }
+    /// There's no eye to open again for a section with nothing in it.
+    private func showWhatIsUnchanged() {
+        guard !hiddenSections.isEmpty, !isDragging else { return }
+        hiddenSections.formIntersection(changedSections)
     }
+
+    public func resetAll() { change { $0 = EditSettings() } }
+    public func reset(_ section: EditSection) { change { section.reset(&$0) } }
 
     /// Whether bright light may be brighter than white.
     public var isHDR: Bool { photo?.source.isHDR(value(\.hdr)) ?? false }
@@ -359,10 +374,12 @@ import Observation
     /// For a choice the RAW decoder makes. The photo stays on screen as it is until it's done.
     private func decodeAgain() {
         guard let url else { return }
-        let ticket = ticket, options = decodeOptions, previous = decoding
+        let ticket = ticket, previous = decoding
         decoding = Task {
             await previous?.value
-            guard ticket == self.ticket, options == decodeOptions, options != decodedWith else { return }
+            // Asked for now, as the one before may have settled on another decoder.
+            let options = decodeOptions
+            guard ticket == self.ticket, options != decodedWith else { return }
             do {
                 let photo = try await decoder.decode(url, options: options)
                 guard ticket == self.ticket else { return }
