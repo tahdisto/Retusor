@@ -49,6 +49,44 @@ static float4 bicubic(texture2d<float> source, float2 point) {
     return clamp(sum, low, high);
 }
 
+/// The same curve stretched over all the pixels that go into this one, read from a halving that's still well larger: the
+/// halvings themselves are soft and yet let patterns through. It keeps the detail the screen can show, and what's finer
+/// leaves no pattern of its own.
+static float4 shrunk(texture2d<float> source, float2 point, float level) {
+    uint halving = min(uint(max(0.0, level - 0.5)), source.get_num_mip_levels() - 1);
+    float stretch = min(exp2(level - halving), 2.9);
+    int2 size = int2(source.get_width(halving), source.get_height(halving));
+    point *= float2(size) / float2(source.get_width(), source.get_height());
+    // At most twelve pixels each way.
+    int2 first = int2(floor(point - 0.5 - 2 * stretch)) + 1;
+    float across[12], down[12];
+    for (int index = 0; index < 12; index++) {
+        float2 away = abs(float2(first + index) + 0.5 - point) / stretch;
+        float2 inner = 1 + away * away * (1.5 * away - 2.5), outer = 2 + away * (-4 + away * (2.5 - 0.5 * away));
+        float2 weight = select(select(float2(0), outer, away < 2), inner, away < 1);
+        across[index] = weight.x;
+        down[index] = weight.y;
+    }
+    float4 sum = 0, low = INFINITY, high = -INFINITY;
+    float total = 0;
+    for (int y = 0; y < 12; y++) {
+        if (down[y] == 0) { continue; }
+        for (int x = 0; x < 12; x++) {
+            if (across[x] == 0) { continue; }
+            float weight = across[x] * down[y];
+            float4 value = source.read(uint2(clamp(first + int2(x, y), int2(0), size - 1)), halving);
+            sum += value * weight;
+            total += weight;
+            // Only those in the middle say how bright it may be, so a lamp gets no dark ring.
+            if (across[x] > 0 && down[y] > 0) {
+                low = min(low, value);
+                high = max(high, value);
+            }
+        }
+    }
+    return clamp(sum / total, low, high);
+}
+
 /// How many times the picture is halved at this pixel: 0 where one rendered pixel covers one of the source's.
 static float levelOfDetail(float2 pixel, float2 point, constant GeometryUniforms &u) {
     float2 across = sourcePoint(pixel + float2(1, 0), u) - point, down = sourcePoint(pixel + float2(0, 1), u) - point;
@@ -59,22 +97,8 @@ static float4 sampleSource(texture2d<float> source, float2 point, float level, c
     // A smaller texture stands in for the source when it's already been made at the size it's shown.
     float2 ratio = float2(source.get_width(), source.get_height()) / u.partSize;
     float2 inside = point - u.partOrigin;
-    // Half a level sharper than it takes to have none of the detail that's too fine for the screen: with it all gone, a lot
-    // of what isn't too fine goes too.
-    level = max(0.0, level + log2(ratio.x) - 0.5);
-    if (level >= 1 && source.get_num_mip_levels() > 1) { return source.sample(smooth, inside / u.partSize, metal::level(level)); }
-    float4 sharp = bicubic(source, inside * ratio);
-    if (level <= 0.001) { return sharp; }
-    float4 soft;
-    if (source.get_num_mip_levels() > 1) {
-        soft = source.sample(smooth, inside / u.partSize, metal::level(1));
-    } else {
-        // No smaller copy to read, so the four pixels around stand in for it.
-        float2 texel = 0.5 / float2(source.get_width(), source.get_height());
-        soft = (source.sample(smooth, inside / u.partSize - texel) + source.sample(smooth, inside / u.partSize + texel)
-                + source.sample(smooth, inside / u.partSize + float2(texel.x, -texel.y)) + source.sample(smooth, inside / u.partSize + float2(-texel.x, texel.y))) / 4;
-    }
-    return mix(sharp, soft, min(level, 1.0));
+    level = max(0.0, level + log2(ratio.x));
+    return level > 0.001 ? shrunk(source, inside * ratio, level) : bicubic(source, inside * ratio);
 }
 
 kernel void geometry_color(texture2d<float> source [[texture(0)]], texture2d<float> local [[texture(1)]],

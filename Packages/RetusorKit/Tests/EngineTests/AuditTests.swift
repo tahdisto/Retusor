@@ -11,7 +11,7 @@ import Testing
 
     /// Past some tint the light would have no blue at all, and gray turned from vivid blue to green in one step.
     @Test func tintNeverTurnsTheOtherWay() async throws {
-        for (temperature, start) in [(2700.0, 10.0), (3200, 0), (5200, 0)] {
+        for (temperature, start) in [(2700.0, 10.0), (3200, 0), (5200, 0), (7000, 0), (9500, -20)] {
             let raw = TestImages.source(PixelSize(width: 8, height: 8), encoding: .sceneNeutral, asShot: WhitePoint(temperature: temperature, tint: start)) { _, _ in TestImages.gray(0.18) }
             for chosen in [2000.0, temperature] {
                 var last: Float?
@@ -22,7 +22,8 @@ import Testing
                     // Toward magenta there's ever less green.
                     if let last { #expect(pixel.y <= last + 0.004, "as shot \(temperature), \(chosen) K, tint \(tint): \(pixel)") }
                     last = pixel.y
-                    #expect(pixel.min() >= 0 && pixel.x > 0.02)
+                    // Colder than it was taken, a photo goes blue, never green.
+                    #expect(pixel.min() >= 0 && (tint <= start || pixel.y <= pixel.z + 0.004), "as shot \(temperature), \(chosen) K, tint \(tint): \(pixel)")
                 }
             }
         }
@@ -73,11 +74,22 @@ import Testing
     @Test func aPhotoFittedToTheWindowKeepsItsDetail() async throws {
         for width in [1200, 1680] {
             let scale = 600 / Double(width)
-            let photo = TestImages.source(PixelSize(width: width, height: 64)) { x, _ in TestImages.gray(0.4 + 0.2 * sin(Float(x) * Float(scale) * 0.25 * 2 * .pi)) }
+            let photo = TestImages.source(PixelSize(width: width, height: 64)) { x, _ in TestImages.gray(0.4 + 0.2 * sin(Float(x) * Float(scale) * 0.23 * 2 * .pi)) }
             let row = try await renderer.whole(photo, EditSettings(), scale: scale)
             let values = (100..<500).map { row[$0, row.size.height / 2].y }
-            // It was 0.76 and 0.73.
-            #expect((values.max()! - values.min()!) / 0.4 > 0.8, "\(width): \((values.max()! - values.min()!) / 0.4)")
+            #expect((values.max()! - values.min()!) / 0.4 > 0.9, "\(width): \((values.max()! - values.min()!) / 0.4)")
+        }
+    }
+
+    /// Fabric, roofs and leaves have detail too fine for the screen, which would show as patterns that aren't there.
+    @Test func detailTooFineForTheWindowMakesNoPattern() async throws {
+        for width in [1010, 1200, 1680, 2100] {
+            let scale = 600 / Double(width)
+            for cycles in [0.6, 0.7] {
+                let photo = TestImages.source(PixelSize(width: width, height: 64)) { x, _ in TestImages.gray(0.4 + 0.2 * sin(Float(x) * Float(scale * cycles) * 2 * .pi)) }
+                let row = try await renderer.whole(photo, EditSettings(), scale: scale), values = (100..<500).map { row[$0, row.size.height / 2].y }
+                #expect((values.max()! - values.min()!) / 0.4 < 0.33, "\(width), \(cycles): \((values.max()! - values.min()!) / 0.4)")
+            }
         }
     }
 

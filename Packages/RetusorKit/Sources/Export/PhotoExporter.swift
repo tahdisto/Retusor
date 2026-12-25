@@ -172,7 +172,8 @@ public actor PhotoExporter {
         if options.format.hasQuality { properties[kCGImageDestinationLossyCompressionQuality] = min(1, max(0, options.quality)) }
         if options.format == .tiff {
             var tiff = properties[kCGImagePropertyTIFFDictionary] as? [CFString: Any] ?? [:]
-            tiff[kCGImagePropertyTIFFCompression] = 5 // LZW
+            // None: LZW takes six times as long to save a tenth of a 16-bit photo.
+            tiff[kCGImagePropertyTIFFCompression] = 1
             properties[kCGImagePropertyTIFFDictionary] = tiff
         }
         CGImageDestinationAddImage(destination, image, properties as CFDictionary)

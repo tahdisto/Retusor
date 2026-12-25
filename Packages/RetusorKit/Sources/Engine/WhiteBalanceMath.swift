@@ -76,18 +76,15 @@ public enum WhiteBalanceMath {
         return cat16 * SIMD3(xy.x / xy.y, 1, (1 - xy.x - xy.y) / xy.y)
     }
 
-    /// The same light with no more tint than leaves some blue in it: far from the colors of glowing bodies, warm lights run
-    /// out of real ones. A fifth of the blue at no tint is about where the picture stops getting anywhere.
-    private static func real(_ white: WhitePoint) -> WhitePoint {
-        func blue(_ tint: Double) -> Double { cones(WhitePoint(temperature: white.temperature, tint: tint)).z }
-        let least = 0.2 * blue(0)
-        guard blue(white.tint) < least else { return white }
-        var some = 0.0, most = white.tint
-        for _ in 0..<30 {
-            let middle = (some + most) / 2
-            if blue(middle) < least { most = middle } else { some = middle }
-        }
-        return WhitePoint(temperature: white.temperature, tint: some)
+    /// Those of the chosen light, which always keeps some blue: far from the colors of glowing bodies, warm lights run out of
+    /// real ones, and the picture would go vivid blue and then green. Nearing the least there may be, more tint does ever
+    /// less. `from` is the light the photo was taken in.
+    private static func cones(_ white: WhitePoint, from: SIMD3<Double>) -> SIMD3<Double> {
+        let full = cones(white), plain = cones(WhitePoint(temperature: white.temperature, tint: 0)), least = min(0.2 * from.z, plain.z / 2)
+        guard least > 0, full.z < 2 * least else { return full }
+        let blue = least * (1 + exp(full.z / least - 2))
+        // On the way from no tint to this one.
+        return simd_mix(plain, full, SIMD3(repeating: (plain.z - blue) / (plain.z - full.z)))
     }
 
     /// The light the photo is balanced for as decoded.
@@ -108,7 +105,8 @@ public enum WhiteBalanceMath {
     static func matrix(_ balance: WhiteBalance, source: SourceImage) -> simd_float3x3? {
         let from = original(source)
         guard let to = chosen(balance, source), to != from else { return nil }
-        let result = conesFromRec2020.inverse * simd_double3x3(diagonal: cones(real(from)) / cones(real(to))) * conesFromRec2020
+        let taken = cones(from)
+        let result = conesFromRec2020.inverse * simd_double3x3(diagonal: taken / cones(to, from: taken)) * conesFromRec2020
         // Gray stays as bright as it was.
         let brightness = simd_dot(result * SIMD3(1, 1, 1), SIMD3(0.262700, 0.677998, 0.059302))
         let columns = [result.columns.0, result.columns.1, result.columns.2].map { SIMD3<Float>($0 / brightness) }
