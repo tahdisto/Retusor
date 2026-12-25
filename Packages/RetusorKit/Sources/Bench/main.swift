@@ -1,1 +1,127 @@
-print("retusor-bench: nothing to measure yet")
+import CoreImage
+import Decode
+import Editor
+import Edits
+import Engine
+import Export
+import Foundation
+import TestSupport
+
+// Measures what the spec sets targets for, and exits with 1 if one is missed. Run it on its own, in release:
+// swift run --package-path Packages/RetusorKit -c release retusor-bench [name filter]
+
+let filter = CommandLine.arguments.dropFirst().first
+var missed = 0
+
+@MainActor func milliseconds(_ body: @MainActor () async throws -> Void) async rethrows -> Double {
+    let start = ContinuousClock.now
+    try await body()
+    return (ContinuousClock.now - start) / .milliseconds(1)
+}
+
+/// The 95th percentile has to be within `target`, in milliseconds. The first runs, which fill the caches, don't count.
+@MainActor func measure(_ name: String, target: Double, runs: Int, warmUp: Int = 1, _ body: @MainActor (Int) async throws -> Void) async throws {
+    if let filter, !name.localizedCaseInsensitiveContains(filter) { return }
+    for run in 0..<warmUp { try await body(run) }
+    var times: [Double] = []
+    for run in 0..<runs { times.append(try await milliseconds { try await body(warmUp + run) }) }
+    times.sort()
+    let p95 = times[min(times.count - 1, Int((Double(times.count) * 0.95).rounded(.up)) - 1)], isMet = p95 <= target
+    if !isMet { missed += 1 }
+    print(name.padding(toLength: 46, withPad: " ", startingAt: 0), String(format: "median %8.2f   p95 %8.2f   target %6.0f   %@", times[times.count / 2], p95, target, isMet ? "ok" : "MISSED"))
+}
+
+/// Something like a photo: soft areas, edges of every size, a little noise, and a lamp.
+func photo(_ size: PixelSize, lamp: Float) -> [Float16] {
+    [Float16](unsafeUninitializedCapacity: size.width * size.height * 4) { buffer, used in
+        nonisolated(unsafe) let pixels = buffer.baseAddress!
+        DispatchQueue.concurrentPerform(iterations: size.height) { y in
+            for x in 0..<size.width {
+                let u = Float(x) / Float(size.width), v = Float(y) / Float(size.height), soft = 0.35 + 0.3 * sin(u * 7) * cos(v * 5)
+                let blocks: Float = (x / 97 + y / 61) % 5 == 0 ? 0.25 : 0, fine = 0.05 * sin(Float(x) * 0.9) * sin(Float(y) * 0.7)
+                var light = max(0.002, soft * (soft + blocks + fine) + (TestImages.noise(x, y) - 0.5) * 0.012)
+                if (u - 0.7) * (u - 0.7) + (v - 0.3) * (v - 0.3) < 0.004 { light = lamp }
+                let at = (y * size.width + x) * 4
+                pixels[at] = Float16(light * (0.8 + 0.4 * u))
+                pixels[at + 1] = Float16(light)
+                pixels[at + 2] = Float16(light * (1.2 - 0.5 * v))
+                pixels[at + 3] = 1
+            }
+        }
+        used = size.width * size.height * 4
+    }
+}
+
+func heic(_ size: PixelSize, at url: URL) throws {
+    let linear = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3)!, context = CIContext(options: [.workingFormat: CIFormat.RGBAh, .workingColorSpace: linear])
+    func image(lamp: Float) -> CIImage {
+        CIImage(bitmapData: photo(size, lamp: lamp).withUnsafeBytes { Data($0) }, bytesPerRow: size.width * 8, size: size.cgSize, format: .RGBAh, colorSpace: linear)
+    }
+    try context.writeHEIFRepresentation(of: image(lamp: 1), to: url, format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.displayP3)!, options: [.hdrImage: image(lamp: 4)])
+}
+
+/// Every group at work.
+var everything = EditSettings()
+everything.light.contrast = 20
+everything.light.highlights = -40
+everything.light.shadows = 30
+everything.color.whiteBalance = .relative(temperature: 10, tint: 5)
+everything.color.vibrance = 20
+everything.mixer.saturation[4] = 20
+everything.curve.lights = 10
+everything.grading.shadows.hue = 220
+everything.grading.shadows.saturation = 20
+everything.effects.texture = 20
+everything.effects.clarity = 15
+everything.effects.dehaze = 10
+everything.effects.vignetteAmount = -20
+everything.detail.sharpenAmount = 40
+everything.detail.noiseLuminance = 30
+everything.detail.noiseColor = 30
+
+let device = TestGPU.device, renderer = try Renderer(device: device), decoder = PhotoDecoder(device: device), folder = try FixtureFiles.folder()
+let canvas = PixelSize(width: 3024, height: 1964), large = PixelSize(width: 5712, height: 4284), largest = PixelSize(width: 8064, height: 6048)
+let half = PixelSize(width: large.width / 2, height: large.height / 2)
+let source = try SourceImage(device: device, size: large, pixels: photo(large, lamp: 1), gain: [Float16](repeating: 0.5, count: half.width * half.height), gainSize: half,
+                             headroom: 4, encoding: .display)
+
+@MainActor func slider(_ name: String, target: Double, _ move: (inout EditSettings, Double) -> Void) async throws {
+    var settings = everything
+    try await measure("\(name) slider", target: target, runs: 200, warmUp: 10) { run in
+        // Never the same value twice, or the answer would come from the cache.
+        move(&settings, 0.1 + 0.8 * abs(sin(Double(run) * 0.7)) + Double(run) * 1e-4)
+        let layout = Viewport().layout(canvas: canvas, output: renderer.outputSize(settings, source: source))
+        _ = try await renderer.render(RenderRequest(settings: settings, region: layout.region, scale: min(1, layout.scale)), source: source)
+    }
+}
+
+print("\(device.name), canvas \(canvas.width) × \(canvas.height), photo \(large.width) × \(large.height); milliseconds")
+try await slider("Light", target: 16) { $0.light.exposure = $1 }
+try await slider("Color", target: 16) { $0.color.vibrance = $1 * 60 }
+try await slider("Curve", target: 16) { $0.curve.highlights = $1 * 30 }
+try await slider("Effects", target: 16) { $0.effects.clarity = $1 * 30 }
+try await slider("Noise", target: 50) { $0.detail.noiseLuminance = 30 + $1 * 30 }
+try await slider("Perspective", target: 50) { $0.geometry.vertical = $1 * 20 }
+
+let heicURL = folder.appending(path: "large.heic"), rawURL = folder.appending(path: "largest.dng")
+try heic(large, at: heicURL)
+try FixtureFiles.bayerDNG(at: rawURL, levels: (0..<64).map { Double($0) / 63 }, size: largest)
+try await measure("HEIC 24 MP, first image", target: 100, runs: 10) { _ in _ = try await decoder.preview(heicURL, maxPixel: 2048) }
+try await measure("HEIC 24 MP, final", target: 500, runs: 10) { _ in _ = try await decoder.decode(heicURL) }
+try await measure("RAW 48 MP, final", target: 2000, runs: 5) { _ in _ = try await decoder.decode(rawURL) }
+
+let proRAW = URL(filePath: #filePath).appending(path: "../../../../../Samples/iphone12pro-proraw.dng").standardizedFileURL
+if FileManager.default.fileExists(atPath: proRAW.path(percentEncoded: false)) {
+    try await measure("iPhone ProRAW 12 MP, first image", target: 100, runs: 10) { _ in _ = try await decoder.preview(proRAW, maxPixel: 2048) }
+    try await measure("iPhone ProRAW 12 MP, final", target: 2000, runs: 5) { _ in _ = try await decoder.decode(proRAW) }
+} else {
+    print("No iPhone ProRAW to measure: run scripts/fetch-samples.sh first.")
+}
+
+let decoded = try await decoder.decode(heicURL), exporter = PhotoExporter(renderer: renderer, device: device)
+try await measure("Export JPEG 24 MP, every group", target: 3000, runs: 5) { _ in
+    try await exporter.export(decoded, settings: everything, options: ExportOptions(), to: folder.appending(path: "out.jpg"), replacing: true)
+}
+try? FileManager.default.removeItem(at: folder)
+print(missed == 0 ? "All targets met." : "\(missed) missed.")
+exit(missed == 0 ? 0 : 1)
