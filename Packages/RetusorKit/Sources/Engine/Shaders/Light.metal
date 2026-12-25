@@ -1,7 +1,7 @@
 #include "Common.h"
 
-// Light on the film: from the picture's color to what each of the three layers gets, and its spread in the emulsion.
-// Alpha is carried along.
+// Light on the film: from the picture's color to what each of the three layers gets, and its spread in the emulsion. Up to
+// where the spread is added up, layers are multiplied by alpha: what's clear has no light to give, and isn't black either.
 
 struct Coarse {
     int2 origin;
@@ -22,7 +22,8 @@ struct LightUniforms {
     float3 returned;
     float recovery;
     float most;
-    float missingGain;
+    float shownGain;
+    uint hasGain;
     int taps;
     float filmLift;
 };
@@ -62,18 +63,20 @@ static float3 exposure(float3 color, constant LightUniforms &u, constant float4 
     return min(layers * sum, 65504.0);
 }
 
-/// Stops of light the camera had no room for, or the picture doesn't show.
+/// Stops of light the camera had no room for, or the picture doesn't show. A gain map knows how bright a light was, so what's
+/// guessed for lights without one only counts where it's more.
 static float lift(uint2 position, texture2d<float, access::read> cut, texture2d<float, access::read> around, constant LightUniforms &u) {
     uint2 there = uint2(int2(position) + u.cutOffset);
     float3 camera = cut.read(there).rgb;
-    return u.recovery * smoothstep(0.9, 1.0, max3(camera.r, camera.g, camera.b) / u.most) + (u.missingGain > 0 ? u.missingGain * around.read(there).g : 0);
+    float guessed = u.recovery * smoothstep(0.9, 1.0, max3(camera.r, camera.g, camera.b) / u.most), known = u.hasGain ? around.read(there).g : 0;
+    return max(guessed, known) - u.shownGain * known;
 }
 
 kernel void light_expose(texture2d<float, access::read> source [[texture(0)]], texture2d<float, access::write> target [[texture(1)]],
                          constant LightUniforms &u [[buffer(0)]], constant float4 *table [[buffer(1)]], constant float *undone [[buffer(2)]],
                          uint2 position [[thread_position_in_grid]]) {
     float4 pixel = source.read(position);
-    target.write(float4(exposure(pixel.rgb, u, table, undone), pixel.a), position);
+    target.write(float4(exposure(pixel.rgb, u, table, undone) * pixel.a, pixel.a), position);
 }
 
 kernel void light_expose_lifted(texture2d<float, access::read> source [[texture(0)]], texture2d<float, access::write> target [[texture(1)]],
@@ -81,7 +84,7 @@ kernel void light_expose_lifted(texture2d<float, access::read> source [[texture(
                                 texture2d<float, access::read> around [[texture(4)]], constant LightUniforms &u [[buffer(0)]],
                                 constant float4 *table [[buffer(1)]], constant float *undone [[buffer(2)]], uint2 position [[thread_position_in_grid]]) {
     float4 pixel = source.read(position);
-    float3 layers = exposure(pixel.rgb, u, table, undone);
+    float3 layers = exposure(pixel.rgb, u, table, undone) * pixel.a;
     target.write(float4(layers, pixel.a), position);
     lifted.write(float4(min(layers * exp2(lift(position, cut, around, u)), 65504.0), 1), position);
 }
@@ -90,7 +93,8 @@ kernel void light_expose_lifted(texture2d<float, access::read> source [[texture(
 kernel void light_lift(texture2d<float, access::read> source [[texture(0)]], texture2d<float, access::write> lifted [[texture(1)]],
                        texture2d<float, access::read> cut [[texture(2)]], texture2d<float, access::read> around [[texture(3)]],
                        constant LightUniforms &u [[buffer(0)]], uint2 position [[thread_position_in_grid]]) {
-    lifted.write(float4(min(source.read(position).rgb * exp2(lift(position, cut, around, u)), 65504.0), 1), position);
+    float4 pixel = source.read(position);
+    lifted.write(float4(min(pixel.rgb * pixel.a * exp2(lift(position, cut, around, u)), 65504.0), 1), position);
 }
 
 /// The pixels one of a coarse copy covers, of those that are there.
@@ -102,11 +106,11 @@ static int4 covered(uint2 position, Coarse coarse, int2 origin, int2 size) {
 kernel void light_shrink(texture2d<float, access::read> source [[texture(0)]], texture2d<float, access::write> target [[texture(1)]],
                          constant LightUniforms &u [[buffer(0)]], uint2 position [[thread_position_in_grid]]) {
     int4 part = covered(position, u.wide, u.origin, int2(source.get_width(), source.get_height()));
-    float3 sum = 0;
+    float4 sum = 0;
     for (int y = part.y; y < part.w; y++) {
-        for (int x = part.x; x < part.z; x++) { sum += source.read(uint2(x, y)).rgb; }
+        for (int x = part.x; x < part.z; x++) { sum += source.read(uint2(x, y)); }
     }
-    target.write(float4(sum / max(1, (part.z - part.x) * (part.w - part.y)), 1), position);
+    target.write(sum / max(1, (part.z - part.x) * (part.w - part.y)), position);
 }
 
 /// For the halo each pixel is shared between the coarse ones around it by how near they are, so a lamp's halo is centered on
@@ -159,12 +163,12 @@ kernel void light_add(texture2d<float, access::read> source [[texture(0)]], text
 kernel void light_blur(texture2d<float, access::read> source [[texture(0)]], texture2d<float, access::write> target [[texture(1)]],
                        constant int2 &blur [[buffer(0)]], constant float4 *weights [[buffer(1)]], uint2 position [[thread_position_in_grid]]) {
     int2 last = int2(source.get_width(), source.get_height()) - 1, step = blur.y ? int2(0, 1) : int2(1, 0), place = int2(position);
-    float4 middle = source.read(position);
-    float3 sum = middle.rgb * weights[0].rgb;
+    // Alpha goes with the middle layer.
+    float4 sum = source.read(position) * weights[0].rgbg;
     for (int tap = 1; tap <= blur.x; tap++) {
-        sum += (source.read(uint2(clamp(place - step * tap, 0, last))).rgb + source.read(uint2(clamp(place + step * tap, 0, last))).rgb) * weights[tap].rgb;
+        sum += (source.read(uint2(clamp(place - step * tap, 0, last))) + source.read(uint2(clamp(place + step * tap, 0, last)))) * weights[tap].rgbg;
     }
-    target.write(float4(sum, middle.a), position);
+    target.write(sum, position);
 }
 
 /// The two narrow bells at once.
@@ -174,14 +178,14 @@ kernel void light_across(texture2d<float, access::read> source [[texture(0)]], t
     int last = source.get_width() - 1, x = position.x;
     float4 middle = source.read(position);
     constant float4 *broad = weights + u.radius + 1;
-    float3 a = middle.rgb * weights[0].rgb, b = middle.rgb * broad[0].rgb;
+    float4 a = middle * weights[0].rgbg, b = middle * broad[0].rgbg;
     for (int tap = 1; tap <= u.radius; tap++) {
-        float3 both = source.read(uint2(max(x - tap, 0), position.y)).rgb + source.read(uint2(min(x + tap, last), position.y)).rgb;
-        a += both * weights[tap].rgb;
-        b += both * broad[tap].rgb;
+        float4 both = source.read(uint2(max(x - tap, 0), position.y)) + source.read(uint2(min(x + tap, last), position.y));
+        a += both * weights[tap].rgbg;
+        b += both * broad[tap].rgbg;
     }
-    one.write(float4(a, middle.a), position);
-    two.write(float4(b, middle.a), position);
+    one.write(a, position);
+    two.write(b, position);
 }
 
 /// Adds them up on the way down, and sets the result off from its surroundings, the wide bell: next to much light there's less
@@ -189,18 +193,20 @@ kernel void light_across(texture2d<float, access::read> source [[texture(0)]], t
 /// never comes to more than a third of a stop. For small differences it's (1 + a) of the one less a of the other, as measured.
 kernel void light_down(texture2d<float, access::read> one [[texture(0)]], texture2d<float, access::read> two [[texture(1)]],
                        texture2d<float> wide [[texture(2)]], texture2d<float, access::write> target [[texture(3)]],
-                       texture2d<float> glow [[texture(4)]], constant LightUniforms &u [[buffer(0)]], constant float4 *weights [[buffer(1)]], uint2 position [[thread_position_in_grid]]) {
+                       texture2d<float> glow [[texture(4)]], texture2d<float, access::read> source [[texture(5)]], constant LightUniforms &u [[buffer(0)]], constant float4 *weights [[buffer(1)]], uint2 position [[thread_position_in_grid]]) {
     int2 place = int2(position) + u.offset;
     int last = one.get_height() - 1;
-    float4 middle = one.read(uint2(place));
     constant float4 *broad = weights + u.radius + 1;
-    float3 sum = middle.rgb * weights[0].rgb + two.read(uint2(place)).rgb * broad[0].rgb;
+    float4 total = one.read(uint2(place)) * weights[0].rgbg + two.read(uint2(place)) * broad[0].rgbg;
     for (int tap = 1; tap <= u.radius; tap++) {
         uint2 above = uint2(place.x, max(place.y - tap, 0)), below = uint2(place.x, min(place.y + tap, last));
-        sum += (one.read(above).rgb + one.read(below).rgb) * weights[tap].rgb + (two.read(above).rgb + two.read(below).rgb) * broad[tap].rgb;
+        total += (one.read(above) + one.read(below)) * weights[tap].rgbg + (two.read(above) + two.read(below)) * broad[tap].rgbg;
     }
-    float3 around = max(wide.sample(smooth, placed(place + u.origin, u.wide, wide)).rgb, 1e-7), change = u.wideShare * log2(max(sum, 1e-7) / around);
+    // Of what's there, and not of what's clear.
+    float3 sum = total.rgb / max(total.a, 1e-4);
+    float4 surroundings = wide.sample(smooth, placed(place + u.origin, u.wide, wide));
+    float3 around = max(surroundings.rgb / max(surroundings.a, 1e-4), 1e-7), change = u.wideShare * log2(max(sum, 1e-7) / around);
     sum *= exp2(change / (1 + abs(change) / 0.35));
     if (u.taps > 0) { sum = lit(sum, glow.sample(smooth, placed(place + u.origin, u.halo, glow)).rgb, u); }
-    target.write(float4(sum, middle.a), position);
+    target.write(float4(sum, source.read(uint2(place)).a), position);
 }

@@ -53,8 +53,9 @@ struct LightStage: RenderStage {
         /// Stops given back to what's as bright as `most`, the most the source can hold.
         var recovery: Float = 0
         var most: Float = 1
-        /// How much of the gain map isn't in the picture.
-        var missingGain: Float = 0
+        /// How much of the gain map is in the picture already.
+        var shownGain: Float = 0
+        var hasGain: UInt32 = 0
         var taps: Int32 = 0
         /// Of the light that exposes the film.
         var filmLift: Float = 1
@@ -119,8 +120,10 @@ struct LightStage: RenderStage {
         if let halo, let settings = emulsion.halation {
             uniforms.returned = SIMD3<Float>(halo.model.returned)
             uniforms.recovery = Float(settings.highlightRecovery)
-            uniforms.most = plan.source.encoding == .display ? 1 : plan.source.headroom
-            uniforms.missingGain = plan.source.gain == nil ? 0 : Float(1 - LookStage.gainWeight(plan))
+            // With a gain map the picture itself ends at white.
+            uniforms.most = plan.source.encoding == .display || plan.source.gain != nil ? 1 : plan.source.headroom
+            uniforms.hasGain = plan.source.gain == nil ? 0 : 1
+            uniforms.shownGain = Float(LookStage.gainWeight(plan))
         }
         // All the light there was: the camera clips lamps and the sun, and a halo is made of just that light.
         let lifted = halo == nil ? nil : try gpu.pool.texture(size.width, size.height)
@@ -173,7 +176,7 @@ struct LightStage: RenderStage {
         }
         let one = try gpu.pool.texture(size.width, size.height), two = try gpu.pool.texture(size.width, size.height)
         try gpu.run("light_across", on: encoder, textures: [exposed.texture, one.texture, two.texture], buffers: [pair(true)], uniforms: uniforms, size: size)
-        try gpu.run("light_down", on: encoder, textures: [one.texture, two.texture, wide.texture, result.texture, (glow ?? wide).texture], buffers: [pair(false)],
+        try gpu.run("light_down", on: encoder, textures: [one.texture, two.texture, wide.texture, result.texture, (glow ?? wide).texture, exposed.texture], buffers: [pair(false)],
                     uniforms: uniforms, size: (grid.width, grid.height))
     }
 

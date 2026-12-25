@@ -71,6 +71,8 @@ struct LookStage: RenderStage {
         var encoding: SourceImage.Encoding
         /// Film is developed later, by its own curves.
         var isDeveloped: Bool
+        /// Film takes all of the gain map, whatever the light settings say.
+        var gainWeight: Double
     }
 
     func key(_ plan: RenderPlan) -> AnyHashable? {
@@ -80,7 +82,7 @@ struct LookStage: RenderStage {
         guard plan.source.encoding != .display && plan.emulsion == nil || isToned || settings.effects.adjusts || detail.adjustsSharpening || plan.showsSharpenMask else { return nil }
         return Key(light: settings.light, color: settings.color, mixer: settings.mixer, effects: settings.effects,
                    sharpening: detail.adjustsSharpening || plan.showsSharpenMask ? [detail.sharpenAmount, detail.sharpenRadius, detail.sharpenMasking] : [],
-                   showsMask: plan.showsSharpenMask, crop: settings.effects.vignetteAmount == 0 ? nil : plan.crop, peak: plan.peak, encoding: plan.source.encoding, isDeveloped: plan.emulsion == nil)
+                   showsMask: plan.showsSharpenMask, crop: settings.effects.vignetteAmount == 0 ? nil : plan.crop, peak: plan.peak, encoding: plan.source.encoding, isDeveloped: plan.emulsion == nil, gainWeight: Self.gainWeight(plan))
     }
 
     static func gainWeight(_ plan: RenderPlan) -> Double { ToneCurves.gainWeight(plan.settings.light, source: plan.source, peak: plan.peak, onFilm: plan.emulsion?.film != nil) }

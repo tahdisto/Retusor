@@ -107,6 +107,31 @@ func halation(_ change: (inout EditSettings) -> Void = { _ in }) -> EditSettings
         }
     }
 
+    /// A ProRAW's lamp ends at white too, whatever its map says of it.
+    @Test func recoveryWorksOnAProRAWWithAMap() async throws {
+        func glow(_ stops: Double) async throws -> Float {
+            let source = TestImages.source(Self.strip, encoding: .sceneApple, headroom: 8, gain: { x, y in abs(x - 2856) <= 5 && abs(y - 128) <= 5 ? 3 : 0 }) { x, y in
+                abs(x - 2856) <= 3 && abs(y - 128) <= 3 ? TestImages.gray(1) : TestImages.gray(0.02)
+            }
+            return try await render(source, halation { bare(&$0); $0.halation.highlightRecovery = stops })[128 + 36, 128].x
+        }
+        #expect(try await glow(6) > glow(0) + 0.05)
+    }
+
+    /// The map says how bright the lamp was, so what's guessed for lamps without one isn't added to it.
+    @Test func recoveryIsNotAddedToTheMap() async throws {
+        func glow(_ stops: Double, isOnFilm: Bool) async throws -> Float {
+            let source = TestImages.source(Self.strip, headroom: 16, gain: { x, y in abs(x - 2856) <= 5 && abs(y - 128) <= 5 ? 4 : 0 }) { x, y in
+                abs(x - 2856) <= 3 && abs(y - 128) <= 3 ? TestImages.gray(1) : TestImages.gray(0.02)
+            }
+            return try await render(source, halation { bare(&$0); $0.halation.highlightRecovery = stops; $0.film.isOn = isOnFilm; $0.halation.antiHalation = 50 })[128 + 36, 128].x
+        }
+        for isOnFilm in [false, true] {
+            #expect(abs(try await glow(3, isOnFilm: isOnFilm) - glow(0, isOnFilm: isOnFilm)) < 0.002, "\(isOnFilm)")
+            #expect(try await glow(7, isOnFilm: isOnFilm) > glow(0, isOnFilm: isOnFilm) + 0.02, "\(isOnFilm)")
+        }
+    }
+
     /// The gain map knows how bright the lamp was, whether the photo is shown in HDR or not.
     @Test func theGainMapLightsTheHalo() async throws {
         let source = { (stops: Float) in

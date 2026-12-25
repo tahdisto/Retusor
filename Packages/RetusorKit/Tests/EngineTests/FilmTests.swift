@@ -131,6 +131,31 @@ func film(_ id: String = "kodak-portra-400", _ change: (inout EditSettings) -> V
         }
     }
 
+    /// Nothing kept from before the switch may show: what comes before film also depends on whether there is one.
+    @Test func switchingFilmWithHalationOnStartsAfresh() async throws {
+        let renderer = try Renderer(device: TestGPU.device)
+        let source = TestImages.source(PixelSize(width: 600, height: 400), headroom: 8, gain: { x, _ in x < 300 ? 0 : 2 }) { x, _ in TestImages.gray(0.1 + 0.8 * Float(x) / 600) }
+        var edits = settings { $0.light.contrast = 10; $0.halation.isOn = true; $0.grain.isOn = true; $0.hdr = false }
+        for isOn in [false, true, false, true] {
+            edits.film.isOn = isOn
+            var request = RenderRequest(settings: edits, region: CGRect(x: 0, y: 0, width: 600, height: 400), scale: 1)
+            let kept = try await renderer.render(request, source: source).read()
+            request.caching = .none
+            #expect(try await renderer.render(request, source: source).read().difference(from: kept) == 0, "\(isOn)")
+        }
+    }
+
+    /// What's clear is nothing, not black: it doesn't darken the edge of what's cut out.
+    @Test func cutOutPicturesHaveNoDarkOutline() async throws {
+        let source = TestImages.source(PixelSize(width: 8000, height: 64)) { x, _ in x < 4000 ? SIMD4(0.5, 0.5, 0.5, 1) : SIMD4(0, 0, 0, 0) }
+        for edits in [film { $0.film.format = .half }, film("fuji-velvia-50") { $0.film.format = .half; $0.halation.isOn = true }] {
+            let request = RenderRequest(settings: edits, region: CGRect(x: 3900, y: 0, width: 200, height: 64), scale: 1)
+            let row = try await Shared.renderer.render(request, source: source).read().row(32)
+            for x in 60..<100 { #expect(abs(row[x].y / row[5].y - 1) < 0.02 && row[x].w == 1, "\(x): \(row[x].y) of \(row[5].y)") }
+            #expect(row[100].w == 0)
+        }
+    }
+
     @Test func printSlidersRerunOnlyThePrint() async throws {
         let renderer = try Renderer(device: TestGPU.device), source = ramp()
         func computed(_ settings: EditSettings) async throws -> [Stage] {

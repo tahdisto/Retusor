@@ -69,7 +69,8 @@ final class GPU {
         let pipeline = try pipeline(name)
         encoder.setComputePipelineState(pipeline)
         for (index, texture) in textures.enumerated() { encoder.setTexture(texture, index: index) }
-        withUnsafeBytes(of: uniforms) { encoder.setBytes($0.baseAddress!, length: $0.count, index: 0) }
+        // In an array they come with the padding at the end that the shader counts in.
+        [uniforms].withUnsafeBytes { encoder.setBytes($0.baseAddress!, length: $0.count, index: 0) }
         for (index, buffer) in buffers.enumerated() { encoder.setBuffer(buffer, offset: 0, index: index + 1) }
         let across = pipeline.threadExecutionWidth
         encoder.dispatchThreads(MTLSize(width: size.width, height: size.height, depth: depth),
