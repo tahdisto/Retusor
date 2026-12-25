@@ -7,11 +7,14 @@ struct MainWindow: View {
     @Bindable var state: AppState
     let model: EditorModel
     @State private var isTargeted = false
+    /// From one photo to the next the panel stays. Before the first it waits: a photo that fails at once would leave it
+    /// open, as the system loses a change made in the middle of its animation.
+    @State private var staysOpen = false
 
     /// The panel as it is now: hidden, whatever the person chose, while there's nothing to edit or only the photo is
     /// shown. The system reports that as the person's choice too.
     private var showsPanel: Binding<Bool> {
-        let hasPlace = !state.photoOnly && (model.phase == .ready || model.phase == .loading)
+        let hasPlace = !state.photoOnly && (model.phase == .ready || (model.phase == .loading && staysOpen))
         return Binding(get: { state.showsPanel && hasPlace }, set: { if hasPlace { state.showsPanel = $0 } })
     }
 
@@ -29,6 +32,7 @@ struct MainWindow: View {
                 SidePanel(state: state, model: model)
                     .inspectorColumnWidth(min: 290, ideal: 312, max: 420)
             }
+            .onChange(of: model.phase) { _, phase in if phase != .loading { staysOpen = phase == .ready } }
             .navigationTitle(model.phase == .empty ? "" : state.title)
             .navigationSubtitle(subtitle)
             .toolbar { if !state.photoOnly { toolbar } }
