@@ -10,7 +10,7 @@ struct EditTab: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(EditSection.allCases.filter { $0 != .geometry }) { section in
+            ForEach(EditSection.edit) { section in
                 Divider().padding(.horizontal, 14)
                 // Without its controls when the photo can only be looked at, but open to look at them.
                 SectionView(section: section, model: model, isOpen: isOpen(section)) { controls(section).disabled(model.isReadOnly) }
@@ -39,7 +39,7 @@ struct EditTab: View {
         case .effects: EffectsSection(model: model)
         case .detail: DetailSection(model: model)
         case .optics: OpticsSection(model: model)
-        case .geometry: EmptyView()
+        case .geometry, .film, .halation, .grain: EmptyView()
         }
     }
 }

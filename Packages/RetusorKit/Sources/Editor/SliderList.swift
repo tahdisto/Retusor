@@ -23,7 +23,7 @@ public struct SliderItem: Identifiable, @unchecked Sendable {
 
 /// Every number a person can change, in the order of the panel. Ranges come from the settings themselves.
 public enum SliderList {
-    public static let all: [SliderItem] = [light, color, curve, mixer, grading, effects, detail, optics, geometry].flatMap(\.self)
+    public static let all: [SliderItem] = [light, color, curve, mixer, grading, effects, detail, optics, geometry, film, halation, grain].flatMap(\.self)
 
     public static subscript(path: WritableKeyPath<EditSettings, Double>) -> SliderItem {
         guard let index = places[path] else { preconditionFailure("No slider for \(path)") }
@@ -132,5 +132,30 @@ public enum SliderList {
         Row(\.angle, "Straighten", "Turns the photo, in degrees.", decimals: 1),
         Row(\.vertical, "Vertical", "Straightens uprights that lean because the camera was tilted up or down."),
         Row(\.horizontal, "Horizontal", "Straightens level lines that converge because the camera was turned."),
+    ])
+
+    private static let film = rows(.film, \.film, [
+        Row(\.exposure, "Exposure", "How much light the film gets, in stops. More makes a color negative finer in the shadows and softer in the lights.", decimals: 2),
+        Row(\.push, "Push/Pull", "Shoots the film faster or slower than it is and develops it to match, in stops. A push adds contrast and grain.", decimals: 1),
+        Row(\.separation, "Color Separation", "How strongly the film's layers hold each other back as they develop, which keeps colors apart."),
+        Row(\.printExposure, "Print Exposure", "Makes the print lighter or darker, in stops.", decimals: 2),
+        Row(\.cyan, "Cyan", "Gives the print more cyan, or more red when lowered."),
+        Row(\.magenta, "Magenta", "Gives the print more magenta, or more green when lowered."),
+        Row(\.yellow, "Yellow", "Gives the print more yellow, or more blue when lowered."),
+        Row(\.grade, "Grade", "The contrast of the paper, from soft to hard."),
+    ])
+
+    private static let halation = rows(.halation, \.halation, [
+        Row(\.antiHalation, "Anti-Halation Layer", "The layer that keeps light from coming back through the film. At 100 it's as on the film, at 0 it's removed."),
+        Row(\.baseThickness, "Base Thickness", "How thick the film's base is, in micrometers. A thicker one makes a wider ring."),
+        Row(\.scatter, "Emulsion Scatter", "How far light spreads inside the emulsion, in micrometers. More makes the ring softer."),
+        Row(\.penetration, "Layer Penetration", "How deep the returned light reaches. The halo goes from red to orange."),
+        Row(\.highlightRecovery, "Highlight Recovery", "Gives light back to what the camera clipped, in stops, so that lamps and the sun make a halo.", decimals: 1),
+    ])
+
+    private static let grain = rows(.grain, \.grain, [
+        Row(\.crystalSize, "Crystal Size", "The size of the crystals, compared with the film's own.", decimals: 2),
+        Row(\.sizeVariation, "Size Variation", "How much the crystals differ in size. More makes the grain less even between shadows and lights."),
+        Row(\.dyeCloud, "Dye Cloud", "The width of the dye around each crystal, in micrometers. Wider clouds are softer.", decimals: 1),
     ])
 }

@@ -135,7 +135,7 @@ import UniformTypeIdentifiers
     }
 
     @Test func readOnlyForNewerFormat() async throws {
-        let url = try photo("a.png"), newer = Data(#"{"format":3}"#.utf8)
+        let url = try photo("a.png"), newer = Data(#"{"format":\#(EditDocument.currentFormat + 1)}"#.utf8)
         try newer.write(to: sidecar(url))
         await model.open(url, as: .file(url))
         #expect(model.isReadOnly && model.notice != nil && model.phase == .ready)

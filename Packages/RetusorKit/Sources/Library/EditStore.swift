@@ -67,6 +67,9 @@ public actor EditStore {
             default: break
             }
         }
+        // Read from an older file or not, it's written the way this version writes.
+        var document = document
+        document.format = EditDocument.currentFormat
         let own = ownCopy(of: photo), beside = besideCopy(of: photo)
         if document.settings.isIdentity {
             for copy in copies(of: photo) where copy != beside { try files.removeItem(at: copy) }

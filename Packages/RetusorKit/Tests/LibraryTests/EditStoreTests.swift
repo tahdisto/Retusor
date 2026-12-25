@@ -68,12 +68,22 @@ import Testing
         #expect(try Data(contentsOf: backup) == Data("{".utf8) && Data(contentsOf: second) == Data("}".utf8))
     }
 
+    /// Edits made before there was film are read as they are, and only saving moves them to the new format.
+    @Test(arguments: [1, 2]) func olderFormatsAreRead(format: Int) async throws {
+        try Data(#"{"format":\#(format),"engine":1,"seed":7,"settings":{"light":{"exposure":1,"contrast":0,"highlights":0,"shadows":0,"whites":0,"blacks":0}}}"#.utf8).write(to: sidecar)
+        guard case .edits(var read) = try await store.load(.file(photo)) else { Issue.record("not read"); return }
+        #expect(read.settings.light.exposure == 1 && read.settings.film == FilmSettings() && read.seed == 7)
+        read.settings.film.isOn = true
+        try await store.save(read, for: .file(photo))
+        #expect(try String(contentsOf: sidecar, encoding: .utf8).contains("\"format\" : 3") || String(contentsOf: sidecar, encoding: .utf8).contains("\"format\":3"))
+    }
+
     @Test func newerFormatIsNotOverwritten() async throws {
-        let newer = Data(#"{"format":3,"something":"else"}"#.utf8)
+        let newer = Data(#"{"format":4,"something":"else"}"#.utf8)
         try newer.write(to: sidecar)
-        #expect(try await store.load(.file(photo)) == .newerFormat(3))
-        await #expect(throws: EditStoreError.newerFormat(3)) { try await store.save(document(exposure: 1), for: .file(photo)) }
-        await #expect(throws: EditStoreError.newerFormat(3)) { try await store.save(EditDocument(seed: 1), for: .file(photo)) }
+        #expect(try await store.load(.file(photo)) == .newerFormat(4))
+        await #expect(throws: EditStoreError.newerFormat(4)) { try await store.save(document(exposure: 1), for: .file(photo)) }
+        await #expect(throws: EditStoreError.newerFormat(4)) { try await store.save(EditDocument(seed: 1), for: .file(photo)) }
         #expect(try Data(contentsOf: sidecar) == newer)
     }
 

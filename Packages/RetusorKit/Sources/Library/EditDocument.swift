@@ -4,7 +4,8 @@ import Edits
 public struct EditDocument: Codable, Equatable, Sendable {
     /// Goes up when a file written by this version could be misread by an older one.
     /// 2: whether the photo is in HDR, and which photo it is.
-    public static let currentFormat = 2
+    /// 3: film, halation and grain.
+    public static let currentFormat = 3
 
     public var format = Self.currentFormat
     /// The version of the formulas the photo was last edited with.

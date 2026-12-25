@@ -4,6 +4,11 @@ import Edits
 public enum EditSection: String, CaseIterable, Identifiable, Sendable {
     case light = "Light", color = "Color", curve = "Curve", mixer = "Color Mixer", grading = "Color Grading"
     case effects = "Effects", detail = "Detail", optics = "Optics", geometry = "Crop"
+    case film = "Film", halation = "Halation", grain = "Grain"
+
+    /// The ones on the Edit tab, and on the Film tab.
+    public static let edit: [Self] = [.light, .color, .curve, .mixer, .grading, .effects, .detail, .optics]
+    public static let onFilm: [Self] = [.film, .halation, .grain]
 
     public var id: Self { self }
     public var title: String { rawValue }
@@ -22,6 +27,9 @@ public enum EditSection: String, CaseIterable, Identifiable, Sendable {
         case .detail: settings.detail = .init()
         case .optics: settings.optics = .init()
         case .geometry: settings.geometry = .init()
+        case .film: settings.film = .init()
+        case .halation: settings.halation = .init()
+        case .grain: settings.grain = .init()
         }
     }
 

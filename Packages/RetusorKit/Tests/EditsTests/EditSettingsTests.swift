@@ -23,6 +23,16 @@ import Testing
         settings.detail.sharpenAmount = 140
         settings.optics.lensProfile = false
         settings.geometry.angle = 2.5
+        settings.film.isOn = true
+        settings.film.film = "fuji-velvia-50"
+        settings.film.format = .medium67
+        settings.film.compensates = false
+        settings.film.paper = "kodak-radiance-iii"
+        settings.film.magenta = -10
+        settings.halation.isOn = true
+        settings.halation.scatter = 12
+        settings.grain.isOn = true
+        settings.grain.dyeCloud = 9
         let data = try JSONEncoder().encode(settings)
         #expect(try JSONDecoder().decode(EditSettings.self, from: data) == settings)
     }

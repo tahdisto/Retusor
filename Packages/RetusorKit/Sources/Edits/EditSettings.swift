@@ -11,6 +11,9 @@ public struct EditSettings: Hashable, Sendable {
     public var detail = DetailSettings()
     public var optics = OpticsSettings()
     public var geometry = GeometrySettings()
+    public var film = FilmSettings()
+    public var halation = HalationSettings()
+    public var grain = GrainSettings()
     /// Whether bright light may be brighter than white, or nil for as the photo was taken.
     public var hdr: Bool?
 
@@ -30,6 +33,9 @@ public struct EditSettings: Hashable, Sendable {
         result.detail = detail.normalized()
         result.optics = optics.normalized()
         result.geometry = geometry.normalized()
+        result.film = film.normalized()
+        result.halation = halation.normalized()
+        result.grain = grain.normalized()
         return result
     }
 }
@@ -38,7 +44,7 @@ public struct EditSettings: Hashable, Sendable {
 /// doesn't change a photo edited before it.
 extension EditSettings: Codable {
     private enum Key: String, CodingKey {
-        case light, color, curve, mixer, grading, effects, detail, optics, geometry, hdr
+        case light, color, curve, mixer, grading, effects, detail, optics, geometry, film, halation, grain, hdr
     }
 
     public init(from decoder: any Decoder) throws {
@@ -55,6 +61,9 @@ extension EditSettings: Codable {
         detail = try group(.detail)
         optics = try group(.optics)
         geometry = try group(.geometry)
+        film = try group(.film)
+        halation = try group(.halation)
+        grain = try group(.grain)
         hdr = try values.decodeIfPresent(Bool.self, forKey: .hdr)
     }
 
@@ -72,6 +81,9 @@ extension EditSettings: Codable {
         try write(detail, .detail)
         try write(optics, .optics)
         try write(geometry, .geometry)
+        try write(film, .film)
+        try write(halation, .halation)
+        try write(grain, .grain)
         try values.encodeIfPresent(hdr, forKey: .hdr)
     }
 }

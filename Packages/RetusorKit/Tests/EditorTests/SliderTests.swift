@@ -9,6 +9,7 @@ import Testing
     @Test func everySliderCoversItsRange() {
         func paths<Group: SettingGroup>(_ group: WritableKeyPath<EditSettings, Group>) -> [WritableKeyPath<EditSettings, Double>] { Group.fields.map { group.appending(path: $0.path) } }
         let all = paths(\.light) + paths(\.color) + paths(\.curve) + paths(\.mixer) + paths(\.grading) + paths(\.effects) + paths(\.detail) + paths(\.optics) + paths(\.geometry)
+            + paths(\.film) + paths(\.halation) + paths(\.grain)
         #expect(SliderList.all.count == all.count && Set(SliderList.all.map(\.path)) == Set(all))
         for item in SliderList.all {
             #expect(item.range.contains(item.initial) && EditSettings()[keyPath: item.path] == item.initial, "\(item.title)")
