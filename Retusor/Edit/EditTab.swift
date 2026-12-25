@@ -12,10 +12,10 @@ struct EditTab: View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(EditSection.allCases.filter { $0 != .geometry }) { section in
                 Divider().padding(.horizontal, 14)
-                SectionView(section: section, model: model, isOpen: isOpen(section)) { controls(section) }
+                // Without its controls when the photo can only be looked at, but open to look at them.
+                SectionView(section: section, model: model, isOpen: isOpen(section)) { controls(section).disabled(model.isReadOnly) }
             }
         }
-        .disabled(model.isReadOnly)
     }
 
     private func isOpen(_ section: EditSection) -> Binding<Bool> {
@@ -27,7 +27,8 @@ struct EditTab: View {
     @ViewBuilder private func controls(_ section: EditSection) -> some View {
         switch section {
         case .light:
-            HDRToggle(model: model)
+            SwitchRow(title: "HDR", help: "Lets bright light shine brighter than white, where the screen can. HEIC and JPEG files keep it.",
+                      isOn: Binding(get: { model.isHDR }, set: { model.setHDR($0) }))
             SettingSliders([\.light.exposure, \.light.contrast, \.light.highlights, \.light.shadows, \.light.whites, \.light.blacks], model: model)
         case .color: ColorSection(state: state, model: model)
         case .curve: CurveEditor(model: model)
@@ -43,30 +44,22 @@ struct EditTab: View {
     @ViewBuilder private var effects: some View {
         SettingSliders([\.effects.texture, \.effects.clarity, \.effects.dehaze], model: model)
         Subheading("Vignette")
-        SettingSlider(\.effects.vignetteAmount, model: model)
-        SettingSliders([\.effects.vignetteMidpoint, \.effects.vignetteRoundness, \.effects.vignetteFeather, \.effects.vignetteHighlights], model: model)
-            .disabled(model.value(\.effects.vignetteAmount) == 0)
+        VStack(spacing: 4) {
+            SettingSlider(\.effects.vignetteAmount, model: model)
+            SettingSliders([\.effects.vignetteMidpoint, \.effects.vignetteRoundness, \.effects.vignetteFeather, \.effects.vignetteHighlights], model: model)
+                .disabled(model.value(\.effects.vignetteAmount) == 0)
+        }
     }
 
     @ViewBuilder private var detail: some View {
         Subheading("Sharpening")
-        SettingSlider(\.detail.sharpenAmount, model: model)
-        SettingSliders([\.detail.sharpenRadius, \.detail.sharpenMasking], model: model)
-            .disabled(!model.value(\.detail.adjustsSharpening))
+        VStack(spacing: 4) {
+            SettingSlider(\.detail.sharpenAmount, model: model)
+            SettingSliders([\.detail.sharpenRadius, \.detail.sharpenMasking], model: model)
+                .disabled(!model.value(\.detail.adjustsSharpening))
+        }
         Subheading("Noise Reduction")
         SettingSliders([\.detail.noiseLuminance, \.detail.noiseColor], model: model)
-    }
-}
-
-private struct HDRToggle: View {
-    let model: EditorModel
-
-    var body: some View {
-        Toggle(isOn: Binding(get: { model.isHDR }, set: { model.setHDR($0) })) { Text("HDR").frame(maxWidth: .infinity, alignment: .leading) }
-            .toggleStyle(.switch)
-            .controlSize(.mini)
-            .font(.callout)
-            .help("Lets bright light shine brighter than white, where the screen can. HEIC and JPEG files keep it.")
     }
 }
 
@@ -97,6 +90,7 @@ private struct SectionView<Controls: View>: View {
                 .accessibilityValue(isOpen ? "Open" : "Closed")
                 if model.changedSections.contains(section) {
                     Button("Reset \(section.title)", systemImage: "arrow.counterclockwise") { model.reset(section) }
+                        .disabled(model.isReadOnly)
                         .help("Reset \(section.title)")
                     Button(isHidden ? "Show \(section.title)" : "Hide \(section.title)", systemImage: isHidden ? "eye.slash" : "eye") {
                         model.hiddenSections.formSymmetricDifference([section])
@@ -176,11 +170,9 @@ private struct OpticsSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             if model.photo?.hasLensProfile == true {
-                Toggle("Lens Profile", isOn: binding(\.lensProfile))
-                    .help("Uses the correction for the lens that the camera saved in the file.")
+                SwitchRow(title: "Lens Profile", help: "Uses the correction for the lens that the camera saved in the file.", isOn: binding(\.lensProfile))
             }
-            Toggle("Remove Chromatic Aberration", isOn: binding(\.removeChromaticAberration))
-                .help("Lines up the colors along edges near the corners.")
+            SwitchRow(title: "Remove Chromatic Aberration", help: "Lines up the colors along edges near the corners.", isOn: binding(\.removeChromaticAberration))
             SettingSlider(\.optics.distortion, model: model)
             Subheading("Defringe")
             SettingSlider(\.optics.purpleAmount, model: model)
@@ -197,6 +189,9 @@ private struct OpticsSection: View {
                         isDownloading = false
                     }
                 }
+                .buttonStyle(.glass)
+                .buttonBorderShape(.capsule)
+                .controlSize(.small)
                 .disabled(isDownloading)
                 .help("Apple has a newer way to decode this RAW. It's downloaded from Apple once.")
                 .padding(.top, 6)

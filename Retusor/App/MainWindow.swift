@@ -22,7 +22,8 @@ struct MainWindow: View {
         center
             .overlay(alignment: .top) { NoticeBanner(model: model) }
             .overlay {
-                if model.phase == .loading || state.isCopying {
+                // The welcome screen says it in its own words.
+                if model.phase == .loading || (model.phase == .ready && state.isCopying) {
                     ProgressView().controlSize(.small).padding(10).glassEffect(in: .circle)
                         .accessibilityLabel(state.isCopying ? "Copying from Photos" : "Opening")
                 }
@@ -88,15 +89,15 @@ struct MainWindow: View {
         }
         ToolbarSpacer(.fixed, placement: .primaryAction)
         ToolbarItem(placement: .primaryAction) {
+            Button(state.showsPanel ? "Hide Panel" : "Show Panel", systemImage: "sidebar.right") { state.showsPanel.toggle() }
+                .disabled(model.phase != .ready).help("Show or hide the panel (⌥⌘I)")
+        }
+        // The one that matters most, at the very end.
+        ToolbarItem(placement: .primaryAction) {
             Button("Export", systemImage: "square.and.arrow.up") { state.exports = true }
                 // The toolbar draws it as glass of its own size; asked for glass here, it comes out in another.
                 .buttonStyle(.borderedProminent)
                 .disabled(model.phase != .ready).help("Save the finished photo to a file (⇧⌘E)")
-        }
-        ToolbarSpacer(.fixed, placement: .primaryAction)
-        ToolbarItem(placement: .primaryAction) {
-            Button(state.showsPanel ? "Hide Panel" : "Show Panel", systemImage: "sidebar.right") { state.showsPanel.toggle() }
-                .disabled(model.phase != .ready).help("Show or hide the panel (⌥⌘I)")
         }
     }
 }
@@ -170,10 +171,10 @@ struct NoticeBanner: View {
     var body: some View {
         if let notice = model.notice {
             HStack(alignment: .firstTextBaseline) {
-                Image(systemName: "info.circle")
+                Image(systemName: "exclamationmark.triangle")
                 Text(notice).fixedSize(horizontal: false, vertical: true)
                 Button("Dismiss", systemImage: "xmark") { model.notice = nil }
-                    .labelStyle(.iconOnly).buttonStyle(.plain)
+                    .labelStyle(.iconOnly).buttonStyle(.plain).help("Dismiss")
             }
             .padding(12)
             .glassEffect(in: .rect(cornerRadius: 16))

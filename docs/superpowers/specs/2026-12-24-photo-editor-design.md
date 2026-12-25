@@ -115,7 +115,7 @@ The reference is Photomator: dark, calm, the photo takes the main place. One win
 ```
 
 - **Liquid Glass [user's decision, 2026-12-24]:** the window follows Apple's guidelines for macOS 27.
-  - Glass is only for what floats over the photo: the toolbar, the panel, the zoom control, notices. Controls inside the panel (histogram, curve, sliders) have no glass of their own.
+  - Glass is only for what floats over the photo: the toolbar, the panel, the zoom control, notices. Inside the panel, buttons and the knobs of sliders are glass too **[user's decision, 2026-12-25]**; the histogram and the curve are not.
   - The system's own toolbar, inspector, sheets and popovers are used, without backgrounds of ours.
   - The photo lies under the toolbar and the panel. Fitted to the window, it takes the part they leave free; enlarged, it runs underneath.
   - The toolbar holds icons in at most three groups, with one prominent button, Export. Everything in it is also in the menus.

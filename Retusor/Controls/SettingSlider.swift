@@ -39,10 +39,12 @@ struct SliderRow: View {
     let set: (Double) -> Void
     let reset: () -> Void
     @State private var isDragging = false
+    @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
         HStack(spacing: 8) {
             Text(title)
+                .foregroundStyle(isEnabled ? .primary : .tertiary)
                 .lineLimit(1)
                 .frame(width: 84, alignment: .leading)
                 .onTapGesture(count: 2, perform: reset)

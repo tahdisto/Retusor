@@ -34,7 +34,10 @@ struct GradingSection: View {
                     Text("\(title) Saturation")
                 }
             }
-            Text("\(Int(wheel.hue.rounded()))°  \(Int(wheel.saturation.rounded()))")
+            Text("H \(Int(wheel.hue.rounded()))°  S \(Int(wheel.saturation.rounded()))  L \(Int(wheel.luminance.rounded()))")
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .help("Hue, saturation and luminance")
                 .font(.caption2.monospacedDigit())
                 .foregroundStyle(.secondary)
             SliderTrackView(fraction: SliderScale.linear.fraction(of: wheel.luminance, in: luminance.range), colors: [.black, .white], onBegin: model.beginDrag,

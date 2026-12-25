@@ -17,6 +17,8 @@ struct SliderTrackView: View {
     let onReset: () -> Void
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceMotion) private var reducesMotion
     @State private var grab: CGFloat?
     @State private var resetting = false
     @State private var lastKnobPress: Date?
@@ -26,12 +28,12 @@ struct SliderTrackView: View {
     private var knob: some View {
         let isHeld = grab != nil
         return Capsule()
-            .fill(.white.opacity(isHeld ? 0.06 : 1))
-            .shadow(color: .black.opacity(isHeld ? 0 : 0.3), radius: 1.5, y: 0.5)
+            .fill(isEnabled ? AnyShapeStyle(.white.opacity(isHeld ? 0.06 : 1)) : AnyShapeStyle(Appearance.idleKnob))
+            .shadow(color: .black.opacity(isHeld || !isEnabled ? 0 : 0.3), radius: 1.5, y: 0.5)
             .frame(width: SliderGeometry.knobSize.width, height: SliderGeometry.knobSize.height)
             .glassEffect(isHeld ? .clear.interactive() : .identity, in: .capsule)
-            .scaleEffect(isHeld ? 1.5 : 1)
-            .animation(.spring(duration: 0.28, bounce: 0.35), value: isHeld)
+            .scaleEffect(isHeld && !reducesMotion ? 1.5 : 1)
+            .animation(reducesMotion ? nil : .spring(duration: 0.28, bounce: 0.35), value: isHeld)
     }
 
     var body: some View {
@@ -40,21 +42,25 @@ struct SliderTrackView: View {
             let center = SliderGeometry.knobCenter(fraction: fraction, width: width)
             let thickness = colors == nil ? SliderGeometry.plainTrack : SliderGeometry.colorTrack
             ZStack(alignment: .leading) {
-                if let colors, colors.count >= 2 {
-                    Capsule().fill(LinearGradient(colors: colors, startPoint: .leading, endPoint: .trailing))
-                        // In Light, an edge, so a track running to white doesn't fade into the panel.
-                        .overlay { if colorScheme == .light { Capsule().strokeBorder(.black.opacity(0.14), lineWidth: 0.5) } }
-                        .frame(height: thickness)
-                } else {
-                    Capsule().fill(Appearance.ink.opacity(0.14))
-                        .frame(height: thickness)
-                    if let origin {
-                        let start = SliderGeometry.knobCenter(fraction: origin, width: width)
-                        Capsule().fill(Color.accentColor).frame(width: abs(center - start), height: thickness).offset(x: min(center, start))
+                Group {
+                    if let colors, colors.count >= 2 {
+                        Capsule().fill(LinearGradient(colors: colors, startPoint: .leading, endPoint: .trailing))
+                            // In Light, an edge, so a track running to white doesn't fade into the panel.
+                            .overlay { if colorScheme == .light { Capsule().strokeBorder(.black.opacity(0.14), lineWidth: 0.5) } }
+                            .frame(height: thickness)
                     } else {
-                        Capsule().fill(Color.accentColor).frame(width: SliderGeometry.fillWidth(fraction: fraction, width: width), height: thickness)
+                        Capsule().fill(Appearance.ink.opacity(contrast == .increased ? 0.5 : 0.14))
+                            .frame(height: thickness)
+                        if let origin {
+                            let start = SliderGeometry.knobCenter(fraction: origin, width: width)
+                            Capsule().fill(Color.accentColor).frame(width: abs(center - start), height: thickness).offset(x: min(center, start))
+                        } else {
+                            Capsule().fill(Color.accentColor).frame(width: SliderGeometry.fillWidth(fraction: fraction, width: width), height: thickness)
+                        }
                     }
                 }
+                // The knob covers it, on or off.
+                .opacity(isEnabled ? 1 : 0.45)
                 knob
                     .offset(x: center - SliderGeometry.knobSize.width / 2)
             }
@@ -95,7 +101,6 @@ struct SliderTrackView: View {
         .frame(height: 22)
         // Its own arrow, so a cursor left behind by something else (a label's left-right scrub cursor) doesn't stay.
         .pointerStyle(.default)
-        .opacity(isEnabled ? 1 : 0.45)
         .accessibilityElement()
     }
 }

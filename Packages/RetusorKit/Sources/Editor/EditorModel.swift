@@ -83,9 +83,13 @@ import Observation
     @ObservationIgnored private var original: (any NSObjectProtocol)?
     @ObservationIgnored private var stamp: PhotoStamp?
     @ObservationIgnored private var document = EditDocument()
+    /// Of every photo opened since launch.
+    @ObservationIgnored private var histories: [PhotoID: EditHistory] = [:]
     /// Goes up with every photo asked for, so work for an earlier one knows that it's late.
     @ObservationIgnored private var ticket = 0
     @ObservationIgnored private var decodedWith = DecodeOptions()
+    /// Asked for and not possible, so not to be tried again at every step of a slider.
+    @ObservationIgnored private var failedOptions: DecodeOptions?
     @ObservationIgnored private var decoding: Task<Void, Never>?
 
     @ObservationIgnored private var rendering: Task<Void, Never>?
@@ -171,6 +175,11 @@ import Observation
     }
 
     private func close() {
+        if let id, history.canUndo || history.canRedo {
+            history.end()
+            histories[id] = history
+        }
+        failedOptions = nil
         history = EditHistory(EditSettings())
         document = EditDocument()
         (photo, preview, frame, histogram, notice, saveLocation, url, id) = (nil, nil, nil, nil, nil, nil, nil, nil)
@@ -190,10 +199,11 @@ import Observation
 
     private func take(_ edits: LoadedEdits) {
         switch edits {
-        case .none: break
+        case .none: bringBackHistory(of: EditSettings())
         case .edits(let saved):
             document = saved
             history = EditHistory(saved.settings)
+            bringBackHistory(of: saved.settings)
         case .newerFormat:
             isReadOnly = true
             notice = "This photo was edited with a newer version of Retușor. You can look at it, but not change it."
@@ -209,12 +219,19 @@ import Observation
         publish()
     }
 
+    /// Unless the edits were changed by someone else since, and the steps lead somewhere else.
+    private func bringBackHistory(of settings: EditSettings) {
+        if let id, let earlier = histories[id], earlier.current == settings { history = earlier }
+    }
+
     private func take(_ photo: DecodedPhoto, decodedWith options: DecodeOptions) {
         self.photo = photo
         // From here on it's the version that was really used, or the first save would look like a change of it.
         document.decoder = photo.decoderVersion ?? document.decoder
         decodedWith = options
         decodedWith.decoderVersion = document.decoder
+        decodedWith.hdr = decodeOptions.hdr && options.hdr
+        failedOptions = nil
         measure()
     }
 
@@ -360,14 +377,16 @@ import Observation
 
     private func settingsChanged() {
         settingsVersion += 1
-        if let photo, photo.format.isRaw, decodeOptions != decodedWith { decodeAgain() }
+        if let photo, photo.format.isRaw, decodeOptions != decodedWith, decodeOptions != failedOptions { decodeAgain() }
         refresh()
     }
 
     // MARK: Decoding
 
     private var decodeOptions: DecodeOptions {
-        DecodeOptions(decoderVersion: document.decoder, lensProfile: settings.optics.lensProfile, hdr: settings.hdr == true)
+        DecodeOptions(decoderVersion: document.decoder, lensProfile: settings.optics.lensProfile,
+                      // Other RAW files have all of their light anyway.
+                      hdr: settings.hdr == true && photo?.format ?? .proRAW == .proRAW)
     }
 
     /// For a choice the RAW decoder makes. The photo stays on screen as it is until it's done.
@@ -387,6 +406,7 @@ import Observation
                 refresh()
             } catch {
                 guard ticket == self.ticket else { return }
+                failedOptions = options
                 notice = Self.words(error)
             }
         }

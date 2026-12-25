@@ -97,8 +97,10 @@ private struct CustomShape: View {
             HStack {
                 Button("Cancel", role: .cancel) { finish(nil) }.keyboardShortcut(.cancelAction)
                 Spacer()
-                Button("Apply") { finish(shape) }.keyboardShortcut(.defaultAction).disabled(shape == nil)
+                Button("Apply") { finish(shape) }.keyboardShortcut(.defaultAction).buttonStyle(.glassProminent).disabled(shape == nil)
             }
+            .buttonStyle(.glass)
+            .buttonBorderShape(.capsule)
         }
         .padding(16)
         .frame(width: 240)

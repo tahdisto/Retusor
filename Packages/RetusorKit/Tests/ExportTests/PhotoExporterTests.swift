@@ -319,6 +319,11 @@ import simd
         }
     }
 
+    @Test func aFolderThatIsGoneIsNamed() async throws {
+        let photo = try await photo(PixelSize(width: 60, height: 40)), gone = folder.appending(path: "Stick/out.jpg")
+        await #expect(throws: ExportError.cannotWrite("The folder “Stick” isn't there anymore.")) { try await exporter.export(photo, settings: EditSettings(), options: ExportOptions(), to: gone) }
+    }
+
     @Test func everyFormatKeepsThePrintResolution() async throws {
         let url = folder.appending(path: "print.jpg")
         try FixtureFiles.write(picture(PixelSize(width: 60, height: 40)), to: url, type: .jpeg, properties: [kCGImagePropertyDPIWidth: 300, kCGImagePropertyDPIHeight: 300])

@@ -68,6 +68,7 @@ private struct ImageItems: View {
     var body: some View {
         Group {
             Button("Crop", systemImage: "crop") { state.tab = .crop }
+                .keyboardShortcut("r", modifiers: [])
                 .disabled(state.tab == .crop)
             Toggle("HDR", systemImage: "sun.max", isOn: Binding(get: { model.isHDR }, set: { model.setHDR($0) }))
             Divider()
@@ -78,7 +79,7 @@ private struct ImageItems: View {
             Button("Flip Horizontally", systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right") { state.crop.flip(horizontally: true) }
             Button("Flip Vertically", systemImage: "arrow.up.and.down.righttriangle.up.righttriangle.down") { state.crop.flip(horizontally: false) }
         }
-        .disabled(model.phase != .ready || model.isReadOnly)
+        .disabled(model.phase != .ready || model.isReadOnly || state.exports)
     }
 }
 
@@ -97,11 +98,16 @@ private struct ViewItems: View {
             Button("Zoom Out", systemImage: "minus.magnifyingglass") { state.zoom(by: 1 / 1.5) }
                 .keyboardShortcut("-")
             Divider()
+            // These keys do more than a menu can, held or in the Crop tab, so AppDelegate takes them first.
+            Toggle("Show Original", systemImage: "square.split.2x1", isOn: Bindable(model).showsOriginal)
+                .keyboardShortcut("\\", modifiers: [])
             Toggle("Photo Only", systemImage: "photo", isOn: $state.photoOnly)
+                .keyboardShortcut("f", modifiers: [])
         }
-        .disabled(model.phase != .ready)
+        .disabled(model.phase != .ready || state.exports)
         Button(state.showsPanel ? "Hide Panel" : "Show Panel", systemImage: "sidebar.right") { state.showsPanel.toggle() }
             .keyboardShortcut("i", modifiers: [.command, .option])
+            .disabled(model.phase != .ready || state.photoOnly)
         Divider()
     }
 }

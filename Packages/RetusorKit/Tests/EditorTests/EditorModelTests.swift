@@ -568,4 +568,89 @@ import UniformTypeIdentifiers
         model.resetAll()
         #expect(!model.canReset && model.changedSections.isEmpty)
     }
+
+    // MARK: Coming back
+
+    @Test func eachPhotoKeepsItsHistoryWhileTheAppIsOpen() async throws {
+        let a = try photo("a.png"), b = try photo("b.png")
+        await model.open(a, as: .file(a))
+        model.change { $0.light.exposure = 1 }
+        model.change { $0.light.contrast = 50 }
+        model.undo()
+        await model.open(b, as: .file(b))
+        #expect(!model.canUndo && !model.canRedo)
+        await model.open(a, as: .file(a))
+        #expect(model.settings.light.exposure == 1 && model.canUndo && model.canRedo)
+        model.redo()
+        #expect(model.settings.light.contrast == 50)
+        model.undo()
+        model.undo()
+        #expect(model.settings.isIdentity && !model.canUndo)
+        // Changed elsewhere meanwhile, the photo has no use for the old steps.
+        model.redo()
+        await model.flush()
+        await model.open(b, as: .file(b))
+        var other = EditDocument(seed: 1)
+        other.settings.light.exposure = 3
+        try JSONEncoder().encode(other).write(to: sidecar(a))
+        await model.open(a, as: .file(a))
+        #expect(model.settings.light.exposure == 3 && !model.canUndo)
+    }
+
+    /// The disk is gone, and the switch asks for the file again.
+    @Test func aRawThatIsGoneSaysSoOnce() async throws {
+        let url = folder.appending(path: "a.dng")
+        try FixtureFiles.bayerDNG(at: url)
+        await model.open(url, as: .file(url))
+        try FileManager.default.removeItem(at: url)
+        // Plain RAW has all of its light already.
+        model.setHDR(true)
+        await model.settle()
+        #expect(model.notice == nil && model.isHDR)
+        model.change { $0.optics.lensProfile = false }
+        await model.settle()
+        #expect(model.notice != nil)
+        model.notice = nil
+        for step in 1...3 {
+            model.change { $0.light.exposure = Double(step) / 10 }
+            await model.settle()
+        }
+        #expect(model.notice == nil)
+    }
+
+    @Test func lightHoldsTheHDRSwitch() async throws {
+        let url = folder.appending(path: "hdr.heic")
+        try FixtureFiles.gainMapPhoto(at: url, type: .heic)
+        await model.open(url, as: .file(url))
+        model.setHDR(false)
+        #expect(model.changedSections == [.light])
+        model.reset(.light)
+        #expect(model.isHDR && model.changedSections.isEmpty)
+    }
+
+    // MARK: Extremes
+
+    /// Every slider at one end or the other, over black, sixteen times white and pure colors.
+    @Test(arguments: [SourceImage.Encoding.display, .sceneNeutral, .sceneApple]) func slidersAtTheirEndsGiveColorsThatExist(encoding: SourceImage.Encoding) async throws {
+        let patches: [SIMD4<Float>] = [SIMD4(0, 0, 0, 1), SIMD4(16, 16, 16, 1), SIMD4(1, 0, 0, 1), SIMD4(0, 16, 0, 1), SIMD4(0, 0, 0.001, 1), SIMD4(0.18, 0.18, 0.18, 1)]
+        let photo = TestImages.source(PixelSize(width: 96, height: 32), encoding: encoding, headroom: 16, asShot: encoding == .display ? nil : WhitePoint(temperature: 5000, tint: 0),
+                                      gain: encoding == .display ? { x, _ in x % 32 < 16 ? 3 : 0 } : nil) { x, _ in patches[x / 16] }
+        for pattern in 0..<6 {
+            var settings = EditSettings()
+            for (index, item) in SliderList.all.enumerated() {
+                let isHigh = [true, false, index % 2 == 0, index % 2 == 1, index % 3 == 0, index % 5 < 2][pattern]
+                settings[keyPath: item.path] = isHigh ? item.range.upperBound : item.range.lowerBound
+            }
+            settings.color.whiteBalance = encoding == .display ? .relative(temperature: pattern % 2 == 0 ? 100 : -100, tint: pattern % 3 == 0 ? 100 : -100)
+                : .kelvin(temperature: pattern % 2 == 0 ? 50000 : 2000, tint: pattern % 3 == 0 ? 150 : -150)
+            for hdr in [true, false] {
+                settings.hdr = hdr
+                let whole = settings.normalized()
+                var request = RenderRequest(settings: whole, region: CGRect(origin: .zero, size: Self.renderer.outputSize(whole, source: photo).cgSize), scale: 1)
+                request.peak = 4
+                let picture = try await Self.renderer.render(request, source: photo).read()
+                #expect(picture.values.allSatisfy { $0.x.isFinite && $0.y.isFinite && $0.z.isFinite && $0.min() >= 0 && max($0.x, $0.y, $0.z) <= (hdr ? 4.01 : 1.001) }, "\(pattern), HDR \(hdr)")
+            }
+        }
+    }
 }

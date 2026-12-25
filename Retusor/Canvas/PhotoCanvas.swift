@@ -20,6 +20,8 @@ struct PhotoCanvas: View {
 
     /// The crop's handles need room around the photo.
     private func covered(_ insets: EdgeInsets) -> EdgeInsets {
+        // Nothing lies over it then, whatever the hidden title bar takes.
+        if state.photoOnly { return EdgeInsets() }
         guard state.tab == .crop else { return insets }
         let room = 24.0
         return EdgeInsets(top: insets.top + room, leading: insets.leading + room, bottom: insets.bottom + room, trailing: insets.trailing + room)

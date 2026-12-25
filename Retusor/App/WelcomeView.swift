@@ -7,10 +7,15 @@ struct WelcomeView: View {
 
     var body: some View {
         VStack(spacing: 14) {
-            Image(systemName: problem == nil ? "photo" : "exclamationmark.triangle")
-                .font(.system(size: 44, weight: .light))
-                .foregroundStyle(.tertiary)
-            Text(problem ?? "Drop a photo here, or open one.")
+            if state.isCopying {
+                ProgressView().frame(height: 44)
+            } else {
+                Image(systemName: problem == nil ? "photo" : "exclamationmark.triangle")
+                    .font(.system(size: 44, weight: .light))
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+            }
+            Text(state.isCopying ? "Copying from Photos…" : problem ?? "Drop a photo here, or open one.")
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 420)

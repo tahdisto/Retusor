@@ -10,7 +10,10 @@ public enum EditSection: String, CaseIterable, Identifiable, Sendable {
 
     public func reset(_ settings: inout EditSettings) {
         switch self {
-        case .light: settings.light = .init()
+        case .light:
+            settings.light = .init()
+            // Its switch is in this section.
+            settings.hdr = nil
         case .color: settings.color = .init()
         case .curve: settings.curve = .init()
         case .mixer: settings.mixer = .init()

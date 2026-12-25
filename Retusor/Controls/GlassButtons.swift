@@ -21,6 +21,22 @@ extension View {
     }
 }
 
+/// A setting that's on or off, in the panel.
+struct SwitchRow: View {
+    let title: String
+    let help: String
+    @Binding var isOn: Bool
+
+    var body: some View {
+        Toggle(isOn: $isOn) { Text(title).frame(maxWidth: .infinity, alignment: .leading) }
+            .toggleStyle(.switch)
+            .controlSize(.mini)
+            .font(.callout)
+            .frame(height: 22)
+            .help(help)
+    }
+}
+
 /// A round or a capsule glass button that stays lit while it's on.
 struct GlassToggle: View {
     let title: String

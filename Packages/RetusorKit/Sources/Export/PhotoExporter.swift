@@ -143,7 +143,9 @@ public actor PhotoExporter {
 
     /// Beside its destination first, then into place, so a failure leaves no half of a file.
     private func write(to url: URL, replacing: Bool, _ writeDraft: (URL) throws -> Void) throws {
-        let files = FileManager.default
+        let files = FileManager.default, place = url.deletingLastPathComponent()
+        // The system would say that the file isn't there, which is why it's being written.
+        guard exists(place) else { throw ExportError.cannotWrite("The folder “\(place.lastPathComponent)” isn't there anymore.") }
         do {
             let folder = try files.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: url, create: true)
             defer { try? files.removeItem(at: folder) }
