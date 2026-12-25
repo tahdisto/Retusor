@@ -46,15 +46,32 @@ struct CurveEditor: View {
                         guard let drag, value.translation != .zero else { return }
                         model.change { drag.move(to: place(value.location, in: geometry.size), curve: &$0.curve) }
                     }
-                    .onEnded { _ in
-                        drag = nil
-                        model.endDrag()
-                    })
+                    .onEnded { _ in end() })
+                .onDisappear { if drag != nil { end() } }
         }
         .background(Appearance.graph)
         .clipShape(.rect(cornerRadius: 5))
-        .accessibilityElement()
+        .accessibilityElement(children: .contain)
         .accessibilityLabel("Curve")
+        // The parametric curve has its sliders; the others are changed by their points.
+        .accessibilityHidden(page == .parametric)
+        .accessibilityChildren {
+            ForEach(Array(page.points(of: curve).enumerated()), id: \.offset) { index, point in
+                Rectangle()
+                    .accessibilityLabel("Point at \(Int((point.x * 255).rounded()))")
+                    .accessibilityValue("\(Int((point.y * 255).rounded()))")
+                    .accessibilityAdjustableAction { direction in
+                        model.change { page.movePoint(index, by: direction == .increment ? 0.02 : -0.02, in: &$0.curve) }
+                    }
+                    .accessibilityAction(named: "Remove Point") { model.change { page.removePoint(at: CGPoint(x: point.x, y: point.y), from: &$0.curve) } }
+            }
+        }
+        .accessibilityAction(named: "Add Point") { model.change { page.addPoint(to: &$0.curve) } }
+    }
+
+    private func end() {
+        drag = nil
+        model.endDrag()
     }
 
     /// 0…1 with black at the bottom left.

@@ -39,6 +39,21 @@ public enum CurvePage: String, CaseIterable, Identifiable, Sendable {
         guard let index = CurveDrag.nearest(to: place, in: all), index > 0, index < all.count - 1 else { return }
         curve[keyPath: points].remove(at: index)
     }
+
+    /// Puts a point on the curve in the middle of its widest gap.
+    public func addPoint(to curve: inout CurveSettings) {
+        guard let points else { return }
+        let all = curve[keyPath: points]
+        guard all.count < CurveDrag.mostPoints, let gap = (1..<all.count).max(by: { all[$0].x - all[$0 - 1].x < all[$1].x - all[$1 - 1].x }) else { return }
+        let x = (all[gap - 1].x + all[gap].x) / 2, samples = samples(of: curve, count: 1025)
+        curve[keyPath: points].insert(CurvePoint(x: x, y: samples[Int((x * 1024).rounded())]), at: gap)
+    }
+
+    /// Up or down, 0…1.
+    public func movePoint(_ index: Int, by amount: Double, in curve: inout CurveSettings) {
+        guard let points, curve[keyPath: points].indices.contains(index) else { return }
+        curve[keyPath: points][index].y = min(1, max(0, curve[keyPath: points][index].y + amount))
+    }
 }
 
 /// What a drag in the graph moves, picked where it starts and kept until it ends. Places are 0…1 with black at the
@@ -56,7 +71,7 @@ public struct CurveDrag: Sendable {
 
     private static let reach = 0.055
     private static let gap = 0.01
-    private static let mostPoints = 16
+    static let mostPoints = 16
     // Key paths written in code hold nothing that changes.
     nonisolated(unsafe) private static let tones: [WritableKeyPath<CurveSettings, Double>] = [\.shadows, \.darks, \.lights, \.highlights]
 

@@ -27,6 +27,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let window = event.window, window.isMainWindow, window.attachedSheet == nil, !(window.firstResponder is NSText),
                   let key = CanvasKey(event) else { return event }
             if event.isARepeat, key != .hand { return nil }
+            // After a number was typed nobody has the keyboard, and the space bar is the canvas's own.
+            if key == .hand, window.firstResponder === window { window.makeFirstResponder(AppState.shared.canvas) }
             return AppState.shared.press(key, isDown: event.type == .keyDown) ? nil : event
         }
     }
@@ -43,10 +45,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        Task {
-            await AppState.shared.model.flush()
-            sender.reply(toApplicationShouldTerminate: true)
-        }
+        Task { sender.reply(toApplicationShouldTerminate: await mayQuit()) }
         return .terminateLater
+    }
+
+    /// Saves, and asks what to do if that doesn't work.
+    private func mayQuit() async -> Bool {
+        let model = AppState.shared.model
+        while await !model.flush() {
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = "The latest edits couldn't be saved. Quit anyway?"
+            alert.informativeText = model.notice ?? ""
+            alert.addButton(withTitle: "Try Again")
+            alert.addButton(withTitle: "Cancel")
+            alert.addButton(withTitle: "Quit and Lose Edits").hasDestructiveAction = true
+            switch alert.runModal() {
+            case .alertFirstButtonReturn: continue
+            case .alertThirdButtonReturn: return true
+            default: return false
+            }
+        }
+        return true
     }
 }

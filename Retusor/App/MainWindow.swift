@@ -17,6 +17,13 @@ struct MainWindow: View {
 
     var body: some View {
         center
+            .overlay(alignment: .top) { NoticeBanner(model: model) }
+            .overlay {
+                if model.phase == .loading || state.isCopying {
+                    ProgressView().controlSize(.small).padding(10).glassEffect(in: .circle)
+                        .accessibilityLabel(state.isCopying ? "Copying from Photos" : "Opening")
+                }
+            }
             .frame(minWidth: 560, maxWidth: .infinity, minHeight: 600, maxHeight: .infinity)
             .inspector(isPresented: showsPanel) {
                 SidePanel(state: state, model: model)
@@ -60,9 +67,7 @@ struct MainWindow: View {
             WelcomeView(state: state, problem: reason)
         case .loading, .ready:
             PhotoCanvas(state: state, model: model)
-                .overlay(alignment: .top) { NoticeBanner(model: model) }
                 .overlay(alignment: .bottom) { if model.phase == .ready, !state.photoOnly, state.tab != .crop { ZoomControl(state: state, model: model) } }
-                .overlay { if model.phase == .loading { ProgressView().controlSize(.small).padding(10).glassEffect(in: .circle) } }
         }
     }
 
@@ -113,6 +118,7 @@ struct SidePanel: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .controlSize(.large)
+                .disabled(model.phase != .ready)
                 if state.tab == .edit { HistogramView(model: model) }
             }
             .padding(EdgeInsets(top: 10, leading: 14, bottom: 10, trailing: 14))

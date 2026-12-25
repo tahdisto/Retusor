@@ -35,6 +35,12 @@ enum PanelTab: String, CaseIterable, Identifiable {
     var showsPanel = true
     var photoOnly = false
     var picksFromPhotos = false
+    /// A photo picked from Photos is on its way, maybe from iCloud.
+    private(set) var isCopying = false
+    /// Goes up with every photo asked for, so that a slow copy knows it's no longer wanted.
+    @ObservationIgnored private var request = 0
+    /// Takes the space bar after a number was typed, when nothing else has the keyboard.
+    @ObservationIgnored weak var canvas: NSView?
     var exports = false
     /// As they were for the last file, also after the app was closed.
     var exportOptions = AppState.savedExportOptions {
@@ -79,6 +85,8 @@ enum PanelTab: String, CaseIterable, Identifiable {
     }
 
     func open(_ url: URL) {
+        request += 1
+        isCopying = false
         Task {
             title = url.lastPathComponent
             NSDocumentController.shared.noteNewRecentDocumentURL(url)
@@ -90,13 +98,20 @@ enum PanelTab: String, CaseIterable, Identifiable {
 
     /// `item` is what the system's photo picker handed over.
     func open(_ item: PickedPhoto) {
+        request += 1
+        let request = request
+        isCopying = true
         Task {
-            leaveTools()
             do {
                 let copy = try await photos.copy(item)
+                guard request == self.request else { return }
+                isCopying = false
+                leaveTools()
                 title = item.name
                 await model.open(copy, as: .photos(item.identifier))
             } catch {
+                guard request == self.request else { return }
+                isCopying = false
                 model.notice = "The photo couldn't be copied from Photos. \(error.localizedDescription)"
             }
         }
@@ -104,6 +119,7 @@ enum PanelTab: String, CaseIterable, Identifiable {
 
     private func leaveTools() {
         tab = .edit
+        picksWhite = false
         exports = false
         model.showsOriginal = false
     }

@@ -28,9 +28,12 @@ struct GradingSection: View {
                 }
             }, onEnd: model.endDrag)
             .aspectRatio(1, contentMode: .fit)
-            .accessibilityElement()
-            .accessibilityLabel(title)
-            .accessibilityValue("Hue \(Int(wheel.hue.rounded())), saturation \(Int(wheel.saturation.rounded()))")
+            .accessibilityRepresentation {
+                Slider(value: Binding(get: { wheel.hue }, set: { hue in model.change { $0.grading[keyPath: path].hue = hue } }), in: 0...360, step: 5) { Text("\(title) Hue") }
+                Slider(value: Binding(get: { wheel.saturation }, set: { saturation in model.change { $0.grading[keyPath: path].saturation = saturation } }), in: 0...100, step: 5) {
+                    Text("\(title) Saturation")
+                }
+            }
             Text("\(Int(wheel.hue.rounded()))°  \(Int(wheel.saturation.rounded()))")
                 .font(.caption2.monospacedDigit())
                 .foregroundStyle(.secondary)
@@ -39,6 +42,8 @@ struct GradingSection: View {
                             onEnd: model.endDrag, onReset: { model.change { $0[keyPath: luminance.path] = 0 } })
                 .help(luminance.help)
                 .accessibilityLabel("\(title) Luminance")
+                .accessibilityValue(Text(wheel.luminance, format: .number.precision(.fractionLength(0))))
+                .accessibilityAdjustableAction { direction in model.change { $0[keyPath: luminance.path] += direction == .increment ? 5 : -5 } }
         }
     }
 }
@@ -81,11 +86,14 @@ private struct ColorWheel: View {
                     let x = value.location.x - side / 2, y = side / 2 - value.location.y, degrees = atan2(y, x) * 180 / .pi
                     onChange((degrees < 0 ? degrees + 360 : degrees).rounded(), min(100, hypot(x, y) / radius * 100).rounded())
                 }
-                .onEnded { _ in
-                    (isDragging, isReset) = (false, false)
-                    onEnd()
-                })
+                .onEnded { _ in end() })
+            .onDisappear { end() }
         }
         .help("Drag to lay in a color. Double-click to take it out.")
+    }
+
+    private func end() {
+        if isDragging { onEnd() }
+        (isDragging, isReset) = (false, false)
     }
 }

@@ -76,6 +76,8 @@ struct SliderTrackView: View {
                     grab = onKnob ? drag.startLocation.x - center : 0
                     onBegin()
                 }
+                // A drag isn't half of a double click.
+                if abs(drag.translation.width) > 2 { lastKnobPress = nil }
                 guard !resetting, let grab else { return }
                 onChange(SliderGeometry.fraction(atX: drag.location.x - grab, width: width))
             }.onEnded { _ in
@@ -83,6 +85,11 @@ struct SliderTrackView: View {
                 resetting = false
                 grab = nil
             })
+        }
+        // Its panel may close while it's held.
+        .onDisappear {
+            if grab != nil, !resetting { onEnd() }
+            (grab, resetting) = (nil, false)
         }
         .frame(minWidth: 40, maxWidth: .infinity)
         .frame(height: 22)

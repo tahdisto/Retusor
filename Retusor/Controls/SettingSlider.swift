@@ -55,13 +55,8 @@ struct SliderRow: View {
                     let fraction = scale.fraction(of: value, in: range) + (direction == .increment ? 0.05 : -0.05)
                     set(clamped((scale.value(at: fraction, in: range) / step).rounded() * step))
                 }
-            TextField(title, value: Binding(get: { value }, set: { set(clamped($0)) }), format: format)
-                .labelsHidden()
-                .textFieldStyle(.plain)
-                .multilineTextAlignment(.trailing)
-                .monospacedDigit()
+            NumberField(title: title, value: value, decimals: decimals, step: decimals == 2 ? 0.1 : step) { set(clamped($0)) }
                 .frame(width: 44)
-                .arrowSteps(decimals == 2 ? 0.1 : step, value: value) { set(clamped($0)) }
         }
         .font(.callout)
         .help(help)

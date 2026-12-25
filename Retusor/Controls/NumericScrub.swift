@@ -27,6 +27,10 @@ private struct NumericScrub: ViewModifier {
                     start = nil
                     onEnd()
                 })
+            .onDisappear {
+                if start != nil { onEnd() }
+                start = nil
+            }
     }
 }
 
