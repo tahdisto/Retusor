@@ -26,6 +26,7 @@ final class GPU {
     let device: MTLDevice
     let queue: MTLCommandQueue
     let pool: TexturePool
+    let film = FilmTables()
     private let library: MTLLibrary
     private var pipelines: [String: MTLComputePipelineState] = [:]
 
@@ -50,16 +51,28 @@ final class GPU {
         return buffer
     }
 
+    /// A cube of colors to look others up in.
+    func table(_ side: Int) throws -> MTLTexture {
+        let descriptor = MTLTextureDescriptor()
+        descriptor.textureType = .type3D
+        descriptor.pixelFormat = .rgba16Float
+        (descriptor.width, descriptor.height, descriptor.depth) = (side, side, side)
+        descriptor.usage = [.shaderRead, .shaderWrite]
+        descriptor.storageMode = .private
+        guard let texture = device.makeTexture(descriptor: descriptor) else { throw EngineError.allocation }
+        return texture
+    }
+
     /// Runs `name` once for each pixel of `size`. `textures` are bound in order, nil ones left out.
     func run<Uniforms>(_ name: String, on encoder: MTLComputeCommandEncoder, textures: [MTLTexture?], buffers: [MTLBuffer] = [],
-                       uniforms: Uniforms, size: (width: Int, height: Int)) throws {
+                       uniforms: Uniforms, size: (width: Int, height: Int), depth: Int = 1) throws {
         let pipeline = try pipeline(name)
         encoder.setComputePipelineState(pipeline)
         for (index, texture) in textures.enumerated() { encoder.setTexture(texture, index: index) }
         withUnsafeBytes(of: uniforms) { encoder.setBytes($0.baseAddress!, length: $0.count, index: 0) }
         for (index, buffer) in buffers.enumerated() { encoder.setBuffer(buffer, offset: 0, index: index + 1) }
         let across = pipeline.threadExecutionWidth
-        encoder.dispatchThreads(MTLSize(width: size.width, height: size.height, depth: 1),
+        encoder.dispatchThreads(MTLSize(width: size.width, height: size.height, depth: depth),
                                 threadsPerThreadgroup: MTLSize(width: across, height: pipeline.maxTotalThreadsPerThreadgroup / across, depth: 1))
     }
 }

@@ -5,8 +5,10 @@ import Foundation
 enum ToneCurves {
     /// How much of the gain map shows. In HDR it's what there's room for under the peak, as ISO 21496-1 has it. Without,
     /// it's none in an untouched photo, and more as highlights or exposure come down.
-    static func gainWeight(_ light: LightSettings, source: SourceImage, peak: Double) -> Double {
+    /// On film it's all there: film has room for it.
+    static func gainWeight(_ light: LightSettings, source: SourceImage, peak: Double, onFilm: Bool = false) -> Double {
         guard source.gain != nil else { return 0 }
+        if onFilm { return 1 }
         let room = source.headroom > 1 ? log2(peak) / log2(Double(source.headroom)) : 0
         // A ProRAW's lights aren't clipped, so there's nothing to bring back.
         if source.encoding != .display { return min(1, max(0, room)) }
@@ -36,6 +38,25 @@ enum ToneCurves {
         if abs(u) < 1 { p += light.contrast / 100 * 0.6 * d * (1 - u * u) * (1 - u * u) }
         return p
     }
+
+    /// The light in front of the camera that leaves a tone in a finished photo, middle gray staying where it is. Brighter
+    /// than white it goes on in step. What a phone does to each area can't be undone.
+    static func sceneLight(_ tone: Double) -> Double {
+        guard tone > 0 else { return 0 }
+        let place = min(1, tone).squareRoot() * Double(sceneTable.count - 1), low = min(sceneTable.count - 2, Int(place)), part = place - Double(low)
+        return (Double(sceneTable[low]) * (1 - part) + Double(sceneTable[low + 1]) * part) * max(1, tone)
+    }
+
+    /// 256 values for tones 0…1 whose square roots are evenly spaced.
+    static let sceneTable: [Float] = {
+        func light(_ tone: Double) -> Double {
+            let high = max(1, apple.firstIndex { Double($0) >= tone } ?? apple.count - 1)
+            let part = (tone - Double(apple[high - 1])) / Double(apple[high] - apple[high - 1])
+            return pow((Double(high - 1) + part) / Double(apple.count - 1), 2)
+        }
+        let scale = 0.18 / light(0.18)
+        return (0..<256).map { Float(light(pow(Double($0) / 255, 2)) * scale) }
+    }()
 
     /// Apple's default RAW curve, 64 values for tones 0…1 whose square roots are evenly spaced. Read off the system's
     /// decoder on macOS 27 with a synthetic RAW.

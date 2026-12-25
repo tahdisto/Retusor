@@ -172,6 +172,8 @@ static float3 curve(float3 x, constant DevelopUniforms &u, constant float *apple
 /// Brings light of any brightness into what a screen can show.
 static float3 developed(float3 color, constant DevelopUniforms &u, constant float *apple) {
     color = clamp(color, 0.0, 65504.0);
+    // Left for the film.
+    if (u.encoding == 3) { return color; }
     float3 each = curve(color, u, apple);
     if (u.encoding != 2) {
         // Bending each channel by itself pales a bright color toward white and shifts its hue; bending all by the

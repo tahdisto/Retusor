@@ -16,6 +16,8 @@ struct RenderPlan {
     let peak: Double
     /// What will be kept of the picture, in the same pixels as the region at full size.
     let crop: CGRect
+    /// The film, when the photo is shown on one.
+    let emulsion: Emulsion?
 
     init(_ request: RenderRequest, source: SourceImage) throws {
         let region = request.region
@@ -32,6 +34,7 @@ struct RenderPlan {
             : CGRect(origin: .zero, size: transform.crop.size)
         showsSharpenMask = request.overlay == .sharpenMask
         peak = source.isHDR(settings) && request.peak.isFinite ? min(16, max(1, request.peak)) : 1
+        emulsion = showsSharpenMask ? nil : Emulsion(settings, source: source.size, scale: scale)
         // Neighboring regions share their rounded edge, so tiles meet.
         let left = Int((region.minX * scale).rounded()), top = Int((region.minY * scale).rounded())
         grid = GridRect(x: left, y: top, width: max(1, Int((region.maxX * scale).rounded()) - left),

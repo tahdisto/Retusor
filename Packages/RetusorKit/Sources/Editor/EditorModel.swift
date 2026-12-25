@@ -2,6 +2,7 @@ import CoreGraphics
 import Decode
 import Edits
 import Engine
+import Film
 import Export
 import Foundation
 import Library
@@ -391,9 +392,11 @@ import Observation
     // MARK: Decoding
 
     private var decodeOptions: DecodeOptions {
-        DecodeOptions(decoderVersion: document.decoder, lensProfile: settings.optics.lensProfile,
+        // Film has a curve of its own, and is exposed by the light that was there.
+        let isOnFilm = FilmCatalog.shared.film(for: settings.film) != nil && photo?.format ?? .proRAW == .proRAW
+        return DecodeOptions(decoderVersion: document.decoder, lensProfile: settings.optics.lensProfile, localToneMap: !isOnFilm,
                       // Other RAW files have all of their light anyway.
-                      hdr: settings.hdr == true && photo?.format ?? .proRAW == .proRAW)
+                      hdr: settings.hdr == true && !isOnFilm && photo?.format ?? .proRAW == .proRAW)
     }
 
     /// For a choice the RAW decoder makes. The photo stays on screen as it is until it's done.

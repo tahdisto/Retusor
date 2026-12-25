@@ -10,7 +10,7 @@ public actor Renderer {
     private var caches: [Caching: StageCache] = [:]
     private let denoise = DenoiseStage()
     private let geometry = GeometryStage()
-    private let stages: [any RenderStage] = [LookStage(), FinishStage()]
+    private let stages: [any RenderStage] = [LookStage(), LightStage(), DevelopStage(), PrintStage(), FinishStage()]
     /// Each photo's surroundings, made once.
     private var locals: [(photo: UUID, texture: PooledTexture)] = []
     private var aberrations: [(photo: UUID, value: ChromaticAberration)] = []

@@ -618,6 +618,25 @@ import UniformTypeIdentifiers
         #expect(model.notice == nil)
     }
 
+    private nonisolated static let proRAW = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../../../Samples/iphone12pro-proraw.dng").standardizedFileURL
+
+    /// Film is exposed by the light that was there, so the file is read again without what Apple does to it. Sliders moved in
+    /// the meantime stay, and the last choice is the one that counts.
+    @Test(.enabled(if: FileManager.default.fileExists(atPath: proRAW.path(percentEncoded: false)), "Run scripts/fetch-samples.sh first."))
+    func aProRAWIsReadAgainForFilm() async throws {
+        let url = folder.appending(path: "a.dng")
+        try FileManager.default.copyItem(at: Self.proRAW, to: url)
+        await model.open(url, as: .file(url))
+        #expect(model.photo?.source.encoding == .sceneApple)
+        model.change { $0.film.isOn = true }
+        model.change { $0.light.exposure = 0.5 }
+        await model.settle()
+        #expect(model.photo?.source.encoding == .sceneNeutral && model.settings.light.exposure == 0.5 && model.notice == nil)
+        for isOn in [false, true, false] { model.change { $0.film.isOn = isOn } }
+        await model.settle()
+        #expect(model.photo?.source.encoding == .sceneApple && !model.settings.film.isOn && model.settings.light.exposure == 0.5)
+    }
+
     @Test func lightHoldsTheHDRSwitch() async throws {
         let url = folder.appending(path: "hdr.heic")
         try FixtureFiles.gainMapPhoto(at: url, type: .heic)

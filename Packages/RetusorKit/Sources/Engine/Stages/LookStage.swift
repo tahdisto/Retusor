@@ -69,19 +69,21 @@ struct LookStage: RenderStage {
         var crop: CGRect?
         var peak: Double
         var encoding: SourceImage.Encoding
+        /// Film is developed later, by its own curves.
+        var isDeveloped: Bool
     }
 
     func key(_ plan: RenderPlan) -> AnyHashable? {
         let settings = plan.settings, detail = settings.detail
         let isToned = settings.light.adjusts || settings.color.adjusts || settings.mixer.adjusts || gainWeight(plan) > 0
         // An untouched picture is already what a screen can show.
-        guard plan.source.encoding != .display || isToned || settings.effects.adjusts || detail.adjustsSharpening || plan.showsSharpenMask else { return nil }
+        guard plan.source.encoding != .display && plan.emulsion == nil || isToned || settings.effects.adjusts || detail.adjustsSharpening || plan.showsSharpenMask else { return nil }
         return Key(light: settings.light, color: settings.color, mixer: settings.mixer, effects: settings.effects,
                    sharpening: detail.adjustsSharpening || plan.showsSharpenMask ? [detail.sharpenAmount, detail.sharpenRadius, detail.sharpenMasking] : [],
-                   showsMask: plan.showsSharpenMask, crop: settings.effects.vignetteAmount == 0 ? nil : plan.crop, peak: plan.peak, encoding: plan.source.encoding)
+                   showsMask: plan.showsSharpenMask, crop: settings.effects.vignetteAmount == 0 ? nil : plan.crop, peak: plan.peak, encoding: plan.source.encoding, isDeveloped: plan.emulsion == nil)
     }
 
-    private func gainWeight(_ plan: RenderPlan) -> Double { ToneCurves.gainWeight(plan.settings.light, source: plan.source, peak: plan.peak) }
+    private func gainWeight(_ plan: RenderPlan) -> Double { ToneCurves.gainWeight(plan.settings.light, source: plan.source, peak: plan.peak, onFilm: plan.emulsion?.film != nil) }
 
     /// Whether anything looks at the pixels around.
     private func looksAround(_ plan: RenderPlan) -> Bool {
@@ -149,7 +151,9 @@ struct LookStage: RenderStage {
         let most = min(plan.peak, white)
         let steepness = 1.35, gray = pow(0.18, steepness), end = pow(white, steepness)
         let half = (most - 0.18) * gray / (0.18 - most * gray / end)
-        let encoding: UInt32 = switch plan.source.encoding { case .display: 0; case .sceneNeutral: 1; case .sceneApple: 2 }
+        let usual: UInt32 = switch plan.source.encoding { case .display: 0; case .sceneNeutral: 1; case .sceneApple: 2 }
+        // 3 leaves it to the film.
+        let encoding = plan.emulsion == nil ? usual : 3
         return DevelopUniforms(white: Float(white), peak: Float(plan.peak), encoding: encoding, steepness: Float(steepness), half: Float(half), top: Float(most * (1 + half / end)))
     }
 

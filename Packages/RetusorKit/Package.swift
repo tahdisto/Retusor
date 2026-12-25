@@ -14,7 +14,7 @@ let package = Package(
         .target(name: "Decode", dependencies: ["Engine", "Edits"]),
         .target(name: "Library", dependencies: ["Edits"]),
         .target(name: "Export", dependencies: ["Decode", "Engine", "Edits"]),
-        .target(name: "Editor", dependencies: ["Edits", "Engine", "Decode", "Library", "Export"]),
+        .target(name: "Editor", dependencies: ["Edits", "Film", "Engine", "Decode", "Library", "Export"]),
         .target(name: "TestSupport", dependencies: ["Engine", "Edits"], resources: [.process("Resources")]),
         .executableTarget(name: "retusor-bench", dependencies: ["Editor", "TestSupport"], path: "Sources/Bench"),
         .testTarget(name: "EditsTests", dependencies: ["Edits"]),

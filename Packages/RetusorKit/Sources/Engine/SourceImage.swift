@@ -1,5 +1,6 @@
 import CoreGraphics
 import Edits
+import Film
 import Foundation
 import Metal
 
@@ -45,7 +46,8 @@ public final class SourceImage: @unchecked Sendable {
 
     /// Phones save photos with a gain map, and show them with it.
     public var opensInHDR: Bool { encoding == .display && gain != nil && headroom > 1 }
-    public func isHDR(_ settings: EditSettings) -> Bool { isHDR(settings.hdr) }
+    /// Paper has a white of its own, and so has a slide on a light table.
+    public func isHDR(_ settings: EditSettings) -> Bool { FilmCatalog.shared.film(for: settings.film) == nil && isHDR(settings.hdr) }
     /// `choice` is the person's, nil when there's none.
     public func isHDR(_ choice: Bool?) -> Bool { choice ?? opensInHDR }
 

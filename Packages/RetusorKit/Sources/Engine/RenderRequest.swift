@@ -4,7 +4,10 @@ import Metal
 
 /// The steps from the decoded photo to the finished picture, in order.
 public enum Stage: Int, CaseIterable, Sendable {
-    case denoise, geometry, look, finish
+    case denoise, geometry, look
+    /// Exposing a film, developing it and printing it.
+    case light, develop, print
+    case finish
 }
 
 /// Something drawn over the picture to help with editing. Never exported.
@@ -33,6 +36,8 @@ public struct RenderRequest: Sendable {
     public var peak = 1.0
     /// Shows everything the crop cuts off, with clear corners. The region is in frame pixels then.
     public var showsWholeFrame = false
+    /// Which crystals develop. Each photo has its own number, so its grain is always the same.
+    public var seed: UInt32 = 0
     public var caching = Caching.screen
 
     public init(settings: EditSettings, region: CGRect, scale: Double, overlay: Overlay? = nil) {
