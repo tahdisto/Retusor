@@ -39,7 +39,7 @@ public actor PhotoExporter {
             if let bright {
                 try writeHDR(picture.settingProperties(metadata), bright: bright, options, to: draft)
             } else {
-                try writeOrdinary(encoded(picture, options), metadata, options, to: draft)
+                try writeOrdinary(encoded(picture, options, hasAlpha: photo.source.hasAlpha), metadata, options, to: draft)
             }
             try Task.checkCancellation()
             progress(0.95)
@@ -92,11 +92,11 @@ public actor PhotoExporter {
     }
 
     /// In the file's color space and depth.
-    private func encoded(_ image: CIImage, _ options: ExportOptions) throws -> CGImage {
+    private func encoded(_ image: CIImage, _ options: ExportOptions, hasAlpha: Bool) throws -> CGImage {
         let depth: CIFormat = options.format == .tiff || options.format == .heic ? .RGBA16 : .RGBA8
         guard let result = context.createCGImage(image, from: image.extent, format: depth, colorSpace: options.profile.space) else { throw EngineError.allocation }
         // One that's solid is written without the channel.
-        return options.format.keepsTransparency ? result : Self.opaque(result)
+        return options.format.keepsTransparency && hasAlpha ? result : Self.opaque(result)
     }
 
     private static func opaque(_ image: CGImage) -> CGImage {
@@ -113,7 +113,7 @@ public actor PhotoExporter {
         var result: [CFString: Any] = [kCGImagePropertyOrientation: 1]
         let kept = [kCGImagePropertyExifDictionary, kCGImagePropertyExifAuxDictionary, kCGImagePropertyTIFFDictionary, kCGImagePropertyIPTCDictionary,
                     kCGImagePropertyMakerAppleDictionary, kCGImagePropertyGPSDictionary]
-        for key in kept { result[key] = metadata.properties[key] }
+        for key in kept + [kCGImagePropertyDPIWidth, kCGImagePropertyDPIHeight] { result[key] = metadata.properties[key] }
 
         // What was true of the original's pixels only.
         var exif = result[kCGImagePropertyExifDictionary] as? [CFString: Any] ?? [:]
@@ -164,7 +164,9 @@ public actor PhotoExporter {
     }
 
     private func writeOrdinary(_ image: CGImage, _ metadata: [CFString: Any], _ options: ExportOptions, to url: URL) throws {
-        guard let destination = CGImageDestinationCreateWithURL(url as CFURL, options.format.type.identifier as CFString, 1, nil) else { throw CocoaError(.fileWriteUnknown) }
+        // In memory first: written straight to a full disk, a HEIC is cut short and nothing says so.
+        let data = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(data, options.format.type.identifier as CFString, 1, nil) else { throw CocoaError(.fileWriteUnknown) }
         var properties = metadata
         if options.format.hasQuality { properties[kCGImageDestinationLossyCompressionQuality] = min(1, max(0, options.quality)) }
         if options.format == .tiff {
@@ -174,16 +176,16 @@ public actor PhotoExporter {
         }
         CGImageDestinationAddImage(destination, image, properties as CFDictionary)
         guard CGImageDestinationFinalize(destination) else { throw CocoaError(.fileWriteUnknown) }
+        try (data as Data).write(to: url)
     }
 
     /// The ordinary picture, and a map of how much brighter each part of it is in HDR. An app that knows nothing of the
     /// map shows the picture.
     private func writeHDR(_ image: CIImage, bright: CIImage, _ options: ExportOptions, to url: URL) throws {
         let settings: [CIImageRepresentationOption: Any] = [.hdrImage: bright, CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): min(1, max(0, options.quality))]
-        if options.format == .heic {
-            try context.writeHEIF10Representation(of: image, to: url, colorSpace: options.profile.space, options: settings)
-        } else {
-            try context.writeJPEGRepresentation(of: image, to: url, colorSpace: options.profile.space, options: settings)
-        }
+        let data = options.format == .heic ? try context.heif10Representation(of: image, colorSpace: options.profile.space, options: settings)
+            : context.jpegRepresentation(of: image, colorSpace: options.profile.space, options: settings)
+        guard let data else { throw CocoaError(.fileWriteUnknown) }
+        try data.write(to: url)
     }
 }

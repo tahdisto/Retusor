@@ -130,4 +130,12 @@ import Testing
         hidden.covered = CanvasInsets(top: 0, left: 0, bottom: 0, right: 2000)
         #expect(hidden.scale(canvas: canvas, output: photo) > 0)
     }
+
+    @Test func thereIsNothingToZoomBeforeThePhoto() {
+        var viewport = Viewport()
+        let nothing = PixelSize(width: 0, height: 0), canvas = PixelSize(width: 800, height: 600)
+        viewport.magnify(by: 1.5, at: CGPoint(x: 100, y: 100), canvas: canvas, output: nothing)
+        viewport.pan(by: CGSize(width: 10, height: 10), canvas: canvas, output: nothing)
+        #expect(viewport == Viewport())
+    }
 }

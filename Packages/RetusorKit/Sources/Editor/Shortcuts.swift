@@ -12,7 +12,8 @@ public enum CanvasKey: Sendable {
     case finish, cancel
 
     public init?(_ event: NSEvent) {
-        guard event.modifierFlags.isDisjoint(with: [.command, .option, .control]), let typed = event.charactersIgnoringModifiers?.lowercased(), !typed.isEmpty else { return nil }
+        // A key let go of is the one that was pressed, whatever is held with it by now.
+        guard event.type == .keyUp || event.modifierFlags.isDisjoint(with: [.command, .option, .control]), let typed = event.charactersIgnoringModifiers?.lowercased(), !typed.isEmpty else { return nil }
         // On other layouts the backslash key types a letter, and may have no backslash at all.
         if Int(event.keyCode) == kVK_ANSI_Backslash {
             self = .original

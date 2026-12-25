@@ -32,8 +32,9 @@ public extension SettingGroup {
         result.repair()
         for field in Self.fields {
             let value = result[keyPath: field.path]
+            // A zero added takes the minus off a negative zero.
             result[keyPath: field.path] = value.isFinite
-                ? min(field.range.upperBound, max(field.range.lowerBound, value)) : field.initial
+                ? min(field.range.upperBound, max(field.range.lowerBound, value)) + 0 : field.initial
         }
         return result
     }

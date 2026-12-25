@@ -330,4 +330,183 @@ import UniformTypeIdentifiers
         await model.folderWasOpened(place)
         #expect(model.saveLocation == .besidePhoto(sidecar(url)) && exists(sidecar(url)) && model.settings.light.exposure == 1)
     }
+
+    // MARK: Nothing gets lost
+
+    @Test func editsOutOfReachMakeThePhotoReadOnly() async throws {
+        let url = try photo("a.png")
+        try FileManager.default.createDirectory(at: sidecar(url), withIntermediateDirectories: false)
+        await model.open(url, as: .file(url))
+        #expect(model.phase == .ready && model.isReadOnly && model.notice?.contains("can't be read") == true)
+        model.change { $0.light.exposure = 1 }
+        await model.flush()
+        #expect(model.settings.isIdentity && exists(sidecar(url)))
+    }
+
+    @Test func anotherPhotoByTheSameNameStartsClean() async throws {
+        let url = try photo("a.png")
+        await model.open(url, as: .file(url))
+        model.change { $0.light.exposure = 1 }
+        await model.flush()
+        _ = try photo("a.png", size: PixelSize(width: 300, height: 300))
+        await model.open(url, as: .file(url))
+        #expect(model.settings.isIdentity && !model.isReadOnly && model.notice?.contains("another photo") == true)
+        #expect(exists(sidecar(url).appendingPathExtension("bak")))
+    }
+
+    @Test func aPhotoCutShortSaysSo() async throws {
+        let url = try photo("a.png"), data = try Data(contentsOf: url)
+        try data.prefix(data.count - 8).write(to: url)
+        await model.open(url, as: .file(url))
+        #expect(model.phase == .ready && model.notice?.contains("cut short") == true)
+    }
+
+    /// The folder was opened while another photo was on screen.
+    @Test func editsMoveBesideThePhotoWhenItIsOpened() async throws {
+        let url = try photo("a.png"), path = folder.path(percentEncoded: false), app = folder.deletingLastPathComponent().appending(path: "App-\(UUID().uuidString)")
+        func make() -> EditorModel {
+            EditorModel(renderer: Self.renderer, decoder: PhotoDecoder(device: TestGPU.device), store: EditStore(appData: app), exporter: PhotoExporter(renderer: Self.renderer, device: TestGPU.device),
+                        folders: FolderAccess(storage: app.appending(path: "folders.plist")))
+        }
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path) }
+        let first = make()
+        await first.open(url, as: .file(url))
+        first.change { $0.light.exposure = 1 }
+        await first.flush()
+        #expect(first.saveLocation == .appData && !exists(sidecar(url)))
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path)
+        let second = make()
+        await second.open(url, as: .file(url))
+        #expect(second.settings.light.exposure == 1 && second.saveLocation == .besidePhoto(sidecar(url)) && exists(sidecar(url)))
+    }
+
+    @Test func editsMadeWhileLeavingAPhotoAreKept() async throws {
+        let a = try photo("a.png"), b = try photo("b.png")
+        await model.open(a, as: .file(a))
+        model.change { $0.light.contrast = 1 }
+        let opening = Task { await model.open(b, as: .file(b)) }
+        var last = 1.0
+        while model.url == a {
+            if last < 100 { last += 1; model.change { $0.light.contrast = last } }
+            await Task.yield()
+        }
+        await opening.value
+        await model.open(a, as: .file(a))
+        #expect(model.settings.light.contrast == last)
+    }
+
+    @Test func leavingWithEditsThatCannotBeSavedIsKnown() async throws {
+        let url = try photo("a.png")
+        await model.open(url, as: .file(url))
+        model.change { $0.light.exposure = 1 }
+        #expect(await model.flush())
+        model.change { $0.light.exposure = 2 }
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path(percentEncoded: false))
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path(percentEncoded: false)) }
+        #expect(await !model.flush() && model.notice != nil)
+    }
+
+    @Test func theOriginalIsKnownAfterARenameAndThroughALink() async throws {
+        let url = try photo("a.png"), renamed = folder.appending(path: "b.png"), link = folder.appending(path: "link.png")
+        await model.open(url, as: .file(url))
+        try FileManager.default.moveItem(at: url, to: renamed)
+        let bytes = try Data(contentsOf: renamed)
+        await #expect(throws: ExportError.isOriginal) { try await model.export(ExportOptions(format: .png), to: renamed, replacing: true) }
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: renamed)
+        await model.open(link, as: .file(link))
+        for place in [renamed, link] { await #expect(throws: ExportError.isOriginal) { try await model.export(ExportOptions(format: .png), to: place, replacing: true) } }
+        #expect(try Data(contentsOf: renamed) == bytes)
+        // A new file by the old name isn't the photo.
+        try await model.export(ExportOptions(format: .png), to: url, replacing: false)
+    }
+
+    @Test func aSecondExportIsRefusedInWords() async throws {
+        let url = try photo("a.png", size: PixelSize(width: 3000, height: 2500)), other = folder.appending(path: "two.jpg")
+        await model.open(url, as: .file(url))
+        let first = Task { try await model.export(ExportOptions(), to: folder.appending(path: "one.jpg"), replacing: false) }
+        while model.exportProgress == nil { await Task.yield() }
+        await #expect(throws: ExportError.busy) { try await model.export(ExportOptions(), to: other, replacing: false) }
+        try await first.value
+        #expect(!exists(other) && EditorModel.words(ExportError.busy) == "Another photo is still being exported. Try again when it's done.")
+    }
+
+    // MARK: Steps back
+
+    @Test func undoWaitsForTheDragToEnd() async throws {
+        let url = try photo("a.png")
+        await model.open(url, as: .file(url))
+        model.change { $0.light.exposure = 1 }
+        model.beginDrag()
+        for step in 1...5 { model.change { $0.light.contrast = Double(step) } }
+        model.undo()
+        for step in 6...20 { model.change { $0.light.contrast = Double(step) } }
+        model.endDrag()
+        #expect(model.settings.light.contrast == 20)
+        model.undo()
+        #expect(model.settings.light.contrast == 0 && model.settings.light.exposure == 1)
+    }
+
+    @Test func aDragDoesNotCarryOverToTheNextPhoto() async throws {
+        let a = try photo("a.png"), b = try photo("b.png")
+        await model.open(a, as: .file(a))
+        model.beginDrag()
+        model.change { $0.light.contrast = 10 }
+        await model.open(b, as: .file(b))
+        model.change { $0.light.contrast = 30 }
+        #expect(model.settings.isIdentity)
+        model.endDrag()
+        model.change { $0.light.contrast = 5 }
+        #expect(model.settings.light.contrast == 5)
+    }
+
+    @Test func resettingAHiddenSectionShowsIt() async throws {
+        let url = try photo("a.png")
+        await model.open(url, as: .file(url))
+        model.change { $0.light.exposure = 1; $0.effects.clarity = 10 }
+        model.hiddenSections = [.light, .effects]
+        model.reset(.light)
+        #expect(model.hiddenSections == [.effects])
+        model.resetAll()
+        #expect(model.hiddenSections.isEmpty)
+    }
+
+    // MARK: Small things
+
+    @Test func grayIsPickedWhereThePointerIs() async throws {
+        let url = folder.appending(path: "halves.png"), size = PixelSize(width: 400, height: 400)
+        let context = CGContext(data: nil, width: size.width, height: size.height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        context.setFillColor(red: 0.5, green: 0.5, blue: 0.5, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: 400, height: 400))
+        // A warm edge. With the distortion hidden it's 20 pixels wide on screen.
+        context.setFillColor(red: 0.6, green: 0.5, blue: 0.4, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: 20, height: 400))
+        try FixtureFiles.write(context.makeImage()!, to: url, type: .png)
+        await model.open(url, as: .file(url))
+        model.change { $0.optics.distortion = -100 }
+        model.hiddenSections = [.optics]
+        await model.pickWhite(at: CGPoint(x: 15, y: 200))
+        guard case .relative(let temperature, _) = model.settings.color.whiteBalance else { Issue.record("nothing picked"); return }
+        #expect(temperature < -5, "\(temperature)")
+    }
+
+    @Test func aRawIsNotDecodedAgainAfterItsFirstSave() async throws {
+        let url = folder.appending(path: "a.dng")
+        try FixtureFiles.bayerDNG(at: url)
+        await model.open(url, as: .file(url))
+        let decoded = try #require(model.photo?.source.id)
+        model.change { $0.light.exposure = 1 }
+        await model.flush()
+        model.change { $0.light.exposure = 1.5 }
+        await model.settle()
+        #expect(model.photo?.source.id == decoded)
+    }
+
+    @Test func zeroHasNoMinus() async throws {
+        let url = try photo("a.png")
+        await model.open(url, as: .file(url))
+        model.change { $0.light.exposure = 1 }
+        model.change { $0.light.exposure = -0.0 }
+        #expect(model.settings.light.exposure.sign == .plus && model.settings.isIdentity)
+    }
 }

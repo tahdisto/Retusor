@@ -44,4 +44,13 @@ import Testing
     @Test func aKeyWithNoCharactersIsNotACommand() throws {
         #expect(try pressed("", code: 33) == nil)
     }
+
+    /// Held keys have to be let go of, whatever else is held by then.
+    @Test func aHeldKeyIsReleasedUnderAnyModifier() throws {
+        for (characters, code, key) in [("\\", UInt16(42), CanvasKey.original), (" ", 49, .hand)] {
+            let event = try #require(NSEvent.keyEvent(with: .keyUp, location: .zero, modifierFlags: [.command, .option], timestamp: 0, windowNumber: 0, context: nil,
+                                                      characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code))
+            #expect(CanvasKey(event) == key)
+        }
+    }
 }

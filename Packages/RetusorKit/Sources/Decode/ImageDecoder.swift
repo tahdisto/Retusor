@@ -22,9 +22,10 @@ struct ImageDecoder {
         if hasGainMap(index) {
             bright = self.picture(index, [.expandToHDR: true])
         } else if picture.contentHeadroom > 1 {
-            // HDR with no ordinary version in the file: the system's own is the starting point.
+            // HDR with no ordinary version in the file: the system's own is the starting point. Made from the picture, as
+            // asking the file for it gives the same pixels for both.
             bright = picture
-            picture = self.picture(index, [.toneMapHDRtoSDR: true]) ?? picture
+            picture = picture.applyingFilter("CIToneMapHeadroom", parameters: ["inputTargetHeadroom": 1.0])
         }
         let color = try canvas.draw(picture, size: size)
         var gain: MTLTexture?, headroom: Float = 1

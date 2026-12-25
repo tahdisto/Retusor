@@ -67,6 +67,9 @@ import Observation
     @ObservationIgnored private let folders: FolderAccess
 
     @ObservationIgnored private var id: PhotoID?
+    /// What the photo's file is on disk, whatever it's called by now.
+    @ObservationIgnored private var original: (any NSObjectProtocol)?
+    @ObservationIgnored private var stamp: PhotoStamp?
     @ObservationIgnored private var document = EditDocument()
     /// Goes up with every photo asked for, so work for an earlier one knows that it's late.
     @ObservationIgnored private var ticket = 0
@@ -76,6 +79,8 @@ import Observation
     @ObservationIgnored private var rendering: Task<Void, Never>?
     @ObservationIgnored private var needsRender = false
     @ObservationIgnored private var isDragging = false
+    /// A control is still held from the photo before this one.
+    @ObservationIgnored private var isDragLeftOver = false
     /// Half as many pixels until the drag ends, once a full frame has taken too long.
     @ObservationIgnored private var drafts = false
     /// Goes up when the picture changes, but not when it's only moved.
@@ -83,6 +88,7 @@ import Observation
     @ObservationIgnored private var histogramVersion = -1
 
     @ObservationIgnored private var isDirty = false
+    @ObservationIgnored private var saveFailed = false
     @ObservationIgnored private var autosave: Task<Void, Never>?
     @ObservationIgnored private var saving: Task<Void, Never>?
 
@@ -111,20 +117,29 @@ import Observation
         phase = .loading
         self.url = url
         self.id = id
-        if case .file = id { _ = await folders.open(url.deletingLastPathComponent()) }
+        original = Self.identity(of: url)
+        var stamp: PhotoStamp?
+        if case .file = id {
+            _ = await folders.open(url.deletingLastPathComponent())
+            // They may have been waiting for that inside the app.
+            _ = try? await store.moveBesidePhoto(id)
+            stamp = await decoder.stamp(url)
+        }
+        guard ticket == self.ticket else { return }
+        self.stamp = stamp
         let preview = try? await decoder.preview(url, maxPixel: 2048)
         guard ticket == self.ticket else { return }
         self.preview = preview
         do {
-            let edits = try await store.load(id), location = await store.location(of: id)
+            let edits = try await store.load(id, stamp: stamp), location = await store.location(of: id)
             guard ticket == self.ticket else { return }
             take(edits)
             saveLocation = location
             let options = decodeOptions
             let photo = try await decoder.decode(url, options: options)
             guard ticket == self.ticket else { return }
-            decodedWith = options
-            self.photo = photo
+            take(photo, decodedWith: options)
+            if photo.isCutShort, notice == nil { notice = "This photo's file was cut short, so a part of the picture is missing. If it was copied from somewhere, copy it again." }
             phase = .ready
         } catch {
             guard ticket == self.ticket else { return }
@@ -139,7 +154,9 @@ import Observation
         history = EditHistory(EditSettings())
         document = EditDocument()
         (photo, preview, frame, histogram, notice, saveLocation, url, id) = (nil, nil, nil, nil, nil, nil, nil, nil)
+        isDragLeftOver = isDragLeftOver || isDragging
         (isReadOnly, isDirty, isDragging, drafts) = (false, false, false, false)
+        (original, stamp) = (nil, nil)
         hiddenSections = []
         viewport.showAll()
         peek = nil
@@ -158,8 +175,21 @@ import Observation
             notice = "This photo was edited with a newer version of Retușor. You can look at it, but not change it."
         case .damaged(let backup):
             notice = "The saved edits of this photo were damaged, so it's shown without them. The damaged file is kept as \(backup.lastPathComponent)."
+        case .unreadable:
+            isReadOnly = true
+            notice = "The saved edits of this photo can't be read at the moment, so it's shown without them and can't be changed. Open it again when its folder can be reached."
+        case .anotherPhoto(let backup):
+            notice = "The saved edits belong to another photo that had this name, so this one is shown without them. They're kept as \(backup.lastPathComponent)."
         }
         settingsVersion += 1
+    }
+
+    private func take(_ photo: DecodedPhoto, decodedWith options: DecodeOptions) {
+        self.photo = photo
+        // From here on it's the version that was really used, or the first save would look like a change of it.
+        document.decoder = photo.decoderVersion ?? document.decoder
+        decodedWith = options
+        decodedWith.decoderVersion = document.decoder
     }
 
     /// The folder to ask the person for, so that edits can be kept beside the photo. Nil when they can be already, or
@@ -182,7 +212,7 @@ import Observation
             saveLocation = location
             // Edits made earlier may have been out of reach until now.
             guard !history.canUndo, !history.canRedo else { return }
-            let edits = try await store.load(id)
+            let edits = try await store.load(id, stamp: stamp)
             guard id == self.id, !history.canUndo else { return }
             take(edits)
             settingsChanged()
@@ -194,7 +224,7 @@ import Observation
     // MARK: Changing
 
     public func change(_ body: (inout EditSettings) -> Void) {
-        guard phase == .ready, !isReadOnly else { return }
+        guard phase == .ready, !isReadOnly, !isDragLeftOver else { return }
         var settings = settings
         body(&settings)
         settings = settings.normalized()
@@ -205,12 +235,14 @@ import Observation
 
     /// Everything until `endDrag` is undone in one step.
     public func beginDrag() {
+        isDragLeftOver = false
         guard phase == .ready, !isReadOnly else { return }
         isDragging = true
         history.begin()
     }
 
     public func endDrag() {
+        isDragLeftOver = false
         guard isDragging else { return }
         isDragging = false
         history.end()
@@ -220,10 +252,20 @@ import Observation
         }
     }
 
-    public func undo() { if canUndo, history.undo() { edited() } }
-    public func redo() { if canRedo, history.redo() { edited() } }
-    public func resetAll() { change { $0 = EditSettings() } }
-    public func reset(_ section: EditSection) { change { section.reset(&$0) } }
+    /// Not in the middle of a drag, whose one step isn't finished.
+    public func undo() { if canUndo, !isDragging, history.undo() { edited() } }
+    public func redo() { if canRedo, !isDragging, history.redo() { edited() } }
+
+    public func resetAll() {
+        hiddenSections = []
+        change { $0 = EditSettings() }
+    }
+
+    /// Shows it too: with nothing in it, there'd be no eye to open again.
+    public func reset(_ section: EditSection) {
+        hiddenSections.remove(section)
+        change { section.reset(&$0) }
+    }
 
     /// Whether bright light may be brighter than white.
     public var isHDR: Bool { photo?.source.isHDR(settings) ?? false }
@@ -241,7 +283,7 @@ import Observation
     /// Makes what's at a point of the picture, in its pixels, neutral gray.
     public func pickWhite(at output: CGPoint) async {
         guard let photo else { return }
-        let point = transform(photo.source, settings).sourcePoint(output)
+        let point = transform(photo.source, shownSettings).sourcePoint(output)
         guard let color = photo.source.average(around: point, radius: 2) else { return }
         change { $0.color.whiteBalance = WhiteBalanceMath.neutralizing(color, source: photo.source) }
     }
@@ -278,8 +320,7 @@ import Observation
             do {
                 let photo = try await decoder.decode(url, options: options)
                 guard ticket == self.ticket else { return }
-                self.photo = photo
-                decodedWith = options
+                take(photo, decodedWith: options)
                 settingsVersion += 1
                 refresh()
             } catch {
@@ -396,20 +437,27 @@ import Observation
 
     // MARK: Saving
 
-    /// Writes what hasn't been written yet. For switching photos and for quitting.
-    public func flush() async {
-        autosave?.cancel()
-        autosave = nil
-        if isDirty { await save() }
-        await saving?.value
+    /// Writes what hasn't been written yet, also what's changed while it's being written. For switching photos and for
+    /// quitting. False when it couldn't be.
+    @discardableResult public func flush() async -> Bool {
+        repeat {
+            autosave?.cancel()
+            autosave = nil
+            await saving?.value
+            guard isDirty else { return true }
+            await save()
+        } while !saveFailed
+        return false
     }
 
     private func save() async {
         guard isDirty, let id else { return }
+        saveFailed = false
         isDirty = false
         document.settings = settings
         document.engine = EditDocument(seed: 0).engine
         document.decoder = photo?.decoderVersion ?? document.decoder
+        document.photo = stamp
         let document = document, previous = saving
         let task = Task {
             await previous?.value
@@ -419,6 +467,7 @@ import Observation
             } catch {
                 guard id == self.id else { return }
                 isDirty = true
+                saveFailed = true
                 notice = "The edits of \(url?.lastPathComponent ?? "this photo") couldn't be saved. \(error.localizedDescription)"
             }
         }
@@ -430,7 +479,8 @@ import Observation
 
     /// Writes the photo with all of its edits, hidden sections included.
     public func export(_ options: ExportOptions, to destination: URL, replacing: Bool) async throws {
-        guard let photo, exportProgress == nil else { return }
+        guard let photo else { return }
+        guard exportProgress == nil else { throw ExportError.busy }
         guard !isOriginal(destination) else { throw ExportError.isOriginal }
         exportProgress = 0
         defer { exportProgress = nil }
@@ -441,15 +491,18 @@ import Observation
         }
     }
 
-    /// By what it is on disk: names can differ in case or go through links.
+    /// By what it is on disk: the photo may have been renamed since it was opened, and names can differ in case or go
+    /// through links.
     private func isOriginal(_ destination: URL) -> Bool {
-        guard case .file(let original) = id else { return false }
-        func identity(_ url: URL) -> (any NSObjectProtocol)? {
-            try? URL(filePath: url.path(percentEncoded: false)).resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier
-        }
-        if destination.standardizedFileURL == original.standardizedFileURL { return true }
-        guard let one = identity(destination), let other = identity(original) else { return false }
-        return one.isEqual(other)
+        guard case .file(let url) = id else { return false }
+        guard let original else { return destination.standardizedFileURL == url.standardizedFileURL }
+        return Self.identity(of: destination)?.isEqual(original) ?? false
+    }
+
+    private static func identity(of url: URL) -> (any NSObjectProtocol)? {
+        // A new URL, as one that was asked before remembers its answer.
+        let url = URL(filePath: url.resolvingSymlinksInPath().path(percentEncoded: false))
+        return try? url.resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier
     }
 
     // MARK: Words
@@ -462,6 +515,7 @@ import Observation
         case DecodeError.tooLarge(let size):
             "This photo is \(size.width.formatted()) × \(size.height.formatted()) pixels. Retușor opens photos of up to \(SourceImage.largestSide.formatted()) pixels on a side."
         case ExportError.isOriginal: "That's the photo itself, which Retușor never changes. Choose another name or folder."
+        case ExportError.busy: "Another photo is still being exported. Try again when it's done."
         case ExportError.exists: "There's already a file by that name."
         case ExportError.cannotWrite(let reason): "The file couldn't be written. \(reason)"
         case EngineError.allocation: "There isn't enough memory for this. Close other apps and try again."

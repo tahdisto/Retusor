@@ -1,4 +1,5 @@
 import CoreGraphics
+import CoreImage
 import Edits
 import Engine
 import Foundation
@@ -121,5 +122,57 @@ import simd
         let metadata = try await decoder.decode(url).metadata
         #expect(metadata.captureDate == ISO8601DateFormatter().date(from: "2026-07-14T15:30:05Z"))
         #expect((metadata.properties[kCGImagePropertyTIFFDictionary] as? [CFString: Any])?[kCGImagePropertyTIFFModel] as? String == "iPhone 17")
+    }
+
+    /// ImageIO says that all of these are complete.
+    @Test(arguments: [UTType.heic, .jpeg, .png]) func aFileCutShortIsNoticed(type: UTType) async throws {
+        let size = PixelSize(width: 900, height: 700), whole = folder.appending(path: "whole.\(type.preferredFilenameExtension!)")
+        var pixels = [UInt8](repeating: 255, count: size.width * size.height * 4)
+        for index in 0..<size.width * size.height { for channel in 0..<3 { pixels[index * 4 + channel] = UInt8(TestImages.noise(index % size.width, index / size.width, seed: UInt64(channel + 1)) * 255) } }
+        let context = pixels.withUnsafeMutableBytes {
+            CGContext(data: $0.baseAddress, width: size.width, height: size.height, bitsPerComponent: 8, bytesPerRow: size.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!.makeImage()!
+        }
+        try FixtureFiles.write(context, to: whole, type: type)
+        #expect(try await !decoder.decode(whole).isCutShort)
+        let data = try Data(contentsOf: whole)
+        for share in [0.4, 0.7, 0.95] {
+            let cut = folder.appending(path: "cut\(share).\(type.preferredFilenameExtension!)")
+            try data.prefix(Int(Double(data.count) * share)).write(to: cut)
+            do {
+                let photo = try await decoder.decode(cut)
+                #expect(photo.isCutShort && type != .heic, "\(share)")
+            } catch {
+                #expect(error as? DecodeError == .unreadable, "\(share)")
+            }
+        }
+    }
+
+    @Test(arguments: [UTType.heic, .jpeg]) func aPhotoWithItsMapBehindItIsWhole(type: UTType) async throws {
+        let url = folder.appending(path: "map.\(type.preferredFilenameExtension!)")
+        try FixtureFiles.gainMapPhoto(at: url, type: type)
+        #expect(try await !decoder.decode(url).isCutShort)
+    }
+
+    /// HDR with no ordinary version in the file.
+    @Test(arguments: [true, false]) func pqAndHLGKeepTheirLights(isPQ: Bool) async throws {
+        let space = isPQ ? CGColorSpace.itur_2100_PQ : CGColorSpace.itur_2100_HLG
+        let linear = CGColorSpace(name: CGColorSpace.extendedLinearITUR_2020)!, url = folder.appending(path: "hdr.png")
+        func gray(_ value: CGFloat, _ x: CGFloat) -> CIImage { CIImage(color: CIColor(red: value, green: value, blue: value, colorSpace: linear)!).cropped(to: CGRect(x: x, y: 0, width: 128, height: 128)) }
+        try CIContext(options: [.workingFormat: CIFormat.RGBAf, .workingColorSpace: linear])
+            .writePNGRepresentation(of: gray(4, 128).composited(over: gray(0.2, 0)), to: url, format: .RGBA16, colorSpace: CGColorSpace(name: space)!)
+        let source = try await decoder.decode(url).source
+        #expect(source.opensInHDR && source.headroom > 3)
+        let stops = try #require(source.gain(at: 0.75, 0.5)), light = source.pixel(192, 64).y
+        #expect(light <= 1.001 && light * exp2(stops) > 3, "\(light) and \(stops) stops")
+    }
+
+    @Test func aStampTellsPhotosApart() async throws {
+        let one = folder.appending(path: "one.png"), other = folder.appending(path: "other.png")
+        try FixtureFiles.flat(at: one, type: .png, size: PixelSize(width: 60, height: 40), color: CGColor(gray: 0.5, alpha: 1), space: CGColorSpace.sRGB)
+        try FixtureFiles.flat(at: other, type: .png, size: PixelSize(width: 61, height: 40), color: CGColor(gray: 0.5, alpha: 1), space: CGColorSpace.sRGB)
+        let stamp = await decoder.stamp(one), otherStamp = await decoder.stamp(other)
+        #expect(stamp == PhotoStamp(width: 60, height: 40, date: nil) && otherStamp == PhotoStamp(width: 61, height: 40, date: nil))
+        #expect(await decoder.stamp(folder.appending(path: "none.png")) == nil)
     }
 }

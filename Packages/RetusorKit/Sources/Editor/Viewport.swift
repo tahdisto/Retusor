@@ -64,6 +64,7 @@ public struct Viewport: Equatable, Sendable {
 
     /// Zooms, keeping the point of the picture under `point` where it is.
     public mutating func magnify(by factor: Double, at point: CGPoint, canvas: PixelSize, output: PixelSize) {
+        guard canvas.width > 0, canvas.height > 0, output.width > 0, output.height > 0 else { return }
         let before = scale(canvas: canvas, output: output), least = fit(canvas: canvas, output: output)
         let after = min(Self.largest, before * factor)
         guard after > least * 1.0001 else {
@@ -81,7 +82,7 @@ public struct Viewport: Equatable, Sendable {
 
     /// Moves the picture with the pointer.
     public mutating func pan(by distance: CGSize, canvas: PixelSize, output: PixelSize) {
-        guard zoom != .fit else { return }
+        guard zoom != .fit, canvas.width > 0, canvas.height > 0, output.width > 0, output.height > 0 else { return }
         let scale = scale(canvas: canvas, output: output)
         center.x -= distance.width / (Double(output.width) * scale)
         center.y -= distance.height / (Double(output.height) * scale)

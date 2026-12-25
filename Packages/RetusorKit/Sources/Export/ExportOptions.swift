@@ -88,4 +88,6 @@ public enum ExportError: Error, Equatable {
     case exists
     /// The destination is the photo itself, which is never written to.
     case isOriginal
+    /// Another photo is being written.
+    case busy
 }

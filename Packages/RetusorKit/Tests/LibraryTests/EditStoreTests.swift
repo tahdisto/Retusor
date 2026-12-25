@@ -147,4 +147,26 @@ import Testing
         try await store.save(EditDocument(seed: 1), for: id)
         #expect(try contents(appData).isEmpty)
     }
+
+    /// There but out of reach for the moment, as with a file iCloud has taken off the disk. Here a folder stands in for it.
+    @Test func editsThatCannotBeReadNowAreNotReplaced() async throws {
+        try files.createDirectory(at: sidecar, withIntermediateDirectories: false)
+        #expect(try await store.load(.file(photo)) == .unreadable)
+        await #expect(throws: EditStoreError.unreadable) { try await store.save(document(exposure: 1), for: .file(photo)) }
+        #expect(try contents(folder) == ["IMG_0001.HEIC", "IMG_0001.HEIC.retusor"])
+    }
+
+    @Test func editsOfAnotherPhotoByTheSameNameAreSetAside() async throws {
+        var saved = document(exposure: 1)
+        saved.photo = PhotoStamp(width: 4032, height: 3024, date: "2026:05:01 10:00:00")
+        try await store.save(saved, for: .file(photo))
+        // The same one, also when it was turned on its side by another app or nothing is known of it.
+        for stamp in [saved.photo, PhotoStamp(width: 3024, height: 4032, date: "2026:05:01 10:00:00"), nil] {
+            #expect(try await store.load(.file(photo), stamp: stamp) == .edits(saved))
+        }
+        #expect(try await store.load(.file(photo), stamp: PhotoStamp(width: 4032, height: 3024, date: "2026:06:02 10:00:00")) == .anotherPhoto(backup: backup))
+        #expect(try contents(folder) == ["IMG_0001.HEIC", "IMG_0001.HEIC.retusor.bak"])
+        try await store.save(saved, for: .file(photo))
+        #expect(try await store.load(.file(photo), stamp: PhotoStamp(width: 800, height: 600, date: nil)) != .edits(saved))
+    }
 }

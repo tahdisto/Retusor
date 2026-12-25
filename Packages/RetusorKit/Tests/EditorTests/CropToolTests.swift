@@ -156,4 +156,34 @@ import Testing
         #expect(CropAspect.ratio(width: 16, height: 9).title == "16:9" && CropAspect.ratio(width: 2.39, height: 1).title == "2.39:1")
         #expect(CropAspect.presets.count == 8)
     }
+
+    /// Before the photo is there, there's no crop to go back to, and another photo's is of no use.
+    @Test func cancelNeverBringsAnotherPhotosCrop() async throws {
+        let folder = try FixtureFiles.folder(), url = folder.appending(path: "b.png")
+        try FixtureFiles.flat(at: url, type: .png, size: PixelSize(width: 600, height: 400), color: CGColor(gray: 0.5, alpha: 1), space: CGColorSpace.sRGB)
+        #expect(drag(CGPoint(x: 620, y: 400), CGPoint(x: 320, y: 200)))
+        await model.open(url, as: .file(url))
+        tool.cancel()
+        #expect(geometry == GeometrySettings() && !tool.isOpen)
+
+        tool.open()
+        model.change { $0.geometry.angle = 3 }
+        tool.close()
+        await model.flush()
+        let opening = Task { await model.open(url, as: .file(url)) }
+        while model.phase != .loading { await Task.yield() }
+        tool.open()
+        await opening.value
+        tool.cancel()
+        #expect(geometry.angle == 3)
+    }
+
+    @Test func aFreeShapeStartsFromTheOneThatIsThere() throws {
+        tool.choose(.ratio(width: 1, height: 1))
+        tool.choose(.free)
+        try expect(tool.frame, CGRect(x: 120, y: 0, width: 400, height: 400), 0.05)
+        tool.choose(.original)
+        tool.choose(.free)
+        #expect(tool.frame.map { abs($0.width / $0.height - 1.5) < 0.01 } == true)
+    }
 }

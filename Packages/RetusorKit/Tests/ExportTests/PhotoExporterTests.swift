@@ -286,4 +286,61 @@ import simd
             #expect(try saved[kCGImagePropertyPixelWidth] as? Int == 512 && gainMap(url))
         }
     }
+
+    // MARK: Files
+
+    /// In a process of its own, whose files may not grow past a limit: writing fails as it does on a full disk.
+    @Test func aFullDiskIsToldAndTheOldFileStays() async {
+        await #expect(processExitsWith: .success) {
+            let renderer = try Renderer(device: TestGPU.device), exporter = PhotoExporter(renderer: renderer, device: TestGPU.device), folder = try FixtureFiles.folder()
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let url = folder.appending(path: "hdr.heic")
+            try FixtureFiles.gainMapPhoto(at: url, type: .heic)
+            let photo = try await PhotoDecoder(device: TestGPU.device).decode(url), old = Data("an older file".utf8)
+            signal(SIGXFSZ, SIG_IGN)
+            for hdr in [true, false] {
+                for format in ExportOptions.Format.allCases {
+                    let result = folder.appending(path: "\(hdr).\(format.fileExtension)")
+                    try old.write(to: result)
+                    var settings = EditSettings(), limit = rlimit()
+                    settings.hdr = hdr
+                    getrlimit(RLIMIT_FSIZE, &limit)
+                    let usual = limit
+                    limit.rlim_cur = 1000
+                    setrlimit(RLIMIT_FSIZE, &limit)
+                    var isTold = false
+                    do { try await exporter.export(photo, settings: settings, options: ExportOptions(format: format), to: result, replacing: true) } catch { isTold = true }
+                    limit = usual
+                    setrlimit(RLIMIT_FSIZE, &limit)
+                    guard isTold, try Data(contentsOf: result) == old else { print("not told or lost:", format, hdr); exit(1) }
+                }
+            }
+            exit(0)
+        }
+    }
+
+    @Test func everyFormatKeepsThePrintResolution() async throws {
+        let url = folder.appending(path: "print.jpg")
+        try FixtureFiles.write(picture(PixelSize(width: 60, height: 40)), to: url, type: .jpeg, properties: [kCGImagePropertyDPIWidth: 300, kCGImagePropertyDPIHeight: 300])
+        let photo = try await decoder.decode(url)
+        for format in ExportOptions.Format.allCases {
+            let result = folder.appending(path: "result.\(format.fileExtension)")
+            try await exporter.export(photo, settings: EditSettings(), options: ExportOptions(format: format), to: result)
+            #expect((try properties(result)[kCGImagePropertyDPIWidth] as? Double).map { abs($0 - 300) < 1 } == true, "\(format)")
+        }
+    }
+
+    @Test func onlyTransparentPhotosGetAnAlphaChannel() async throws {
+        let solid = folder.appending(path: "solid.png"), clear = folder.appending(path: "clear.png")
+        try FixtureFiles.png16(at: solid, alpha: false)
+        try FixtureFiles.png16(at: clear, alpha: true)
+        for (url, hasAlpha) in [(solid, false), (clear, true)] {
+            let photo = try await decoder.decode(url)
+            for format in [ExportOptions.Format.tiff, .png] {
+                let result = folder.appending(path: "result\(hasAlpha).\(format.fileExtension)")
+                try await exporter.export(photo, settings: EditSettings(), options: ExportOptions(format: format), to: result)
+                #expect(try properties(result)[kCGImagePropertyHasAlpha] as? Bool ?? false == hasAlpha, "\(format) \(hasAlpha)")
+            }
+        }
+    }
 }

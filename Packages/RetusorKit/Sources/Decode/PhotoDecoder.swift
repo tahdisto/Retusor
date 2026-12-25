@@ -40,6 +40,8 @@ public struct DecodedPhoto: Sendable {
     public var decoderVersion: String?
     public var newerDecoder: String?
     public var hasLensProfile = false
+    /// The end of the file is missing, and with it a part of the picture.
+    public var isCutShort = false
 }
 
 /// Turns photo files into linear light. The files are only read.
@@ -68,7 +70,19 @@ public actor PhotoDecoder {
         case .webP: .webp
         default: throw DecodeError.unsupported
         }
-        return try ImageDecoder(source: source, format: format).decode(on: canvas)
+        let isCutShort = FileEnd.isMissing(url, type: type)
+        // The parts of a HEIC are listed in front, and without all of them nothing is drawn.
+        if isCutShort, format == .heic { throw DecodeError.unreadable }
+        var photo = try ImageDecoder(source: source, format: format).decode(on: canvas)
+        photo.isCutShort = isCutShort
+        return photo
+    }
+
+    /// Read from the file's header.
+    public nonisolated func stamp(_ url: URL) async -> PhotoStamp? {
+        guard let (source, _) = try? Self.open(url), let properties = CGImageSourceCopyPropertiesAtIndex(source, CGImageSourceGetPrimaryImageIndex(source), nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int, let height = properties[kCGImagePropertyPixelHeight] as? Int else { return nil }
+        return PhotoStamp(width: width, height: height, date: (properties[kCGImagePropertyExifDictionary] as? [CFString: Any])?[kCGImagePropertyExifDateTimeOriginal] as? String)
     }
 
     /// Gets Apple's files for the newest RAW decoder this photo can use. The app's only use of the network, and only

@@ -1,5 +1,6 @@
 import CoreGraphics
 import Edits
+import Foundation
 import Observation
 
 /// What the Crop tab does to the photo. Places are on the canvas, in the screen's own pixels.
@@ -17,7 +18,7 @@ import Observation
     public var isDragging: Bool { press != nil }
 
     @ObservationIgnored private let model: EditorModel
-    @ObservationIgnored private var before = GeometrySettings()
+    @ObservationIgnored private var before: (photo: URL?, geometry: GeometrySettings) = (nil, GeometrySettings())
     private var press: (handle: CropHandle, start: CGPoint, crop: CGRect, setting: CGRect?)?
 
     public init(model: EditorModel) { self.model = model }
@@ -25,9 +26,9 @@ import Observation
     // MARK: Opening
 
     public func open() {
-        guard !isOpen else { return }
+        guard !isOpen, model.phase == .ready else { return }
         isOpen = true
-        before = model.settings.geometry
+        before = (model.url, model.settings.geometry)
         model.showsWholeFrame = true
     }
 
@@ -43,7 +44,8 @@ import Observation
         guard isOpen else { return }
         let before = before
         close()
-        model.change { $0.geometry = before }
+        // Another photo may have come meanwhile.
+        if before.photo == model.url { model.change { $0.geometry = before.geometry } }
     }
 
     // MARK: On the canvas
@@ -131,6 +133,10 @@ import Observation
     public func choose(_ aspect: CropAspect) {
         guard let transform = model.geometry else { return }
         model.change { settings in
+            // Free starts from the crop that's there, which a ratio alone doesn't save.
+            if aspect == .free, settings.geometry.crop == nil, transform.crop.width < Double(transform.frame.width) - 1 || transform.crop.height < Double(transform.frame.height) - 1 {
+                settings.geometry.setCrop(transform.crop, frame: transform.frame)
+            }
             settings.geometry.aspect = aspect
             if let shape = aspect.shape(of: transform.frame) { settings.geometry.reshapeCrop(transform.crop, to: shape, frame: transform.frame) }
         }

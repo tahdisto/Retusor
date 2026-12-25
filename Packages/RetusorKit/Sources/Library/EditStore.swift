@@ -13,8 +13,12 @@ public enum LoadedEdits: Equatable, Sendable {
     case edits(EditDocument)
     /// Written by a later version of the app: the photo can be looked at, not edited.
     case newerFormat(Int)
-    /// Unreadable; kept at `backup`.
+    /// Makes no sense; kept at `backup`.
     case damaged(backup: URL)
+    /// There, but out of reach for now, such as a file iCloud has taken off the disk while there's no network.
+    case unreadable
+    /// Made for a photo that had this name before; kept at `backup`.
+    case anotherPhoto(backup: URL)
 }
 
 public enum SaveLocation: Equatable, Sendable {
@@ -25,6 +29,8 @@ public enum SaveLocation: Equatable, Sendable {
 
 public enum EditStoreError: Error, Equatable {
     case newerFormat(Int)
+    /// Writing would lose edits that can't be read at the moment.
+    case unreadable
 }
 
 /// Keeps edits in a file beside each photo, or in the app's own folder where that isn't possible. The photo itself is
@@ -35,12 +41,20 @@ public actor EditStore {
 
     public init(appData: URL) { self.appData = appData }
 
-    public func load(_ photo: PhotoID) throws -> LoadedEdits {
-        guard let newest = copies(of: photo).first else { return .none }
-        switch read(newest) {
-        case .damaged: return .damaged(backup: (try? setAside(newest, for: photo)) ?? newest)
-        case let result: return result
+    /// `stamp` is of the photo that's there now.
+    public func load(_ photo: PhotoID, stamp: PhotoStamp? = nil) throws -> LoadedEdits {
+        var result = LoadedEdits.none
+        for copy in copies(of: photo) {
+            switch read(copy) {
+            case .damaged: return .damaged(backup: (try? setAside(copy, for: photo)) ?? copy)
+            case .edits(let document):
+                guard let stamp, let made = document.photo, !made.isSamePhoto(as: stamp) else { return .edits(document) }
+                // The other copy may be the right one.
+                result = try .anotherPhoto(backup: setAside(copy, for: photo))
+            case let other: return other
+            }
         }
+        return result
     }
 
     /// Settings that change nothing remove the file.
@@ -49,6 +63,7 @@ public actor EditStore {
             switch read(copy) {
             case .newerFormat(let format): throw EditStoreError.newerFormat(format)
             case .damaged: _ = try? setAside(copy, for: photo)
+            case .unreadable: throw EditStoreError.unreadable
             default: break
             }
         }
@@ -126,7 +141,7 @@ public actor EditStore {
 
     private func read(_ url: URL) -> LoadedEdits {
         struct Header: Decodable { var format: Int }
-        guard let data = try? Data(contentsOf: url) else { return .none }
+        guard let data = try? Data(contentsOf: url) else { return exists(url) ? .unreadable : .none }
         let decoder = JSONDecoder()
         guard let header = try? decoder.decode(Header.self, from: data) else { return .damaged(backup: url) }
         guard header.format <= EditDocument.currentFormat else { return .newerFormat(header.format) }
