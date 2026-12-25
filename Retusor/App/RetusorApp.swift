@@ -13,6 +13,7 @@ struct RetusorApp: App {
         }
         .defaultSize(width: 1400, height: 900)
         .commands { AppCommands(state: state, model: state.model) }
+        Settings { SettingsView(state: state) }
     }
 }
 

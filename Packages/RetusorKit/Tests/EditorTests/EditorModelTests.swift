@@ -239,6 +239,21 @@ import UniformTypeIdentifiers
         #expect(model.settings.color.whiteBalance != .original && model.canUndo)
     }
 
+    @Test func exportProblemsAreToldInWords() {
+        #expect(EditorModel.words(ExportError.isOriginal) == "That's the photo itself, which Retușor never changes. Choose another name or folder.")
+        #expect(EditorModel.words(ExportError.exists) == "There's already a file by that name.")
+        #expect(EditorModel.words(ExportError.cannotWrite("The disk is full.")) == "The file couldn't be written. The disk is full.")
+        #expect(EditorModel.words(EngineError.allocation) == "There isn't enough memory for this. Close other apps and try again.")
+    }
+
+    @Test func theFinishedSizeIsKnownWhileCropping() async throws {
+        let url = try photo("a.png")
+        await model.open(url, as: .file(url))
+        model.change { $0.geometry.crop = CGRect(x: 0, y: 0, width: 0.5, height: 0.5) }
+        model.showsWholeFrame = true
+        #expect(model.pictureSize == PixelSize(width: 600, height: 400) && model.finishedSize == PixelSize(width: 300, height: 200))
+    }
+
     @Test func exportsWhatIsSetAndNeverOverTheOriginal() async throws {
         let url = try photo("a.png"), result = folder.appending(path: "out.png"), bytes = try Data(contentsOf: url)
         await model.open(url, as: .file(url))

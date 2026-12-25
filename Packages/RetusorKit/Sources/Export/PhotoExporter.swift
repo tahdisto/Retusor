@@ -67,13 +67,11 @@ public actor PhotoExporter {
 
     /// At its final size, in the file's color space and depth.
     private func encoded(_ picture: MTLTexture, _ options: ExportOptions) throws -> CGImage {
-        let full = CGRect(x: 0, y: 0, width: picture.width, height: picture.height), longSide = max(picture.width, picture.height)
+        let full = CGRect(x: 0, y: 0, width: picture.width, height: picture.height)
+        let bounds = CGRect(origin: .zero, size: options.size(of: PixelSize(width: picture.width, height: picture.height)).cgSize)
         // Metal counts rows from the top, Core Image from the bottom.
         guard var image = CIImage(mtlTexture: picture, options: [.colorSpace: Self.linear])?.oriented(.downMirrored).premultiplyingAlpha() else { throw EngineError.allocation }
-        var bounds = full
-        if let wanted = options.longSide, wanted > 0, wanted < longSide {
-            let scale = Double(wanted) / Double(longSide)
-            bounds.size = CGSize(width: max(1, (full.width * scale).rounded()), height: max(1, (full.height * scale).rounded()))
+        if bounds != full {
             // Past the edges the picture goes on, or they'd fade out.
             image = image.clampedToExtent().applyingFilter("CILanczosScaleTransform", parameters: [
                 kCIInputScaleKey: bounds.height / full.height, kCIInputAspectRatioKey: (bounds.width / full.width) / (bounds.height / full.height),

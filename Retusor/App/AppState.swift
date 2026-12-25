@@ -35,6 +35,11 @@ enum PanelTab: String, CaseIterable, Identifiable {
     var showsPanel = true
     var photoOnly = false
     var picksFromPhotos = false
+    var exports = false
+    /// As they were for the last file, also after the app was closed.
+    var exportOptions = AppState.savedExportOptions {
+        didSet { UserDefaults.standard.set(try? JSONEncoder().encode(exportOptions), forKey: Self.exportOptionsKey) }
+    }
     /// The name in the title bar. A photo from Photos has a cached copy with a name of no use to anyone.
     private(set) var title = "Retușor"
 
@@ -99,6 +104,7 @@ enum PanelTab: String, CaseIterable, Identifiable {
 
     private func leaveTools() {
         tab = .edit
+        exports = false
         model.showsOriginal = false
     }
 
@@ -115,6 +121,24 @@ enum PanelTab: String, CaseIterable, Identifiable {
         let answer = if let window = NSApp.mainWindow { await panel.beginSheetModal(for: window) } else { await panel.begin() }
         guard answer == .OK, let chosen = panel.url else { return }
         await model.folderWasOpened(chosen)
+    }
+
+    // MARK: Exporting
+
+    private static let exportOptionsKey = "exportOptions"
+    private static var savedExportOptions: ExportOptions {
+        UserDefaults.standard.data(forKey: exportOptionsKey).flatMap { try? JSONDecoder().decode(ExportOptions.self, from: $0) } ?? ExportOptions()
+    }
+
+    /// Beside the photo, unless another folder is chosen.
+    func askWhereToExport() async -> URL? {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [exportOptions.format.type]
+        panel.nameFieldStringValue = exportOptions.fileName(for: title)
+        // A photo from Photos lies in a cache of ours, which is no place for a file.
+        if model.isFromFile, let url = model.url { panel.directoryURL = url.deletingLastPathComponent() }
+        let answer = if let window = NSApp.keyWindow { await panel.beginSheetModal(for: window) } else { await panel.begin() }
+        return answer == .OK ? panel.url : nil
     }
 
     // MARK: Keys

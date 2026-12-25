@@ -7,7 +7,7 @@ struct AppCommands: Commands {
 
     var body: some Commands {
         CommandGroup(replacing: .appInfo) { Button("About Retușor", systemImage: "info.circle") { About.show() } }
-        CommandGroup(replacing: .newItem) { FileItems(state: state) }
+        CommandGroup(replacing: .newItem) { FileItems(state: state, model: model) }
         CommandGroup(replacing: .undoRedo) { EditItems(model: model) }
         CommandGroup(before: .toolbar) { ViewItems(state: state, model: model) }
         CommandMenu("Image") { ImageItems(state: state, model: model) }
@@ -19,12 +19,17 @@ struct AppCommands: Commands {
 
 private struct FileItems: View {
     let state: AppState
+    let model: EditorModel
 
     var body: some View {
         Button("Open…", systemImage: "folder") { state.openPanel() }
             .keyboardShortcut("o")
         Button("Open from Photos…", systemImage: "photo.on.rectangle") { state.picksFromPhotos = true }
             .keyboardShortcut("o", modifiers: [.command, .shift])
+        Divider()
+        Button("Export…", systemImage: "square.and.arrow.up") { state.exports = true }
+            .keyboardShortcut("e", modifiers: [.command, .shift])
+            .disabled(model.phase != .ready || state.exports)
     }
 }
 

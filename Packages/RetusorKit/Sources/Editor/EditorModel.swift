@@ -30,6 +30,8 @@ import Observation
     /// 0…1 while a file is being written.
     public private(set) var exportProgress: Double?
     public private(set) var url: URL?
+    /// Not from the Photos library, whose photos are opened from a copy.
+    public var isFromFile: Bool { if case .file = id { true } else { false } }
 
     public var viewport = Viewport() { didSet { if viewport != oldValue { refresh() } } }
     /// In the screen's own pixels.
@@ -298,6 +300,9 @@ import Observation
         return showsWholeFrame ? transform.frame : transform.outputSize
     }
 
+    /// The finished picture's, also while the whole frame is shown.
+    public var finishedSize: PixelSize { geometry?.outputSize ?? PixelSize(width: 0, height: 0) }
+
     /// Where the crop and the guides lie on the photo.
     public var geometry: GeometryTransform? { photo.map { transform($0.source, settings) } }
 
@@ -435,13 +440,17 @@ import Observation
 
     // MARK: Words
 
-    static func words(_ error: any Error) -> String {
+    public static func words(_ error: any Error) -> String {
         switch error {
         case DecodeError.unreadable: "This photo can't be opened. The file may be damaged."
         case DecodeError.unsupported: "Retușor doesn't open this kind of file."
         case DecodeError.missing: "The photo isn't there anymore. It may have been moved or deleted."
         case DecodeError.tooLarge(let size):
             "This photo is \(size.width.formatted()) × \(size.height.formatted()) pixels. Retușor opens photos of up to \(SourceImage.largestSide.formatted()) pixels on a side."
+        case ExportError.isOriginal: "That's the photo itself, which Retușor never changes. Choose another name or folder."
+        case ExportError.exists: "There's already a file by that name."
+        case ExportError.cannotWrite(let reason): "The file couldn't be written. \(reason)"
+        case EngineError.allocation: "There isn't enough memory for this. Close other apps and try again."
         default: error.localizedDescription
         }
     }

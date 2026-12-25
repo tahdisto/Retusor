@@ -26,6 +26,7 @@ struct MainWindow: View {
             .navigationSubtitle(subtitle)
             .toolbar { if !state.photoOnly { toolbar } }
             .toolbarVisibility(state.photoOnly ? .hidden : .visible, for: .windowToolbar)
+            .sheet(isPresented: $state.exports) { ExportSheet(state: state, model: model) }
             .overlay { if isTargeted { Rectangle().strokeBorder(Color.accentColor, lineWidth: 3).allowsHitTesting(false) } }
             .onDrop(of: [.fileURL], isTargeted: $isTargeted) { providers in
                 guard let provider = providers.first else { return false }
@@ -75,6 +76,12 @@ struct MainWindow: View {
                 .disabled(!model.canUndo).help("Undo (⌘Z)")
             Button("Redo", systemImage: "arrow.uturn.forward") { model.redo() }
                 .disabled(!model.canRedo).help("Redo (⇧⌘Z)")
+        }
+        ToolbarSpacer(.fixed, placement: .primaryAction)
+        ToolbarItem(placement: .primaryAction) {
+            Button("Export", systemImage: "square.and.arrow.up") { state.exports = true }
+                .buttonStyle(.glassProminent)
+                .disabled(model.phase != .ready).help("Save the finished photo to a file (⇧⌘E)")
         }
         ToolbarSpacer(.fixed, placement: .primaryAction)
         ToolbarItem(placement: .primaryAction) {

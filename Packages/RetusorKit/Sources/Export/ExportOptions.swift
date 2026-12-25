@@ -1,4 +1,6 @@
 import CoreGraphics
+import Edits
+import Foundation
 import UniformTypeIdentifiers
 
 public struct ExportOptions: Codable, Equatable, Sendable {
@@ -60,6 +62,20 @@ public struct ExportOptions: Codable, Equatable, Sendable {
         self.profile = profile
         self.keepsMetadata = keepsMetadata
         self.keepsLocation = keepsLocation
+    }
+
+    /// The file's, for a finished picture of this size.
+    public func size(of picture: PixelSize) -> PixelSize {
+        let whole = max(picture.width, picture.height)
+        guard let longSide, longSide > 0, longSide < whole else { return picture }
+        let scale = Double(longSide) / Double(whole)
+        return PixelSize(width: max(1, Int((Double(picture.width) * scale).rounded())), height: max(1, Int((Double(picture.height) * scale).rounded())))
+    }
+
+    /// What to call the file, by the photo's name.
+    public func fileName(for photo: String) -> String {
+        let name = (photo as NSString).deletingPathExtension, result = "\(name).\(format.fileExtension)"
+        return result.caseInsensitiveCompare(photo) == .orderedSame ? "\(name) Edited.\(format.fileExtension)" : result
     }
 }
 
