@@ -83,7 +83,7 @@ struct PrintStage: RenderStage {
         let grainUniforms = try gpu.buffer([GrainUniforms(offset: SIMD2(Int32(grid.x - input.grid.x), Int32(grid.y - input.grid.y)), hasGrain: grain == nil ? 0 : 1,
                                                           slope: Float(CrystalModel.neutralSlope), toe: Float(CrystalModel.neutralToe),
                                                           step: clouds.map { Float(GrainTone.points - 1) / $0.tone.range } ?? 0)])
-        let tone = try gpu.buffer(clouds?.tone.values ?? [.zero])
+        let tone = try gpu.buffer(clouds.map { $0.tone.values + $0.tone.amounts } ?? [.zero])
         guard let profile = emulsion.film else { return try develop(input, grain: grain, [grainUniforms, tone], grid: grid, plan: plan, gpu: gpu, encoder: encoder) }
         let setup = gpu.film.print(emulsion, profile), points = setup.paperCurves.count, hasPaper = points > 0
         func table(_ dyes: [SIMD4<Float>], _ light: [SIMD4<Float>], first: Float = 0, range: Float, isLogarithm: Bool) throws -> MTLTexture {

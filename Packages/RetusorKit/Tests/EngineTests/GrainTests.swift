@@ -115,6 +115,27 @@ private func statistics(_ values: [Double]) -> (mean: Double, deviation: Double)
         }
     }
 
+    /// The blue layer is the coarsest, and in the shadows its specks have nothing to make up for them on black paper. Gray has
+    /// to stay gray all the same.
+    @Test(arguments: [("fuji-natura-1600", 0.0, FilmFormat.small), ("kodak-portra-800", 2, .small), ("kodak-portra-400", 0, .half), ("kodak-gold-200", 0, .small), ("fuji-velvia-50", 0, .small)])
+    func grayStaysGray(id: String, push: Double, format: FilmFormat) async throws {
+        func mean(_ edits: EditSettings, _ gray: Float) async throws -> Lab {
+            let source = TestImages.source(PixelSize(width: 6000, height: 160)) { _, _ in TestImages.gray(gray) }
+            var request = RenderRequest(settings: edits, region: CGRect(x: 1000, y: 0, width: 1024, height: 160), scale: 1)
+            request.caching = .none
+            let values = try await Shared.renderer.render(request, source: source).read().values
+            return Lab(rec2020: values.reduce(SIMD3<Double>.zero) { $0 + SIMD3(Double($1.x), Double($1.y), Double($1.z)) } / Double(values.count))
+        }
+        let clean = film(id) { $0.film.push = push; $0.film.format = format }
+        for gray in [Float(0), 0.02, 0.05, 0.18, 0.5, 0.9] {
+            var edits = clean
+            edits.grain.isOn = true
+            let difference = try await mean(edits, gray).difference(mean(clean, gray))
+            // In near black a difference of 4 can't be seen beside the grain itself.
+            #expect(difference < (gray < 0.1 ? 4 : 3), "\(gray): \(difference)")
+        }
+    }
+
     /// Dye spreads into the pixels next to it.
     @Test func cloudsJoinNeighbors() async throws {
         func correlation(_ width: Int, _ cloud: Double) async throws -> Double {

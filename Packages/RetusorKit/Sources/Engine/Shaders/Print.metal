@@ -20,7 +20,7 @@ struct GrainUniforms {
     float step;
 };
 
-constant int tonePoints = 64;
+constant int tonePoints = 128;
 
 /// What GrainTone has for a density of each layer.
 static float3 toneAt(float3 density, constant float4 *tone, constant GrainUniforms &g) {
@@ -71,7 +71,7 @@ kernel void print_film(texture2d<float, access::read> source [[texture(0)]], tex
     float3 shift = 0;
     if (g.hasGrain) {
         shift = toneAt(pixel.rgb, tone, g);
-        pixel.rgb += grain.read(place).rgb;
+        pixel.rgb += grain.read(place).rgb * toneAt(pixel.rgb, tone + tonePoints, g);
     }
     float3 color = looked(film, (pixel.rgb - u.filmFirst) / u.filmRange);
     // The table has logarithms of light, or cube roots of it.

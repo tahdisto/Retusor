@@ -58,12 +58,17 @@ public struct CrystalModel: Sendable {
 
     /// The variance of density on a square micrometer. On a larger area it's as many times smaller.
     func variance(layer: Int, density: Double) -> Double {
-        let place = min(1, max(0, density / densityRange)) * Double(Self.points - 1), low = min(Self.points - 2, Int(place))
-        let chance = probability[layer][low] + (probability[layer][low + 1] - probability[layer][low]) * (place - Double(low))
+        let chance = chance(layer: layer, density: density)
         return (0..<3).reduce(0) { sum, index in
             let group = groups[layer][index]
             return sum + group.perArea * chance[index] * (1 - chance[index]) * group.density * group.density
         }
+    }
+
+    /// The share of each group that develops.
+    func chance(layer: Int, density: Double) -> SIMD3<Double> {
+        let place = min(1, max(0, density / densityRange)) * Double(Self.points - 1), low = min(Self.points - 2, Int(place))
+        return probability[layer][low] + (probability[layer][low + 1] - probability[layer][low]) * (place - Double(low))
     }
 
     /// The density light leaves on the emulsion without a film. Middle gray is 0.18.
