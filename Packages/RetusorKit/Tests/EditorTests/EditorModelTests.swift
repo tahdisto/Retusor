@@ -653,4 +653,43 @@ import UniformTypeIdentifiers
             }
         }
     }
+
+    // MARK: Between photos
+
+    @Test func aSliderGrabbedBeforeThePhotoIsThereDoesNothing() async throws {
+        let a = try photo("a.png"), b = try photo("b.png")
+        await model.open(a, as: .file(a))
+        let opening = Task { await model.open(b, as: .file(b)) }
+        while model.phase != .loading { await Task.yield() }
+        model.beginDrag()
+        await opening.value
+        for step in 1...20 { model.change { $0.light.contrast = Double(step) } }
+        model.endDrag()
+        #expect(model.settings.isIdentity && !model.canUndo)
+        model.beginDrag()
+        for step in 1...20 { model.change { $0.light.contrast = Double(step) } }
+        model.endDrag()
+        model.undo()
+        #expect(model.settings.isIdentity && !model.canUndo)
+    }
+
+    /// The screen gets brighter a moment after an HDR photo appears.
+    @Test func theHistogramIsOfWhatTheScreenShows() async throws {
+        let url = folder.appending(path: "hdr.heic")
+        try FixtureFiles.gainMapPhoto(at: url, type: .heic)
+        await model.open(url, as: .file(url))
+        await model.settle()
+        #expect(try #require(model.histogram).clippedHighlights > 0.4)
+        model.displayPeak = 8
+        await model.settle()
+        #expect(try #require(model.histogram).clippedHighlights == 0)
+        model.change { $0.light.exposure = -2 }
+        await model.settle()
+        let edited = try #require(model.histogram)
+        model.showsOriginal = true
+        await model.settle()
+        model.showsOriginal = false
+        await model.settle()
+        #expect(model.histogram?.luminance == edited.luminance)
+    }
 }

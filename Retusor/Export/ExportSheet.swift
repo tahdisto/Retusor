@@ -82,7 +82,8 @@ struct ExportSheet: View {
         let visit = model.visit
         writing = Task {
             defer { writing = nil }
-            guard let destination = await state.askWhereToExport() else { return }
+            // The name was for the photo that was open then.
+            guard let destination = await state.askWhereToExport(), visit == model.visit else { return }
             do {
                 // The system has already asked about replacing a file.
                 try await model.export(state.exportOptions, to: destination, replacing: true)

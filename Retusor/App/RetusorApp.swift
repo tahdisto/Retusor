@@ -25,6 +25,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Appearance.saved.apply()
         // The canvas's keys work wherever the focus is, except while typing.
         keys = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { event in
+            // Let go of over a sheet or a text field, they'd stay held.
+            if event.type == .keyUp, let key = CanvasKey(event), key == .hand || key == .original {
+                _ = AppState.shared.press(key, isDown: false)
+                return event
+            }
             guard let window = event.window, window.isMainWindow, window.attachedSheet == nil else { return event }
             // The menu has ⌘+, which takes Shift on many keyboards. People press the key without it.
             if event.type == .keyDown, Int(event.keyCode) == kVK_ANSI_Equal, event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,

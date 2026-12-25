@@ -33,7 +33,7 @@ struct HistogramView: View {
                 Spacer()
                 mark("Show Clipped Highlights", isOn: $model.showsClippedHighlights, share: model.histogram?.clippedHighlights, color: .red)
             }
-            .padding(5)
+            .padding(1)
         }
     }
 
@@ -43,6 +43,7 @@ struct HistogramView: View {
             Image(systemName: "triangle.fill")
                 .font(.caption2)
                 .foregroundStyle(isOn.wrappedValue ? color : Appearance.ink.opacity((share ?? 0) > 0.0002 ? 0.9 : 0.3))
+                .frame(width: 20, height: 20)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

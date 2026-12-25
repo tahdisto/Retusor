@@ -169,4 +169,14 @@ import Testing
         try await store.save(saved, for: .file(photo))
         #expect(try await store.load(.file(photo), stamp: PhotoStamp(width: 800, height: 600, date: nil)) != .edits(saved))
     }
+
+    /// It can't be set aside there, and the photo has nothing to do with it.
+    @Test func anotherPhotosEditsInAReadOnlyFolderDoNotBlockThisOne() async throws {
+        var saved = document(exposure: 1)
+        saved.photo = PhotoStamp(width: 4032, height: 3024, date: nil)
+        try await store.save(saved, for: .file(photo))
+        try files.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path(percentEncoded: false))
+        defer { try? files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path(percentEncoded: false)) }
+        #expect(try await store.load(.file(photo), stamp: PhotoStamp(width: 10, height: 10, date: nil)) == .anotherPhoto(backup: sidecar))
+    }
 }

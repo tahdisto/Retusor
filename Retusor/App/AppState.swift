@@ -166,6 +166,11 @@ enum PanelTab: String, CaseIterable, Identifiable {
 
     /// Whether the key was one of the canvas's own.
     func press(_ key: CanvasKey, isDown: Bool) -> Bool {
+        // A held key is let go of whatever has happened since.
+        if !isDown, key == .original || key == .hand {
+            if key == .original { model.showsOriginal = false } else { isHandHeld = false }
+            return true
+        }
         guard model.phase == .ready else { return false }
         switch key {
         case .original:

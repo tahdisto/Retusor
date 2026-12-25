@@ -8,7 +8,7 @@ struct AppCommands: Commands {
     var body: some Commands {
         CommandGroup(replacing: .appInfo) { Button("About Retușor", systemImage: "info.circle") { About.show() } }
         CommandGroup(replacing: .newItem) { FileItems(state: state, model: model) }
-        CommandGroup(replacing: .undoRedo) { EditItems(model: model) }
+        CommandGroup(replacing: .undoRedo) { EditItems(state: state, model: model) }
         CommandGroup(before: .toolbar) { ViewItems(state: state, model: model) }
         CommandMenu("Image") { ImageItems(state: state, model: model) }
         // The system's own items there have nothing to open.
@@ -34,17 +34,18 @@ private struct FileItems: View {
 }
 
 private struct EditItems: View {
+    let state: AppState
     let model: EditorModel
 
     var body: some View {
         // Never disabled: they also undo typing, which the model knows nothing about.
-        Button("Undo", systemImage: "arrow.uturn.backward") { if !typing(#selector(UndoManager.undo)) { model.undo() } }
+        Button("Undo", systemImage: "arrow.uturn.backward") { if !typing(#selector(UndoManager.undo)), !state.exports { model.undo() } }
             .keyboardShortcut("z")
-        Button("Redo", systemImage: "arrow.uturn.forward") { if !typing(#selector(UndoManager.redo)) { model.redo() } }
+        Button("Redo", systemImage: "arrow.uturn.forward") { if !typing(#selector(UndoManager.redo)), !state.exports { model.redo() } }
             .keyboardShortcut("z", modifiers: [.command, .shift])
         Divider()
         Button("Reset All Edits", systemImage: "arrow.counterclockwise") { model.resetAll() }
-            .disabled(!model.canReset)
+            .disabled(!model.canReset || state.exports)
     }
 
     /// While a number is being typed, undo is about the typing.

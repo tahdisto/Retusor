@@ -50,7 +50,7 @@ public actor EditStore {
             case .edits(let document):
                 guard let stamp, let made = document.photo, !made.isSamePhoto(as: stamp) else { return .edits(document) }
                 // The other copy may be the right one.
-                result = try .anotherPhoto(backup: setAside(copy, for: photo))
+                result = .anotherPhoto(backup: (try? setAside(copy, for: photo)) ?? copy)
             case let other: return other
             }
         }

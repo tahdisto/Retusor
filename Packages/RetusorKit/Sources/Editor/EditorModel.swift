@@ -38,7 +38,7 @@ import Observation
     public var viewport = Viewport() { didSet { if viewport != oldValue { refresh() } } }
     /// In the screen's own pixels.
     public var canvasSize = PixelSize(width: 0, height: 0) { didSet { if canvasSize != oldValue { refresh() } } }
-    public var showsOriginal = false { didSet { if showsOriginal != oldValue { refresh() } } }
+    public var showsOriginal = false { didSet { if showsOriginal != oldValue { settingsVersion += 1; refresh() } } }
     /// Marks what's too bright or too dark to keep its detail.
     public var showsClippedHighlights = false { didSet { if showsClippedHighlights != oldValue { refresh() } } }
     public var showsClippedShadows = false { didSet { if showsClippedShadows != oldValue { refresh() } } }
@@ -48,7 +48,7 @@ import Observation
         peek ?? (showsClippedHighlights || showsClippedShadows ? .clipping(highlights: showsClippedHighlights, shadows: showsClippedShadows) : nil)
     }
     /// How many times brighter than white the screen can be now. It changes with the screen's brightness.
-    public var displayPeak = 1.0 { didSet { if displayPeak != oldValue, isHDR { refresh() } } }
+    public var displayPeak = 1.0 { didSet { if displayPeak != oldValue, isHDR { settingsVersion += 1; refresh() } } }
     /// Shows what the crop cuts off as well.
     public var showsWholeFrame = false { didSet { if showsWholeFrame != oldValue { viewport.showAll(); refresh() } } }
     /// Sections left out of the picture on the canvas. Files are written with them.
@@ -304,7 +304,8 @@ import Observation
 
     /// Everything until `endDrag` is undone in one step.
     public func beginDrag() {
-        isDragLeftOver = false
+        // Grabbed while the photo is still opening, it isn't about this one either.
+        isDragLeftOver = phase != .ready
         guard phase == .ready, !isReadOnly else { return }
         isDragging = true
         slowFrames = 0

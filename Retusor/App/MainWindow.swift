@@ -18,6 +18,9 @@ struct MainWindow: View {
         return Binding(get: { state.showsPanel && hasPlace }, set: { if hasPlace { state.showsPanel = $0 } })
     }
 
+    /// Without a photo there's no key to come back with.
+    private var hidesAll: Bool { state.photoOnly && (model.phase == .ready || model.phase == .loading) }
+
     var body: some View {
         center
             .overlay(alignment: .top) { NoticeBanner(model: model) }
@@ -36,8 +39,8 @@ struct MainWindow: View {
             .onChange(of: model.phase) { _, phase in if phase != .loading { staysOpen = phase == .ready } }
             .navigationTitle(model.phase == .empty ? "" : state.title)
             .navigationSubtitle(subtitle)
-            .toolbar { if !state.photoOnly { toolbar } }
-            .toolbarVisibility(state.photoOnly ? .hidden : .visible, for: .windowToolbar)
+            .toolbar { if !hidesAll { toolbar } }
+            .toolbarVisibility(hidesAll ? .hidden : .visible, for: .windowToolbar)
             .sheet(isPresented: $state.exports) { ExportSheet(state: state, model: model) }
             .overlay { if isTargeted { Rectangle().strokeBorder(Color.accentColor, lineWidth: 3).allowsHitTesting(false) } }
             .onDrop(of: [.fileURL], isTargeted: $isTargeted) { providers in
@@ -173,8 +176,8 @@ struct NoticeBanner: View {
             HStack(alignment: .firstTextBaseline) {
                 Image(systemName: "exclamationmark.triangle")
                 Text(notice).fixedSize(horizontal: false, vertical: true)
-                Button("Dismiss", systemImage: "xmark") { model.notice = nil }
-                    .labelStyle(.iconOnly).buttonStyle(.plain).help("Dismiss")
+                Button { model.notice = nil } label: { Label("Dismiss", systemImage: "xmark").labelStyle(.iconOnly).frame(width: 20, height: 20).contentShape(.rect) }
+                    .buttonStyle(.plain).help("Dismiss")
             }
             .padding(12)
             .glassEffect(in: .rect(cornerRadius: 16))

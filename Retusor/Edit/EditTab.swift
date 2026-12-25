@@ -34,14 +34,18 @@ struct EditTab: View {
         case .curve: CurveEditor(model: model)
         case .mixer: MixerSection(model: model)
         case .grading: GradingSection(model: model)
-        case .effects: effects
-        case .detail: detail
+        case .effects: EffectsSection(model: model)
+        case .detail: DetailSection(model: model)
         case .optics: OpticsSection(model: model)
         case .geometry: EmptyView()
         }
     }
+}
 
-    @ViewBuilder private var effects: some View {
+private struct EffectsSection: View {
+    let model: EditorModel
+
+    var body: some View {
         SettingSliders([\.effects.texture, \.effects.clarity, \.effects.dehaze], model: model)
         Subheading("Vignette")
         VStack(spacing: 4) {
@@ -50,8 +54,12 @@ struct EditTab: View {
                 .disabled(model.value(\.effects.vignetteAmount) == 0)
         }
     }
+}
 
-    @ViewBuilder private var detail: some View {
+private struct DetailSection: View {
+    let model: EditorModel
+
+    var body: some View {
         Subheading("Sharpening")
         VStack(spacing: 4) {
             SettingSlider(\.detail.sharpenAmount, model: model)

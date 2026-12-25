@@ -38,7 +38,10 @@ struct NumberField: View {
             .focused($isFocused)
             .onChange(of: isFocused) { _, isEditing in if isEditing { keys.listen() } else { keys.stopListening() } }
             .onChange(of: visit) { typed = nil }
-            .onDisappear { keys.stopListening() }
+            // Its slider, Reset or Undo has the last word over a number that wasn't finished.
+            .onChange(of: value) { typed = nil }
+            // What they hold holds them.
+            .onDisappear { (keys.nudge, keys.cancel) = ({ _ in }, {}); keys.stopListening() }
             // Right away, before whatever ended the typing goes on: opening another photo, exporting or quitting.
             .onReceive(NotificationCenter.default.publisher(for: NSControl.textDidEndEditingNotification)) { _ in take() }
             // Done typing: the canvas's keys work again.
