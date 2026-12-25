@@ -37,6 +37,34 @@ import simd
         #expect(photo.source.pixel(190, 100).y < 0.2 && photo.source.pixel(190, 400).y > 0.7)
     }
 
+    /// ProRAW brings the curve it's meant to be seen with. Values for tones 0…1 whose square roots are evenly spaced.
+    @Test func theFilesOwnToneCurveIsRead() throws {
+        let folder = url.deletingLastPathComponent(), curved = folder.appending(path: "curved.dng")
+        try FixtureFiles.bayerDNG(at: curved, levels: [0.5], toneCurve: [0, 0, 0.25, 0.1, 1, 1])
+        let curve = try #require(DNGToneCurve.read(curved))
+        #expect(curve.count == 64 && curve[0] == 0 && curve[63] == 1)
+        let tone = Float(20 * 20) / (63 * 63), high = Float(50 * 50) / (63 * 63)
+        #expect(abs(curve[20] - tone * 0.4) < 1e-5 && abs(curve[50] - (0.1 + (high - 0.25) * 1.2)) < 1e-5)
+        #expect(DNGToneCurve.read(url) == nil)
+    }
+
+    @Test func aBrokenToneCurveIsLeftOut() throws {
+        let folder = url.deletingLastPathComponent()
+        for (name, points) in [("back", [0, 0, 0.6, 0.5, 0.4, 0.7, 1, 1]), ("odd", [0, 0, 1]), ("nan", [0, 0, 0.5, .nan, 1, 1]), ("short", [0, 0])] as [(String, [Float])] {
+            let file = folder.appending(path: "\(name).dng")
+            try FixtureFiles.bayerDNG(at: file, levels: [0.5], toneCurve: points)
+            #expect(DNGToneCurve.read(file) == nil, "\(name)")
+        }
+        // Cut off anywhere, a file is refused or read, never read past its end.
+        let whole = folder.appending(path: "whole.dng"), cut = folder.appending(path: "cut.dng")
+        try FixtureFiles.bayerDNG(at: whole, levels: [0.5], toneCurve: [0, 0, 0.5, 0.4, 1, 1])
+        let data = try Data(contentsOf: whole)
+        for length in [0, 3, 7, 9, 40, 200, 300, 420, 460] {
+            try data.prefix(length).write(to: cut)
+            #expect(DNGToneCurve.read(cut) == nil, "\(length)")
+        }
+    }
+
     @Test func unknownSavedDecoderFallsBack() async throws {
         let usual = try await decoder.decode(url), photo = try await decoder.decode(url, options: DecodeOptions(decoderVersion: "99"))
         #expect(photo.decoderVersion != nil && photo.decoderVersion == usual.decoderVersion)

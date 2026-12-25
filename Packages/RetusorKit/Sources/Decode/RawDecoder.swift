@@ -21,7 +21,9 @@ struct RawDecoder {
         // Part of how Apple means a ProRAW to look; other files start from what the sensor saw.
         if !(isProRAW && options.localToneMap) { filter.shadowBias = 0 }
         filter.isGamutMappingEnabled = false
-        filter.extendedDynamicRangeAmount = 2
+        // A ProRAW's own tone map already brings the brightest light under white. Asked for more room, it darkens all the
+        // rest to make it.
+        filter.extendedDynamicRangeAmount = isProRAW && options.localToneMap ? 0 : 2
         if filter.isLuminanceNoiseReductionSupported { filter.luminanceNoiseReductionAmount = 0 }
         if filter.isColorNoiseReductionSupported { filter.colorNoiseReductionAmount = 0 }
         if filter.isSharpnessSupported { filter.sharpnessAmount = 0 }
@@ -43,7 +45,7 @@ struct RawDecoder {
 
         let color = try canvas.draw(output, size: size), most = try SourceImage.extremes(color).most
         let image = try SourceImage(color: color, headroom: max(1, most.x, most.y, most.z), encoding: isProRAW && options.localToneMap ? .sceneApple : .sceneNeutral,
-                                    asShot: white)
+                                    asShot: white, toneCurve: isProRAW ? DNGToneCurve.read(url) : nil)
         var photo = DecodedPhoto(source: image, format: isProRAW ? .proRAW : .raw,
                                  metadata: PhotoMetadata(filter.properties as? [CFString: Any] ?? [:], pixelSize: size))
         photo.decoderVersion = filter.decoderVersion.rawValue

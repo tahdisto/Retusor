@@ -22,17 +22,20 @@ public enum FixtureFiles {
         try bayerDNG(at: url, levels: (0..<steps).map { Double($0) / Double(steps - 1) })
     }
 
-    /// What a camera's sensor sees of gray stripes, one for each of `levels` of light: 512 by 384, RGGB, 16 bits.
-    public static func bayerDNG(at url: URL, levels: [Double], orientation: UInt16 = 1) throws {
-        let width = 512, height = 384, black = 512.0, white = 16383.0, neutral = [0.5, 1, 0.6]
-        var pixels = Data(capacity: width * height * 2)
-        for y in 0..<height {
-            for x in 0..<width {
-                let filter = y % 2 == 0 && x % 2 == 0 ? 0 : y % 2 == 1 && x % 2 == 1 ? 2 : 1
+    /// What a camera's sensor sees of gray stripes, one for each of `levels` of light: RGGB, 16 bits.
+    public static func bayerDNG(at url: URL, levels: [Double], size: PixelSize = PixelSize(width: 512, height: 384), orientation: UInt16 = 1,
+                                toneCurve: [Float]? = nil) throws {
+        let width = size.width, height = size.height, black = 512.0, white = 16383.0, neutral = [0.5, 1, 0.6]
+        // Every other row is the same.
+        let rows = (0..<2).map { y in
+            (0..<width).reduce(into: Data(capacity: width * 2)) { row, x in
+                let filter = y == 0 && x % 2 == 0 ? 0 : y == 1 && x % 2 == 1 ? 2 : 1
                 let light = levels[min(levels.count - 1, x * levels.count / width)]
-                pixels.append(little: UInt16((black + (white - black) * light * neutral[filter]).rounded()))
+                row.append(little: UInt16((black + (white - black) * light * neutral[filter]).rounded()))
             }
         }
+        var pixels = Data(capacity: width * height * 2)
+        for y in 0..<height { pixels.append(rows[y % 2]) }
         let cameraFromXYZ = [3.2406, -1.5372, -0.4986, -0.9689, 1.8758, 0.0415, 0.0557, -0.2040, 1.0570]
         func short(_ values: UInt16...) -> Data { values.reduce(into: Data()) { $0.append(little: $1) } }
         func long(_ value: UInt32) -> Data { var data = Data(); data.append(little: value); return data }
@@ -40,7 +43,7 @@ public enum FixtureFiles {
             values.reduce(into: Data()) { $0.append(little: Int32(($1 * 10000).rounded())); $0.append(little: UInt32(10000)) }
         }
         // Tag, type, count, value; in the order of their numbers.
-        let tags: [(UInt16, UInt16, UInt32, Data?)] = [
+        var tags: [(UInt16, UInt16, UInt32, Data?)] = [
             (254, 4, 1, long(0)), (256, 4, 1, long(UInt32(width))), (257, 4, 1, long(UInt32(height))), (258, 3, 1, short(16)),
             (259, 3, 1, short(1)), (262, 3, 1, short(32803)), (271, 2, 8, Data("Retusor\0".utf8)), (272, 2, 8, Data("Fixture\0".utf8)),
             (273, 4, 1, nil), (274, 3, 1, short(orientation)), (277, 3, 1, short(1)), (278, 4, 1, long(UInt32(height))),
@@ -49,6 +52,7 @@ public enum FixtureFiles {
             (50714, 3, 1, short(UInt16(black))), (50717, 3, 1, short(UInt16(white))),
             (50721, 10, 9, ratios(cameraFromXYZ.enumerated().map { $1 * neutral[$0 / 3] })), (50728, 5, 3, ratios(neutral)), (50778, 3, 1, short(21)),
         ]
+        if let toneCurve { tags.append((50940, 11, UInt32(toneCurve.count), toneCurve.reduce(into: Data()) { $0.append(little: $1.bitPattern) })) }
         let extra = 8 + 2 + 12 * tags.count + 4
         var values = Data()
         var places: [Int?] = []

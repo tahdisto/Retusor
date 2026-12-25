@@ -35,17 +35,21 @@ public final class SourceImage: @unchecked Sendable {
     public let encoding: Encoding
     /// RAW only.
     public let asShot: WhitePoint?
+    /// What a ProRAW says it should be shown with: 64 values for tones 0…1 whose square roots are evenly spaced.
+    public let toneCurve: [Float]?
     public let hasAlpha: Bool
 
     public var size: PixelSize { PixelSize(width: color.width, height: color.height) }
 
     public init(color: MTLTexture, gain: MTLTexture? = nil, headroom: Float = 1, encoding: Encoding, asShot: WhitePoint? = nil,
-                hasAlpha: Bool = false) throws {
+                toneCurve: [Float]? = nil, hasAlpha: Bool = false) throws {
+        precondition(toneCurve?.count ?? ToneCurves.apple.count == ToneCurves.apple.count)
         self.color = color
         self.gain = gain
         self.headroom = max(1, headroom)
         self.encoding = encoding
         self.asShot = asShot
+        self.toneCurve = toneCurve
         self.hasAlpha = hasAlpha
         guard let queue = color.device.makeCommandQueue(), let commands = queue.makeCommandBuffer(),
               let blit = commands.makeBlitCommandEncoder() else { throw EngineError.allocation }
