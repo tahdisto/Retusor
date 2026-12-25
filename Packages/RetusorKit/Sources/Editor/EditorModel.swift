@@ -151,13 +151,12 @@ import Observation
             guard ticket == self.ticket else { return }
             take(edits)
             saveLocation = location
-            // Not one after the other: there's more than one core.
-            let options = decodeOptions, decoder = decoder
-            async let decoded = decoder.decode(url, options: options)
+            // One after the other: side by side the photo would be there a little sooner, and something to look at later.
             let preview = try? await decoder.preview(url, maxPixel: 2048)
             guard ticket == self.ticket else { return }
             self.preview = preview
-            let photo = try await decoded
+            let options = decodeOptions
+            let photo = try await decoder.decode(url, options: options)
             guard ticket == self.ticket else { return }
             take(photo, decodedWith: options)
             if photo.isCutShort, notice == nil { notice = "This photo's file was cut short, so a part of the picture is missing. Copy the file again if you can." }

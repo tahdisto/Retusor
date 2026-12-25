@@ -4,6 +4,7 @@ import Engine
 import Foundation
 import ImageIO
 import Metal
+import os
 
 /// HEIC, JPEG, PNG, TIFF and WebP: pictures already made for a screen.
 struct ImageDecoder {
@@ -18,31 +19,34 @@ struct ImageDecoder {
         // A file cut short still has its header; ImageIO only finds out when asked for the pixels.
         guard CGImageSourceGetStatusAtIndex(source, index) == .statusComplete else { throw DecodeError.unreadable }
         guard var picture = picture(index), !picture.extent.isEmpty else { throw DecodeError.unreadable }
-        var bright: CIImage?
-        if hasGainMap(index) {
-            bright = self.picture(index, [.expandToHDR: true])
-        } else if picture.contentHeadroom > 1 {
-            // HDR with no ordinary version in the file: the system's own is the starting point. Made from the picture, as
-            // asking the file for it gives the same pixels for both.
-            bright = picture
-            picture = picture.applyingFilter("CIToneMapHeadroom", parameters: ["inputTargetHeadroom": 1.0])
-        }
-        let headroom = canvas.gainMaps == nil ? 1 : bright?.contentHeadroom ?? 1
-        let color: MTLTexture, gain: MTLTexture?
-        if let bright, headroom > 1.01, let maker = canvas.gainMaps {
+        let hasMap = hasGainMap(index), isHDR = !hasMap && picture.contentHeadroom > 1
+        // HDR with no ordinary version in the file: the system's own is the starting point. Made from the picture, as
+        // asking the file for it gives the same pixels for both.
+        let whole = picture
+        if isHDR { picture = whole.applyingFilter("CIToneMapHeadroom", parameters: ["inputTargetHeadroom": 1.0]) }
+        let color: MTLTexture
+        var gain: MTLTexture?, headroom: Float = 1
+        if hasMap || isHDR, let maker = canvas.gainMaps {
             // Phones save the map at half the photo's size or less.
             let half = PixelSize(width: max(1, size.width / 2), height: max(1, size.height / 2)), plain = picture
-            // Each version is decoded from the file when it's drawn, so side by side.
-            let drawn = try canvas.together([{ [try canvas.draw(plain, size: size), try canvas.draw(plain, size: half)] }, { [try canvas.draw(bright, size: half)] }])
+            // Each version is decoded from the file, partly when it's asked for and partly when it's drawn, so side by side.
+            let brightness = OSAllocatedUnfairLock(initialState: Float(1))
+            let drawn = try canvas.together([{ [try canvas.draw(plain, size: size), try canvas.draw(plain, size: half)] }, {
+                guard let bright = isHDR ? whole : self.picture(index, [.expandToHDR: true]), bright.contentHeadroom > 1.01 else { return [] }
+                brightness.withLock { $0 = bright.contentHeadroom }
+                return [try canvas.draw(bright, size: half)]
+            }])
             color = drawn[0][0]
-            gain = try maker.gain(hdr: drawn[1][0], sdr: drawn[0][1])
+            if let bright = drawn[1].first {
+                gain = try maker.gain(hdr: bright, sdr: drawn[0][1])
+                headroom = brightness.withLock { $0 }
+            }
         } else {
             color = try canvas.draw(picture, size: size)
-            gain = nil
         }
         // Many files have the channel with nothing in it.
         let hasAlpha = try properties[kCGImagePropertyHasAlpha] as? Bool ?? false && SourceImage.extremes(color).least.w < 1
-        let image = try SourceImage(color: color, gain: gain, headroom: gain == nil ? 1 : headroom, encoding: .display, hasAlpha: hasAlpha)
+        let image = try SourceImage(color: color, gain: gain, headroom: headroom, encoding: .display, hasAlpha: hasAlpha)
         return DecodedPhoto(source: image, format: format, metadata: PhotoMetadata(properties, pixelSize: size))
     }
 
@@ -55,8 +59,8 @@ struct ImageDecoder {
     private func hasGainMap(_ index: Int) -> Bool {
         let contents = (CGImageSourceCopyProperties(source, nil) as? [CFString: Any])?[kCGImagePropertyFileContentsDictionary] as? [CFString: Any]
         let images = contents?[kCGImagePropertyImages] as? [[CFString: Any]] ?? []
-        guard images.indices.contains(index) else { return false }
-        return (images[index][kCGImagePropertyAuxiliaryData] as? [[CFString: Any]] ?? []).contains {
+        let image = images.first { $0[kCGImagePropertyImageIndex] as? Int == index }
+        return (image?[kCGImagePropertyAuxiliaryData] as? [[CFString: Any]] ?? []).contains {
             [kCGImageAuxiliaryDataTypeHDRGainMap as String, kCGImageAuxiliaryDataTypeISOGainMap as String].contains($0[kCGImagePropertyAuxiliaryDataType] as? String)
         }
     }

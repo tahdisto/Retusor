@@ -85,7 +85,16 @@ final class TexturePool: @unchecked Sendable {
     /// Enough for two frames of every stage on screen and in the histogram's copy, after which the oldest go.
     private static let limit = 24
 
-    init(device: MTLDevice) { self.device = device }
+    private let pressure = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical])
+
+    init(device: MTLDevice) {
+        self.device = device
+        // They can take a gigabyte with a large photo.
+        pressure.setEventHandler { [free] in free.withLockUnchecked { $0.removeAll() } }
+        pressure.activate()
+    }
+
+    deinit { pressure.cancel() }
 
     func texture(_ width: Int, _ height: Int, _ format: MTLPixelFormat = .rgba16Float) throws -> PooledTexture {
         let shape = Shape(width: width, height: height, format: format)
