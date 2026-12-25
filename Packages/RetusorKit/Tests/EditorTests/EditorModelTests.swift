@@ -637,6 +637,39 @@ import UniformTypeIdentifiers
         #expect(model.photo?.source.encoding == .sceneApple && !model.settings.film.isOn && model.settings.light.exposure == 0.5)
     }
 
+    /// The crystals belong to the photo: they're the same on screen, in the file, and when it's opened another day.
+    @Test func theGrainIsThePhotosOwn() async throws {
+        let url = try photo("a.png"), result = folder.appending(path: "result.png")
+        await model.open(url, as: .file(url))
+        model.change { $0.grain.isOn = true; $0.film.isOn = true }
+        await model.settle()
+        let shown = try #require(model.frame).read()
+        try await model.export(ExportOptions(format: .png, profile: .sRGB), to: result, replacing: false)
+        await model.flush()
+        let again = Self.make(folder)
+        again.canvasSize = PixelSize(width: 640, height: 400)
+        await again.open(url, as: .file(url))
+        await again.settle()
+        #expect(try #require(again.frame).read().difference(from: shown) == 0)
+        let file = try await Self.renderer.whole(PhotoDecoder(device: TestGPU.device).decode(result).source, EditSettings())
+        #expect(file.size == shown.size && file.difference(from: shown) < 0.012)
+        let other = try photo("b.png")
+        await again.open(other, as: .file(other))
+        again.change { $0.grain.isOn = true; $0.film.isOn = true }
+        await again.settle()
+        #expect(try #require(again.frame).read().difference(from: shown) > 0.02)
+    }
+
+    @Test func theHistogramSeesTheFilm() async throws {
+        let url = try photo("a.png")
+        await model.open(url, as: .file(url))
+        await model.settle()
+        let before = try #require(model.histogram)
+        model.change { $0.film.isOn = true; $0.film.film = "fuji-velvia-50" }
+        await model.settle()
+        #expect(try #require(model.histogram) != before)
+    }
+
     @Test func lightHoldsTheHDRSwitch() async throws {
         let url = folder.appending(path: "hdr.heic")
         try FixtureFiles.gainMapPhoto(at: url, type: .heic)

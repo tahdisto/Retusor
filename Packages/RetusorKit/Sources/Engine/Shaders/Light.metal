@@ -45,24 +45,50 @@ static float3 sceneLight(float3 color, constant float *table) {
 }
 
 /// The table holds each layer's exposure by chromaticity. A color is between three of its points.
+static float3 exposure(float3 color, constant LightUniforms &u, constant float4 *table, constant float *undone) {
+    color = clamp(color, 0.0, 65504.0);
+    if (u.undoesCurve) { color = sceneLight(color, undone); }
+    float3 xyz = xyzFromRGB * color;
+    float sum = xyz.x + xyz.y + xyz.z;
+    if (sum <= 1e-9) { return 0; }
+    float2 place = xyz.xy / sum * (tableSide - 1);
+    int2 low = clamp(int2(place), 0, tableSide - 2);
+    float2 part = place - float2(low);
+    float3 right = table[(low.x + 1) * tableSide + low.y].rgb, up = table[low.x * tableSide + low.y + 1].rgb;
+    float3 layers = part.x + part.y <= 1 ? right * part.x + up * part.y + table[low.x * tableSide + low.y].rgb * (1 - part.x - part.y)
+                                         : right * (1 - part.y) + up * (1 - part.x) + table[(low.x + 1) * tableSide + low.y + 1].rgb * (part.x + part.y - 1);
+    return min(layers * sum, 65504.0);
+}
+
+/// Stops of light the camera had no room for, or the picture doesn't show.
+static float lift(uint2 position, texture2d<float, access::read> cut, texture2d<float, access::read> around, constant LightUniforms &u) {
+    uint2 there = uint2(int2(position) + u.cutOffset);
+    float3 camera = cut.read(there).rgb;
+    return u.recovery * smoothstep(0.9, 1.0, max3(camera.r, camera.g, camera.b) / u.most) + (u.missingGain > 0 ? u.missingGain * around.read(there).g : 0);
+}
+
 kernel void light_expose(texture2d<float, access::read> source [[texture(0)]], texture2d<float, access::write> target [[texture(1)]],
                          constant LightUniforms &u [[buffer(0)]], constant float4 *table [[buffer(1)]], constant float *undone [[buffer(2)]],
                          uint2 position [[thread_position_in_grid]]) {
     float4 pixel = source.read(position);
-    float3 color = clamp(pixel.rgb, 0.0, 65504.0);
-    if (u.undoesCurve) { color = sceneLight(color, undone); }
-    float3 xyz = xyzFromRGB * color;
-    float sum = xyz.x + xyz.y + xyz.z;
-    float3 layers = 0;
-    if (sum > 1e-9) {
-        float2 place = xyz.xy / sum * (tableSide - 1);
-        int2 low = clamp(int2(place), 0, tableSide - 2);
-        float2 part = place - float2(low);
-        float3 right = table[(low.x + 1) * tableSide + low.y].rgb, up = table[low.x * tableSide + low.y + 1].rgb;
-        layers = part.x + part.y <= 1 ? right * part.x + up * part.y + table[low.x * tableSide + low.y].rgb * (1 - part.x - part.y)
-                                      : right * (1 - part.y) + up * (1 - part.x) + table[(low.x + 1) * tableSide + low.y + 1].rgb * (part.x + part.y - 1);
-    }
-    target.write(float4(min(layers * sum, 65504.0), pixel.a), position);
+    target.write(float4(exposure(pixel.rgb, u, table, undone), pixel.a), position);
+}
+
+kernel void light_expose_lifted(texture2d<float, access::read> source [[texture(0)]], texture2d<float, access::write> target [[texture(1)]],
+                                texture2d<float, access::write> lifted [[texture(2)]], texture2d<float, access::read> cut [[texture(3)]],
+                                texture2d<float, access::read> around [[texture(4)]], constant LightUniforms &u [[buffer(0)]],
+                                constant float4 *table [[buffer(1)]], constant float *undone [[buffer(2)]], uint2 position [[thread_position_in_grid]]) {
+    float4 pixel = source.read(position);
+    float3 layers = exposure(pixel.rgb, u, table, undone);
+    target.write(float4(layers, pixel.a), position);
+    lifted.write(float4(min(layers * exp2(lift(position, cut, around, u)), 65504.0), 1), position);
+}
+
+/// The same without a film, whose layers are the picture's own colors.
+kernel void light_lift(texture2d<float, access::read> source [[texture(0)]], texture2d<float, access::write> lifted [[texture(1)]],
+                       texture2d<float, access::read> cut [[texture(2)]], texture2d<float, access::read> around [[texture(3)]],
+                       constant LightUniforms &u [[buffer(0)]], uint2 position [[thread_position_in_grid]]) {
+    lifted.write(float4(min(source.read(position).rgb * exp2(lift(position, cut, around, u)), 65504.0), 1), position);
 }
 
 /// The pixels one of a coarse copy covers, of those that are there.
@@ -81,27 +107,30 @@ kernel void light_shrink(texture2d<float, access::read> source [[texture(0)]], t
     target.write(float4(sum / max(1, (part.z - part.x) * (part.w - part.y)), 1), position);
 }
 
-/// The same with all the light there was: the camera clips lamps and the sun, and a halo is made of just that light. Each
-/// pixel is shared between the coarse ones around it by how near they are, so a lamp's halo is centered on the lamp and not
-/// on the coarse pixel it's in.
-kernel void light_shrink_lit(texture2d<float, access::read> source [[texture(0)]], texture2d<float, access::write> target [[texture(1)]],
-                             texture2d<float, access::read> cut [[texture(2)]], texture2d<float, access::read> around [[texture(3)]],
-                             constant LightUniforms &u [[buffer(0)]], uint2 position [[thread_position_in_grid]]) {
-    int2 size = int2(source.get_width(), source.get_height());
-    float2 middle = (float2(int2(position) + u.halo.origin) + 0.5) * u.halo.size - float2(u.origin);
-    int2 first = max(int2(floor(middle - u.halo.size)), 0), last = min(int2(ceil(middle + u.halo.size)), size);
+/// For the halo each pixel is shared between the coarse ones around it by how near they are, so a lamp's halo is centered on
+/// the lamp and not on the coarse pixel it's in. Four pixels are read at once.
+kernel void light_shrink_halo(texture2d<float> source [[texture(0)]], texture2d<float, access::write> target [[texture(1)]],
+                              constant LightUniforms &u [[buffer(0)]], uint2 position [[thread_position_in_grid]]) {
+    float2 size = float2(source.get_width(), source.get_height()), middle = (float2(int2(position) + u.halo.origin) + 0.5) * u.halo.size - float2(u.origin);
+    int reach = u.halo.size;
+    if (reach == 1) {
+        target.write(source.read(uint2(clamp(middle, 0.0, size - 1))), position);
+        return;
+    }
+    // Pairs of pixels on both sides of the middle, each pair read between its two by their shares.
     float4 sum = 0;
-    for (int y = first.y; y < last.y; y++) {
-        for (int x = first.x; x < last.x; x++) {
-            float2 near = max(1 - abs(float2(x, y) + 0.5 - middle) / u.halo.size, 0.0);
-            if (near.x * near.y == 0) { continue; }
-            uint2 there = uint2(int2(x, y) + u.cutOffset);
-            float4 camera = cut.read(there);
-            float lift = u.recovery * smoothstep(0.9, 1.0, max3(camera.r, camera.g, camera.b) / u.most) + u.missingGain * around.read(there).g;
-            sum += float4(source.read(uint2(x, y)).rgb * exp2(lift), 1) * near.x * near.y;
+    float2 start = floor(middle - reach) + 0.5;
+    for (int y = 0; y < 2 * reach; y += 2) {
+        for (int x = 0; x < 2 * reach; x += 2) {
+            float2 first = start + float2(x, y), near = max(1 - abs(first - middle) / reach, 0.0), far = max(1 - abs(first + 1 - middle) / reach, 0.0);
+            float2 both = near + far;
+            if (both.x <= 0 || both.y <= 0) { continue; }
+            float2 place = first + far / both;
+            if (any(place < 0) || any(place > size)) { continue; }
+            sum += float4(source.sample(smooth, place / size).rgb, 1) * both.x * both.y;
         }
     }
-    target.write(float4(min(sum.rgb / max(sum.a, 1e-6), 65504.0), 1), position);
+    target.write(float4(sum.rgb / max(sum.a, 1e-6), 1), position);
 }
 
 /// What comes back to each place from everywhere around it.

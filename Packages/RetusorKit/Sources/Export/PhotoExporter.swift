@@ -26,14 +26,14 @@ public actor PhotoExporter {
         context = CIContext(mtlDevice: device, options: [.workingFormat: CIFormat.RGBAh, .workingColorSpace: Self.linear, .cacheIntermediates: false])
     }
 
-    /// `progress` goes from 0 to 1. Without `replacing`, a file that's there already is left alone.
+    /// `seed` is the photo's own number, for the grain on screen. `progress` goes from 0 to 1. Without `replacing`, a file that's there already is left alone.
     public func export(_ photo: DecodedPhoto, settings: EditSettings, options: ExportOptions, to url: URL,
-                       replacing: Bool = false, progress: @Sendable (Double) -> Void = { _ in }) async throws {
+                       replacing: Bool = false, seed: UInt32 = 0, progress: @Sendable (Double) -> Void = { _ in }) async throws {
         guard replacing || !exists(url) else { throw ExportError.exists }
         let isHDR = photo.source.isHDR(settings) && options.format.keepsHDR, share = isHDR ? 0.4 : 0.8
         let size = options.size(of: renderer.outputSize(settings, source: photo.source))
-        let picture = try finished(await render(photo.source, settings, size: size, peak: 1) { progress($0 * share) }, options)
-        let bright = isHDR ? try finished(await render(photo.source, settings, size: size, peak: Self.peak) { progress(share + $0 * share) }, options) : nil
+        let picture = try finished(await render(photo.source, settings, size: size, peak: 1, seed: seed) { progress($0 * share) }, options)
+        let bright = isHDR ? try finished(await render(photo.source, settings, size: size, peak: Self.peak, seed: seed) { progress(share + $0 * share) }, options) : nil
         try Task.checkCancellation()
         let metadata = Self.metadata(photo.metadata, options, size)
         try write(to: url, replacing: replacing) { draft in
@@ -50,7 +50,7 @@ public actor PhotoExporter {
 
     /// The whole picture in linear Rec.2020, alpha not multiplied in. A smaller one is drawn small by the engine, as on
     /// screen, rather than made small afterwards.
-    private func render(_ source: SourceImage, _ settings: EditSettings, size: PixelSize, peak: Double, progress: (Double) -> Void) async throws -> MTLTexture {
+    private func render(_ source: SourceImage, _ settings: EditSettings, size: PixelSize, peak: Double, seed: UInt32, progress: (Double) -> Void) async throws -> MTLTexture {
         let scale = min(1, Double(size.longSide) / Double(renderer.outputSize(settings, source: source).longSide))
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: size.width, height: size.height, mipmapped: false)
         descriptor.usage = [.shaderRead]
@@ -65,6 +65,7 @@ public actor PhotoExporter {
             var request = RenderRequest(settings: settings, region: region, scale: scale)
             request.caching = .none
             request.peak = peak
+            request.seed = seed
             let frame = try await renderer.render(request, source: source)
             guard let commands = queue.makeCommandBuffer(), let encoder = commands.makeBlitCommandEncoder() else { throw EngineError.allocation }
             encoder.copy(from: frame.texture, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(), sourceSize: MTLSize(width: width, height: height, depth: 1),

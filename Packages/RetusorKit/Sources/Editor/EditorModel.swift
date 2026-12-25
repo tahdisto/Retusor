@@ -486,6 +486,7 @@ import Observation
         var request = RenderRequest(settings: shownSettings, region: layout.region, scale: min(1, layout.scale) * (isDraft ? 0.5 : 1), overlay: overlay)
         request.showsWholeFrame = showsWholeFrame
         request.peak = displayPeak
+        request.seed = document.seed
         do {
             let frame = try await renderer.render(request, source: source)
             renders += 1
@@ -503,6 +504,7 @@ import Observation
                 var small = RenderRequest(settings: request.settings, region: CGRect(origin: .zero, size: size.cgSize), scale: min(1, 1024 / Double(size.longSide)))
                 small.caching = .histogram
                 small.peak = displayPeak
+                small.seed = document.seed
                 counted = try await renderer.render(small, source: source)
             }
             let histogram = try await renderer.histogram(counted)
@@ -577,7 +579,7 @@ import Observation
         guard !isOriginal(destination) else { throw ExportError.isOriginal }
         exportProgress = 0
         defer { exportProgress = nil }
-        try await exporter.export(photo, settings: settings, options: options, to: destination, replacing: replacing) { progress in
+        try await exporter.export(photo, settings: settings, options: options, to: destination, replacing: replacing, seed: document.seed) { progress in
             Task { @MainActor in
                 if let shown = self.exportProgress { self.exportProgress = max(shown, progress) }
             }

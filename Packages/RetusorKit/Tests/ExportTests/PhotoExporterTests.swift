@@ -69,8 +69,14 @@ import simd
         #expect(differences.allSatisfy { $0 <= 2.01 } && differences.count { $0 > 1.01 } * 10_000 <= differences.count)
     }
 
-    @Test func exportEqualsPreviewAtFullSize() async throws {
+    @Test(arguments: [false, true]) func exportEqualsPreviewAtFullSize(isOnFilm: Bool) async throws {
         var settings = EditSettings()
+        if isOnFilm {
+            settings.film.isOn = true
+            settings.halation.isOn = true
+            settings.halation.antiHalation = 0
+            settings.grain.isOn = true
+        }
         settings.light.exposure = 0.4
         settings.light.highlights = -40
         settings.light.shadows = 30
@@ -92,12 +98,15 @@ import simd
         #expect(preview.size.width > 2048)
         let toP3 = simd_float3x3(rows: [SIMD3(1.343578, -0.282180, -0.061399), SIMD3(-0.065297, 1.075788, -0.010490), SIMD3(0.002822, -0.019598, 1.016777)])
         func encoded(_ x: Float) -> Float { let x = min(max(x, 0), 1); return x <= 0.0031308 ? x * 12.92 : 1.055 * pow(x, 1 / 2.4) - 0.055 }
-        var worst: Float = 0
+        var worst: Float = 0, off = 0
         for (index, pixel) in preview.values.enumerated() {
             let p3 = toP3 * SIMD3(pixel.x, pixel.y, pixel.z), there = file.pixels[index]
-            worst = max(worst, abs(encoded(p3.x) - there.x), abs(encoded(p3.y) - there.y), abs(encoded(p3.z) - there.z))
+            let difference = max(abs(encoded(p3.x) - there.x), abs(encoded(p3.y) - there.y), abs(encoded(p3.z) - there.z))
+            worst = max(worst, difference)
+            if difference > 1.5 / 255 { off += 1 }
         }
-        #expect(worst <= 1.5 / 255, "\(worst * 255)")
+        // A turned photo is rounded differently in each tile. For one pixel in a million that's enough to develop another crystal.
+        #expect(isOnFilm ? off * 100_000 <= preview.values.count : worst <= 1.5 / 255, "\(worst * 255), \(off) pixels")
     }
 
     @Test func sizeAndFormats() async throws {

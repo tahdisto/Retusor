@@ -46,7 +46,7 @@ struct PrintStage: RenderStage {
     /// The sigma of a dye cloud, whose diameter holds nearly all of it.
     private func cloud(_ plan: RenderPlan) -> Double? { plan.emulsion.flatMap { emulsion in emulsion.grain.map { $0.dyeCloud / 4 * emulsion.pixelsPerMicrometer } } }
 
-    private func radius(_ cloud: Double) -> Int { cloud < 0.1 ? 0 : min(LightStage.largestRadius, Int((3 * cloud).rounded(.up)) + 2) }
+    private func radius(_ cloud: Double) -> Int { cloud < 0.1 ? 0 : min(LightStage.largestRadius, Int((3 * cloud).rounded(.up)) + (cloud < 0.35 ? 1 : 2)) }
 
     func margin(_ plan: RenderPlan) -> Int { cloud(plan).map(radius) ?? 0 }
 

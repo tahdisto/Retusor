@@ -74,7 +74,8 @@ struct LightStage: RenderStage {
         init(_ film: FilmProfile, scale: Double) {
             bells = (0..<3).map { film.sharpness[min($0, film.layers - 1)] }
             radius = min(LightStage.largestRadius, Int((3 * scale * bells.map { max($0.s1, $0.s2) }.max()!).rounded(.up)) + 2)
-            coarse = max(1, Int(scale * bells.map(\.s3).min()! / 2))
+            // A bell a pixel wide is still drawn well.
+            coarse = max(1, Int(scale * bells.map(\.s3).min()! / 0.9))
             coarseRadius = Int((3 * scale * bells.map(\.s3).max()! / Double(coarse)).rounded(.up)) + 1
         }
 
@@ -87,20 +88,24 @@ struct LightStage: RenderStage {
         let model: HalationModel
         let coarse: Int
         let micrometersPerPixel: Double
+        private let scale: Double
 
         init(_ settings: HalationSettings, scale: Double) {
+            self.scale = scale
             model = HalationModel(settings)
             coarse = max(1, Int((model.ringRadius * scale / 5).rounded(.up)))
             micrometersPerPixel = Double(coarse) / scale
         }
 
-        var margin: Int { (model.reach(micrometersPerPixel: micrometersPerPixel) + 3) * coarse }
+        var margin: Int { Int(model.farthest * scale) + 4 * coarse }
     }
 
     func margin(_ plan: RenderPlan) -> Int {
         guard let emulsion = plan.emulsion else { return 0 }
         let scale = emulsion.pixelsPerMicrometer
-        return max(emulsion.film.map { Spread($0, scale: scale).margin } ?? 0, emulsion.halation.map { Halo($0, scale: scale).margin } ?? 0)
+        let needed = max(emulsion.film.map { Spread($0, scale: scale).margin } ?? 0, emulsion.halation.map { Halo($0, scale: scale).margin } ?? 0)
+        // In steps, or a slider that moves it would have all the stages before this one run again.
+        return (needed + 31) / 32 * 32
     }
 
     func encode(_ input: StageImage, grid: GridRect, plan: RenderPlan, gpu: GPU, encoder: MTLComputeCommandEncoder) throws -> StageImage {
@@ -109,23 +114,30 @@ struct LightStage: RenderStage {
         var uniforms = Uniforms(wide: Coarse(input.grid, by: spread?.coarse ?? 1), halo: Coarse(input.grid, by: halo?.coarse ?? 1),
                                 origin: SIMD2(Int32(input.grid.x), Int32(input.grid.y)), offset: SIMD2(Int32(grid.x - input.grid.x), Int32(grid.y - input.grid.y)),
                                 cutOffset: SIMD2(Int32(input.grid.x - cut.grid.x), Int32(input.grid.y - cut.grid.y)))
-        var exposed = input.color
-        if let film = emulsion.film {
-            uniforms.undoesCurve = plan.source.encoding == .display ? 1 : 0
-            exposed = try gpu.pool.texture(size.width, size.height)
-            try gpu.run("light_expose", on: encoder, textures: [input.color.texture, exposed.texture],
-                        buffers: [gpu.buffer(gpu.film.exposure(emulsion, film).values), gpu.buffer(ToneCurves.sceneTable)], uniforms: uniforms, size: size)
-        }
-        var glow: PooledTexture?
         if let halo, let settings = emulsion.halation {
             uniforms.returned = SIMD3<Float>(halo.model.returned)
             uniforms.recovery = Float(settings.highlightRecovery)
             uniforms.most = plan.source.encoding == .display ? 1 : plan.source.headroom
             uniforms.missingGain = plan.source.gain == nil ? 0 : Float(1 - LookStage.gainWeight(plan))
+        }
+        // All the light there was: the camera clips lamps and the sun, and a halo is made of just that light.
+        let lifted = halo == nil ? nil : try gpu.pool.texture(size.width, size.height)
+        var exposed = input.color
+        if let film = emulsion.film {
+            uniforms.undoesCurve = plan.source.encoding == .display ? 1 : 0
+            exposed = try gpu.pool.texture(size.width, size.height)
+            try gpu.run(lifted == nil ? "light_expose" : "light_expose_lifted", on: encoder,
+                        textures: [input.color.texture, exposed.texture, lifted?.texture, cut.color.texture, cut.surroundings.texture],
+                        buffers: [gpu.buffer(gpu.film.exposure(emulsion, film).values), gpu.buffer(ToneCurves.sceneTable)], uniforms: uniforms, size: size)
+        } else if let lifted {
+            try gpu.run("light_lift", on: encoder, textures: [input.color.texture, lifted.texture, cut.color.texture, cut.surroundings.texture], uniforms: uniforms, size: size)
+        }
+        var glow: PooledTexture?
+        if let halo, let lifted {
             let kernel = halo.model.kernel(micrometersPerPixel: halo.micrometersPerPixel), small = uniforms.halo.pixels
             uniforms.taps = Int32(kernel.count)
             let shrunk = try gpu.pool.texture(small.width, small.height), spread = try gpu.pool.texture(small.width, small.height)
-            try gpu.run("light_shrink_lit", on: encoder, textures: [exposed.texture, shrunk.texture, cut.color.texture, cut.surroundings.texture], uniforms: uniforms, size: small)
+            try gpu.run("light_shrink_halo", on: encoder, textures: [lifted.texture, shrunk.texture], uniforms: uniforms, size: small)
             try gpu.run("light_halo", on: encoder, textures: [shrunk.texture, spread.texture], buffers: [gpu.buffer(kernel)], uniforms: uniforms, size: small)
             glow = spread
         }

@@ -25,7 +25,7 @@ public struct HalationModel: Sendable {
         thickness = settings.baseThickness
         density = Self.layerDensity * settings.antiHalation / 100
         scatter = settings.scatter
-        let steps = 4000, density = density
+        let steps = 1000, density = density
         share = (0..<steps).reduce(0) { sum, step in
             let angle = (Double(step) + 0.5) / Double(steps) * .pi / 2
             return sum + 2 * Self.reflected(angle) * cos(angle) * sin(angle) * pow(10, -2 * density / cos(angle))
@@ -52,13 +52,26 @@ public struct HalationModel: Sendable {
         return (across * across + along * along) / 2
     }
 
-    /// How far from a pixel its light reaches, in pixels. A few percent go farther; they're spread over what's nearer.
-    public func reach(micrometersPerPixel size: Double) -> Int { Int(((4 * ringRadius + 2 * scatter) / size).rounded(.up)) + 1 }
+    /// How far from a pixel its light is looked for, in micrometers: where all but a hundredth of it is, and four times the
+    /// ring's radius at most. What's farther out is spread over what's nearer.
+    private var extent: Double {
+        let most = 4 * ringRadius, steps = 200
+        var sum = 0.0
+        for step in 0..<steps {
+            let radius = (Double(step) + 0.5) / Double(steps) * most
+            sum += irradiance(at: radius) * 2 * .pi * radius * most / Double(steps)
+            if sum >= 0.99 * share { return max(radius, 1.5 * ringRadius) }
+        }
+        return most
+    }
+
+    /// The farthest any setting of the layer and of scatter makes light reach, in micrometers.
+    public var farthest: Double { 4 * ringRadius + 2 * HalationSettings.fields.first { $0.path == \.scatter }!.range.upperBound }
 
     /// Where to look for light and how much to take of it: x and y in pixels, z the weight. Together they're 1. Each one is
     /// between four pixels and takes something of all of them.
     public func kernel(micrometersPerPixel size: Double) -> [SIMD3<Float>] {
-        let reach = reach(micrometersPerPixel: size), side = 2 * reach + 1, fine = 5
+        let reach = Int(((extent + 2 * scatter) / size).rounded(.up)) + 1, side = 2 * reach + 1, fine = 5
         // The ring's edge is sharper than a pixel, so each is looked at in several places.
         var plane = [Double](repeating: 0, count: side * side)
         for y in 0...reach {

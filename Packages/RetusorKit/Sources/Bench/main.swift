@@ -85,8 +85,14 @@ let half = PixelSize(width: large.width / 2, height: large.height / 2)
 let source = try SourceImage(device: device, size: large, pixels: photo(large, lamp: 1), gain: [Float16](repeating: 0.5, count: half.width * half.height), gainSize: half,
                              headroom: 4, encoding: .display)
 
-@MainActor func slider(_ name: String, target: Double, _ move: (inout EditSettings, Double) -> Void) async throws {
-    var settings = everything
+/// The same photo on film, with halation and grain.
+var onFilm = everything
+onFilm.film.isOn = true
+onFilm.halation.isOn = true
+onFilm.grain.isOn = true
+
+@MainActor func slider(_ name: String, target: Double, from start: EditSettings = everything, _ move: (inout EditSettings, Double) -> Void) async throws {
+    var settings = start
     try await measure("\(name) slider", target: target, runs: 200, warmUp: 10) { run in
         // Never the same value twice, or the answer would come from the cache.
         move(&settings, 0.1 + 0.8 * abs(sin(Double(run) * 0.7)) + Double(run) * 1e-4)
@@ -100,6 +106,11 @@ try await slider("Light", target: 16) { $0.light.exposure = $1 }
 try await slider("Color", target: 16) { $0.color.vibrance = $1 * 60 }
 try await slider("Curve", target: 16) { $0.curve.highlights = $1 * 30 }
 try await slider("Effects", target: 16) { $0.effects.clarity = $1 * 30 }
+try await slider("Film exposure", target: 16, from: onFilm) { $0.film.exposure = $1 }
+try await slider("Print", target: 16, from: onFilm) { $0.film.magenta = $1 * 20 }
+try await slider("Halation", target: 16, from: onFilm) { $0.halation.scatter = $1 * 20 }
+try await slider("Grain", target: 16, from: onFilm) { $0.grain.crystalSize = 0.5 + $1 }
+try await slider("Light with film", target: 16, from: onFilm) { $0.light.exposure = $1 }
 try await slider("Noise", target: 50) { $0.detail.noiseLuminance = 30 + $1 * 30 }
 try await slider("Perspective", target: 50) { $0.geometry.vertical = $1 * 20 }
 
@@ -121,6 +132,9 @@ if FileManager.default.fileExists(atPath: proRAW.path(percentEncoded: false)) {
 let decoded = try await decoder.decode(heicURL), exporter = PhotoExporter(renderer: renderer, device: device)
 try await measure("Export JPEG 24 MP, every group", target: 3000, runs: 5) { _ in
     try await exporter.export(decoded, settings: everything, options: ExportOptions(), to: folder.appending(path: "out.jpg"), replacing: true)
+}
+try await measure("Export JPEG 24 MP with film", target: 3000, runs: 5) { _ in
+    try await exporter.export(decoded, settings: onFilm, options: ExportOptions(), to: folder.appending(path: "film.jpg"), replacing: true)
 }
 try? FileManager.default.removeItem(at: folder)
 print(missed == 0 ? "All targets met." : "\(missed) missed.")
