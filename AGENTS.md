@@ -7,8 +7,10 @@ code, paths and identifiers it is `Retusor`.
 - Build: `xcodebuild -project Retusor.xcodeproj -scheme Retusor -destination 'platform=macOS' -derivedDataPath build build`.
 - Tests: `swift test --package-path Packages/RetusorKit`. Logic belongs in the package, where it is tested without a
   window; the app target holds views only.
-- Module boundaries: `Edits` knows no Metal, `Engine` knows no files, `Decode` turns files into `SourceImage`,
-  `Library` and `Export` know no interface.
+- Module boundaries: `Edits` knows no Metal, `Film` turns datasheets into numbers for the shaders, `Engine` knows no files,
+  `Decode` turns files into `SourceImage`, `Library` and `Export` know no interface.
+- Film data is made by [tools/film-profiles](tools/film-profiles), never edited by hand. Halation and grain follow from
+  physical parameters: no textures, no glow, no "strength".
 - Pixels are linear Rec.2020 in 16-bit floats from decoding to the screen. Highlights brighter than white are kept.
 - The original photo is never written to. Tests use synthetic images in temporary folders.
 - Match the surrounding code: its naming, its comment style and density.

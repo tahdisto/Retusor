@@ -147,7 +147,7 @@ Camera calibration, Point Color and Glow are removed. Grain and halation move to
 Three sections are enabled independently. If film is off, halation and grain are computed on a neutral virtual emulsion: the physics is the same, but the color and tone of the photo do not change.
 
 1. **Film**
-   - film selection: a grid of thumbnails with the current frame, groups Color Negative, Slide, B&W
+   - film selection: a grid of thumbnails with the current frame, one group at a time: Negative, Slide, B&W
    - Format: Half Frame, 35mm (default), 6×4.5, 6×7, 4×5
    - Exposure: −3…+3 EV, with a Compensate in Print toggle (on)
    - Push/Pull: −1…+2 stops, up to +3 for B&W
@@ -158,7 +158,7 @@ Three sections are enabled independently. If film is off, halation and grain are
    - Base Thickness: thickness of the base in micrometers, sets the halo radius; by default taken from the format
    - Emulsion Scatter: light scattering inside the emulsion, in micrometers
    - Layer Penetration: how deep the reflected light reaches, shifts the halo from red to orange
-   - Highlight Recovery: by how many stops to restore brightness to sources clipped by the camera
+   - Highlight Recovery: by how many stops to restore brightness to sources clipped by the camera, 0…8, 4 by default. Only the halo gets this light, not the picture itself
 3. **Grain** — parameters of the emulsion, not of noise:
    - Crystal Size: crystal size relative to the film data, ×0.5…×3
    - Size Variation: spread of sizes
@@ -215,7 +215,7 @@ Working space: linear Rec.2020, 16-bit floating point, highlights brighter than 
   - With film on there is no HDR **[my decision]**: paper and a slide on a light table have a white of their own. The switch is dimmed, the setting is kept. Halation and grain without film leave HDR as it is.
   - ProRAW shows no HDR until it is switched on. Then its lights are taken from the system's extended rendering, and the tones under white stay as they were.
 - **The gain map is the basis of film for HEIC.** It holds the brightness of lights and sky that the SDR version clipped. If there is no map (PNG, old JPEG), the brightness of clipped sources is set by the Highlight Recovery parameter.
-- **RAW** is decoded by the system into linear light: without a tone curve, without gamut compression, preserving highlight headroom. ProRAW without film opens looking similar to its appearance in Photos, with the tone map and the tone curve from the file. With film, both are removed.
+- **RAW** is decoded by the system into linear light: without a tone curve, without gamut compression, preserving highlight headroom. ProRAW without film opens looking similar to its appearance in Photos, with the tone map and the tone curve from the file. With film, both are removed, and the film is exposed so that the photo is as light as Photos shows it **[my decision]**: the phone underexposes to spare the sky.
 - **A file that was cut short** while it was copied opens with a message, as far as it goes: the system itself calls such a file complete.
 - **RAW from other cameras** opens if macOS supports it, but nothing is specifically tuned for it.
 - **The decoder version** is the newest available for the file and is remembered in the edits. If it needs an Apple model that is not on disk, the previous version is used, and the app offers a download button.
@@ -292,8 +292,8 @@ The interface offers only the papers compatible with the selected film.
    - the returned light exposes the red layer first, it is closest to the base, then the green one. Hence the red and orange color, it is not set by hand.
 
    From these parameters a spread function is computed for each layer, the GPU convolves the exposure with it. Evenly lit areas keep their exposure: the published sensitivity already includes the light that returns. There is no brightness threshold: the halo is visible around bright sources by itself, because they are far brighter than everything else.
-3. **Film sharpness.** MTF from the profile, also in micrometers.
-4. **Development.** Logarithm of exposure → characteristic curves → densities of the three layers, with interlayer inhibition and color masking per the `spectral_film_lut` model. Both quantities start at 0.5 for all films, as in the source's interface, and are then tuned for each film by eye and marked `estimated`. The "color separation" slider controls the inhibition. Push/Pull means shot at another speed and developed to match: middle gray stays, contrast and grain change **[my decision]**. It uses real curves where they exist (Portra 800 at 1600 and 3200, Tri-X with different development times). For the other films it is modeled by what the measured ones do, ×1.2 contrast a stop, and the interface marks this.
+3. **Film sharpness.** MTF from the profile, also in micrometers. The part that makes edges crisper is held to a third of a stop: applied without a limit it leaves black lines beside the sun.
+4. **Development.** Logarithm of exposure → characteristic curves → densities of the three layers, with interlayer inhibition and color masking per the `spectral_film_lut` model. Both quantities are 0.5, as in the source's interface, except the inhibition of slides, which were paler than the scene with it: Velvia 1.4, Kodachrome 1.1, Provia 0.9, Ektachrome 0.7, by eye **[my decision]**. All are `estimated`. The "color separation" slider controls the inhibition: its middle is the film's own, its end twice that, but no more than 1.6, past which colors fall apart. Push/Pull means shot at another speed and developed to match: middle gray stays, contrast and grain change **[my decision]**. It uses real curves where they exist (Portra 800 at 1600 and 3200, Tri-X with different development times). For the other films it is modeled by what the measured ones do, ×1.2 contrast a stop, and the interface marks this.
 5. **Grain.** It arises from development itself rather than being added after it:
    - each color layer has three groups of crystals: large sensitive ones, medium and small. Their sizes are fixed, the share of the density each group makes follows exposure: with fixed shares the model misses the datasheets by up to 55%, with changing ones it meets them;
    - from the area of a pixel on the film it is known how many crystals of each group fall on it;
@@ -303,11 +303,13 @@ The interface offers only the papers compatible with the selected film.
 
    Crystal sizes are fitted so that the granularity matches the profile data in a 48 µm aperture. The behavior emerges by itself: grain is coarser in the shadows of a negative, finer on 6×7 than on 35 mm, push amplifies it, it is weaker in a downscaled view. At high magnification, when a pixel is smaller than a cloud, crystals are computed individually.
 
+   The clouds spread the crystals, not the picture: the film's sharpness was measured with the clouds in it.
+
    The pattern is tied to frame coordinates and a fixed random number of the photo: it does not crawl when scrolling, the 100% view matches the export. The app has no ready-made grain textures. The basis is published models: the Nutting formula and the Boolean model (Newson et al., 2017).
 6. **Print.** Enlarger light passes through the negative and the color head, exposes the paper, the paper develops along its curves. The print balance is fitted so that 18% gray prints neutral; with exposure compensation — also when over- or underexposed.
 7. **Viewing.** The reflectance spectrum of the paper or the transmission spectrum of the slide → color.
 
-Stages 6–7 contain no spatial operations, so they collapse into a three-dimensional table. It is recomputed when the film, paper or print settings change and must fit within the slider budget.
+Stages 6–7 contain no spatial operations, so they collapse into tables: from the film's density to the light on the paper, the paper's own curve, and from the paper's density to color. They are recomputed when the film, paper or print settings change and must fit within the slider budget.
 
 **Without film** the same physics runs on a virtual neutral emulsion: the photo is converted to density, developed with crystals and converted back. With zero halation and infinitely fine grain the result equals the source.
 

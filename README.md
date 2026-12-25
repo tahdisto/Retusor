@@ -5,7 +5,7 @@
 A native photo editor for macOS, made for iPhone photos. Open a photo, develop it, export it. The original is never
 changed: edits are kept in a small file beside it, `IMG_0001.HEIC.retusor`.
 
-![Retușor with a ProRAW photo of a lake open](docs/images/window.jpg)
+![Retușor with a ProRAW photo of a lake on Kodak Gold 200](docs/images/window.jpg)
 
 It needs macOS 27 and a Mac with Apple silicon.
 
@@ -18,7 +18,20 @@ It needs macOS 27 and a Mac with Apple silicon.
 - **Crop:** aspect ratios, rotation, straightening, perspective, and guides that straighten the photo by its walls.
 - **Export** to JPEG, HEIC, TIFF and PNG with metadata and location kept, unless they're switched off.
 
-Film emulation, halation and grain, modeled on how film works rather than laid over the picture, come next.
+## Film
+
+The Film tab isn't a set of filters. The photo is exposed on a film and printed, step by step, from the makers' datasheets:
+
+- **15 color negatives, 4 slide films and Tri-X**, with their own sensitivity, curves, dyes and sharpness, pushed or pulled,
+  on 35 mm and four other formats. Negatives are printed on six papers, slides seen on a light table or printed too.
+- **Halation** follows the light through the film: into the base, back from behind and into the layers again. The ring's size
+  comes from the base's thickness, its red from the order of the layers.
+- **Grain** is counted: each pixel has large, medium and small crystals, and exposure decides how many develop. Their sizes
+  come from the granularity in the datasheets.
+
+Halation and grain also work without a film. The datasheets were digitized by
+[spectral_film_lut](https://github.com/JanLohse/spectral_film_lut); on the same settings, prints differ from its own by
+CIEDE2000 1.2 at most. What no datasheet tells, such as how strong halation is, is estimated and marked so in the code.
 
 ## Status
 
@@ -26,7 +39,7 @@ Work goes in four stages, each with its own plan in [docs/superpowers/plans](doc
 [docs/superpowers/specs](docs/superpowers/specs).
 
 1. Engine, Edit and Crop tabs, edits file, HDR, export (done)
-2. Film, halation, grain
+2. Film, halation, grain (done)
 3. Folders, writing back to Apple Photos, Live Photos
 4. Retouch, presets, copying edits
 
@@ -34,24 +47,28 @@ Work goes in four stages, each with its own plan in [docs/superpowers/plans](doc
 
 The engine is written in Metal and works in linear Rec.2020 with 16-bit floats from the file to the screen.
 
-On an M4 Pro, in milliseconds, for a 24 MP photo in a 3024 × 1964 view. Ten runs of `retusor-bench`, with macOS scanning
-files in the background:
+On an M4 Pro, in milliseconds, for a 24 MP photo in a 3024 × 1964 view. Five runs of `retusor-bench`:
 
 | | Typical | Slowest | Target |
 | --- | ---: | ---: | ---: |
-| Light, color or effects slider | 2.6 | 3.5 | 16 |
-| Curve | 0.5 | 0.7 | 16 |
-| Noise reduction slider | 10.3 | 12.4 | 50 |
-| Perspective slider | 6.2 | 7.8 | 50 |
-| HEIC, 24 MP: first image | 76 | 102 | 100 |
-| HEIC, 24 MP: full quality | 215 | 375 | 500 |
-| ProRAW, 12 MP: first image | 74 | 78 | 100 |
-| ProRAW, 12 MP: full quality | 111 | 116 | 2000 |
-| RAW, 48 MP: full quality | 103 | 116 | 2000 |
-| Export to JPEG, 24 MP, every tool in use | 202 | 220 | 3000 |
+| Light, color or effects slider | 2.6 | 4.1 | 16 |
+| Curve slider | 0.5 | 0.7 | 16 |
+| Film or halation slider | 7.8 | 9.9 | 16 |
+| Grain slider | 3.5 | 5.0 | 16 |
+| Print slider | 2.0 | 3.6 | 16 |
+| Light slider with film, halation and grain on | 10.7 | 12.7 | 16 |
+| Noise reduction slider | 10.9 | 12.8 | 50 |
+| Perspective slider | 6.3 | 7.9 | 50 |
+| HEIC, 24 MP: first image | 74 | 105 | 100 |
+| HEIC, 24 MP: full quality | 237 | 258 | 500 |
+| ProRAW, 12 MP: first image | 76 | 80 | 100 |
+| ProRAW, 12 MP: full quality | 116 | 120 | 2000 |
+| RAW, 48 MP: full quality | 106 | 110 | 2000 |
+| Export to JPEG, 24 MP, every tool of Edit in use | 203 | 219 | 3000 |
+| The same with film, halation and grain | 374 | 383 | 3000 |
 
-"Typical" is the middle run's median, "slowest" the worst run's 95th percentile. The first image of a HEIC went 1–2 ms over its
-target in two of the ten runs.
+"Typical" is the middle run's median, "slowest" the worst run's 95th percentile. The first image of a HEIC went 5 ms over its
+target in one of the five runs.
 
 ## Building
 
