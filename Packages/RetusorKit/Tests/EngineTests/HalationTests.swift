@@ -68,7 +68,7 @@ func halation(_ change: (inout EditSettings) -> Void = { _ in }) -> EditSettings
     }
 
     @Test func theHaloIsTheSameInTilesAndZoomed() async throws {
-        let edits = halation { $0.halation.antiHalation = 0 }, source = lamp(SIMD3(repeating: 60)), whole = try await render(source, edits)
+        let edits = halation { $0.halation.antiHalation = 0; $0.halation.highlightRecovery = 2 }, source = lamp(SIMD3(repeating: 60)), whole = try await render(source, edits)
         for x in stride(from: 0, to: 256, by: 64) {
             let part = try await render(source, edits, CGRect(x: 2728 + x, y: 0, width: 64, height: 256))
             #expect(part.difference(from: whole.cropped(x: x, y: 0, width: 64, height: 256)) <= 0.002, "\(x)")

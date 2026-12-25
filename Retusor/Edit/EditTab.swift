@@ -13,23 +13,19 @@ struct EditTab: View {
             ForEach(EditSection.edit) { section in
                 Divider().padding(.horizontal, 14)
                 // Without its controls when the photo can only be looked at, but open to look at them.
-                SectionView(section: section, model: model, isOpen: isOpen(section)) { controls(section).disabled(model.isReadOnly) }
+                SectionView(section: section, model: model, isOpen: $open.contains(section)) { controls(section).disabled(model.isReadOnly) }
             }
         }
-    }
-
-    private func isOpen(_ section: EditSection) -> Binding<Bool> {
-        let names = Set(open.split(separator: ",").map(String.init))
-        return Binding(get: { names.contains(section.rawValue) },
-                       set: { open = ($0 ? names.union([section.rawValue]) : names.subtracting([section.rawValue])).sorted().joined(separator: ",") })
     }
 
     @ViewBuilder private func controls(_ section: EditSection) -> some View {
         switch section {
         case .light:
             VStack(spacing: 4) {
-                SwitchRow(title: "HDR", help: "Lets bright light shine brighter than white, where the screen can. HEIC and JPEG files keep it.",
+                SwitchRow(title: "HDR", help: model.isOnFilm ? "A print has a white of its own, so there's no HDR with film."
+                              : "Lets bright light shine brighter than white, where the screen can. HEIC and JPEG files keep it.",
                           isOn: Binding(get: { model.isHDR }, set: { model.setHDR($0) }))
+                    .disabled(model.isOnFilm)
                 SettingSliders([\.light.exposure, \.light.contrast, \.light.highlights, \.light.shadows, \.light.whites, \.light.blacks], model: model)
             }
         case .color: ColorSection(state: state, model: model)
@@ -70,75 +66,6 @@ private struct DetailSection: View {
         }
         Subheading("Noise Reduction")
         SettingSliders([\.detail.noiseLuminance, \.detail.noiseColor], model: model)
-    }
-}
-
-/// A title that opens and closes what's under it, with an eye that hides the section's work and a button that undoes it.
-private struct SectionView<Controls: View>: View {
-    let section: EditSection
-    let model: EditorModel
-    @Binding var isOpen: Bool
-    @ViewBuilder let controls: Controls
-
-    var body: some View {
-        let isHidden = model.hiddenSections.contains(section)
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 10) {
-                Button { isOpen.toggle() } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "chevron.right")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .rotationEffect(.degrees(isOpen ? 90 : 0))
-                            .frame(width: 12)
-                        Text(section.title).font(.headline)
-                        Spacer(minLength: 0)
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityValue(isOpen ? "Open" : "Closed")
-                if model.changedSections.contains(section) {
-                    Button("Reset \(section.title)", systemImage: "arrow.counterclockwise") { model.reset(section) }
-                        .disabled(model.isReadOnly)
-                        .help("Reset \(section.title)")
-                    Button(isHidden ? "Show \(section.title)" : "Hide \(section.title)", systemImage: isHidden ? "eye.slash" : "eye") {
-                        model.hiddenSections.formSymmetricDifference([section])
-                    }
-                    .help(isHidden ? "Show what \(section.title) does" : "Look at the photo without \(section.title). Exported files keep it.")
-                }
-            }
-            .iconButtons()
-            .controlSize(.small)
-            .frame(height: 24)
-            if isOpen { controls }
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-    }
-}
-
-struct SettingSliders: View {
-    private let paths: [WritableKeyPath<EditSettings, Double>]
-    private let model: EditorModel
-
-    init(_ paths: [WritableKeyPath<EditSettings, Double>], model: EditorModel) {
-        self.paths = paths
-        self.model = model
-    }
-
-    var body: some View {
-        VStack(spacing: 4) { ForEach(paths, id: \.self) { SettingSlider($0, model: model) } }
-    }
-}
-
-struct Subheading: View {
-    private let title: String
-
-    init(_ title: String) { self.title = title }
-
-    var body: some View {
-        Text(title).font(.subheadline.weight(.medium)).foregroundStyle(.secondary).padding(.top, 6)
     }
 }
 

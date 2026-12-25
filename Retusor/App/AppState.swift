@@ -8,7 +8,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 enum PanelTab: String, CaseIterable, Identifiable {
-    case edit = "Edit", crop = "Crop"
+    case edit = "Edit", film = "Film", crop = "Crop"
     var id: Self { self }
 }
 
@@ -23,6 +23,7 @@ enum PanelTab: String, CaseIterable, Identifiable {
             guard tab != oldValue else { return }
             picksWhite = false
             if tab == .crop {
+                beforeCrop = oldValue
                 crop.open()
                 showsPanel = true
             } else {
@@ -30,6 +31,9 @@ enum PanelTab: String, CaseIterable, Identifiable {
             }
         }
     }
+    /// Where Crop was opened from, to go back to.
+    @ObservationIgnored private var beforeCrop = PanelTab.edit
+    let thumbnails = FilmThumbnails()
     /// The next click on the photo picks what should be gray.
     var picksWhite = false
     var showsPanel = true
@@ -125,7 +129,8 @@ enum PanelTab: String, CaseIterable, Identifiable {
     func finishTyping() { NSApp.mainWindow?.makeFirstResponder(nil) }
 
     private func leaveTools() {
-        tab = .edit
+        // Film stays open from one photo to the next, as Edit does.
+        if tab == .crop { leaveCrop() }
         picksWhite = false
         exports = false
         model.showsOriginal = false
@@ -180,10 +185,10 @@ enum PanelTab: String, CaseIterable, Identifiable {
         case .photoOnly:
             if isDown { photoOnly.toggle() }
         case .crop:
-            if isDown { tab = tab == .crop ? .edit : .crop }
+            if isDown { if tab == .crop { leaveCrop() } else { tab = .crop } }
         case .finish:
             guard tab == .crop else { return false }
-            if isDown { tab = .edit }
+            if isDown { leaveCrop() }
         case .cancel:
             guard picksWhite || tab == .crop || photoOnly else { return false }
             if isDown {
@@ -204,8 +209,10 @@ enum PanelTab: String, CaseIterable, Identifiable {
     /// Closes the tab with the crop as it was when it was opened.
     func cancelCrop() {
         crop.cancel()
-        tab = .edit
+        leaveCrop()
     }
+
+    func leaveCrop() { tab = beforeCrop }
 
     /// The mouse button went down on the photo at a place of the canvas, in the screen's own pixels. Whether it was for
     /// a tool.

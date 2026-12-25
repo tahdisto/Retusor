@@ -32,6 +32,7 @@ struct RawDecoder {
         if filter.isDetailSupported { filter.detailAmount = 0 }
         if filter.isHighlightRecoverySupported { filter.isHighlightRecoveryEnabled = true }
         if filter.isLensCorrectionSupported { filter.isLensCorrectionEnabled = options.lensProfile }
+        let toneMap = filter.localToneMapAmount
         if isProRAW, !options.localToneMap { filter.localToneMapAmount = 0 }
 
         var output = filter.outputImage
@@ -53,8 +54,16 @@ struct RawDecoder {
                 headroom = try exp2(max(0, SourceImage.extremes(map).most.x))
             }
         }
+        let curve = isProRAW ? DNGToneCurve.read(url) : nil
+        var lift: Float?
+        if isProRAW, !options.localToneMap {
+            // The phone underexposes to spare the lights, and its map lightens the rest. Without it that has to be made up for.
+            filter.localToneMapAmount = toneMap
+            filter.extendedDynamicRangeAmount = 0
+            if let mapped = filter.outputImage { lift = try Self.ratio(mapped, over: output, size: size, on: canvas, tones: 0.004...4) * SourceImage.lift(for: curve ?? SourceImage.usualCurve) }
+        }
         let image = try SourceImage(color: color, gain: gain, headroom: headroom, encoding: isProRAW && options.localToneMap ? .sceneApple : .sceneNeutral,
-                                    asShot: white, toneCurve: isProRAW ? DNGToneCurve.read(url) : nil)
+                                    asShot: white, toneCurve: curve, filmLift: lift)
         var photo = DecodedPhoto(source: image, format: isProRAW ? .proRAW : .raw,
                                  metadata: PhotoMetadata(filter.properties as? [CFString: Any] ?? [:], pixelSize: size))
         photo.decoderVersion = filter.decoderVersion.rawValue
@@ -68,17 +77,23 @@ struct RawDecoder {
     private static func gain(_ bright: CIImage, over plain: CIImage, size: PixelSize, on canvas: DecodeCanvas) throws -> MTLTexture? {
         guard let maker = canvas.gainMaps else { return nil }
         func small(_ part: Int) -> PixelSize { PixelSize(width: max(1, size.width / part), height: max(1, size.height / part)) }
-        func greens(_ image: CIImage) throws -> [Float] {
-            let texture = try canvas.draw(image, size: small(16)), width = texture.width, height = texture.height
-            var pixels = [SIMD4<Float16>](repeating: .zero, count: width * height)
-            pixels.withUnsafeMutableBytes { texture.getBytes($0.baseAddress!, bytesPerRow: width * 8, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0) }
-            return pixels.map { Float($0.y) }
-        }
-        let ratios = try zip(greens(plain), greens(bright)).filter { (0.05...0.3).contains($0.0) && $0.1 > 0 }.map { $0.0 / $0.1 }.sorted()
-        let lift = CGFloat(ratios.isEmpty ? 1 : ratios[ratios.count / 2])
+        let lift = try CGFloat(1 / ratio(bright, over: plain, size: size, on: canvas, tones: 0.05...0.3))
         let lifted = bright.applyingFilter("CIColorMatrix", parameters: [
             "inputRVector": CIVector(x: lift, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: 0, y: lift, z: 0, w: 0), "inputBVector": CIVector(x: 0, y: 0, z: lift, w: 0),
         ])
         return try maker.gain(hdr: canvas.draw(lifted, size: small(2)), sdr: canvas.draw(plain, size: small(2))).gain
+    }
+
+    /// How many times brighter one version is than another, for half of the pixels more and for half of them less. Only those
+    /// count whose tone in `plain` is among `tones`.
+    private static func ratio(_ other: CIImage, over plain: CIImage, size: PixelSize, on canvas: DecodeCanvas, tones: ClosedRange<Float>) throws -> Float {
+        func greens(_ image: CIImage) throws -> [Float] {
+            let texture = try canvas.draw(image, size: PixelSize(width: max(1, size.width / 16), height: max(1, size.height / 16))), width = texture.width, height = texture.height
+            var pixels = [SIMD4<Float16>](repeating: .zero, count: width * height)
+            pixels.withUnsafeMutableBytes { texture.getBytes($0.baseAddress!, bytesPerRow: width * 8, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0) }
+            return pixels.map { Float($0.y) }
+        }
+        let ratios = try zip(greens(plain), greens(other)).filter { tones.contains($0.0) && $0.1 > 0 }.map { $0.1 / $0.0 }.sorted()
+        return ratios.isEmpty ? 1 : ratios[ratios.count / 2]
     }
 }

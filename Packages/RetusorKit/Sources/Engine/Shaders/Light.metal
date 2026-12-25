@@ -24,6 +24,7 @@ struct LightUniforms {
     float most;
     float missingGain;
     int taps;
+    float filmLift;
 };
 
 constexpr sampler smooth(coord::normalized, address::clamp_to_edge, filter::linear);
@@ -48,6 +49,7 @@ static float3 sceneLight(float3 color, constant float *table) {
 static float3 exposure(float3 color, constant LightUniforms &u, constant float4 *table, constant float *undone) {
     color = clamp(color, 0.0, 65504.0);
     if (u.undoesCurve) { color = sceneLight(color, undone); }
+    color *= u.filmLift;
     float3 xyz = xyzFromRGB * color;
     float sum = xyz.x + xyz.y + xyz.z;
     if (sum <= 1e-9) { return 0; }
@@ -182,8 +184,9 @@ kernel void light_across(texture2d<float, access::read> source [[texture(0)]], t
     two.write(float4(b, middle.a), position);
 }
 
-/// Adds them up on the way down, and takes off the wide one: where the film is developed next to much light, there's less
-/// developer left, which makes edges crisper.
+/// Adds them up on the way down, and sets the result off from its surroundings, the wide bell: next to much light there's less
+/// fresh developer, next to little there's more, which makes edges crisper. There's only so much developer to be had, so it
+/// never comes to more than a third of a stop. For small differences it's (1 + a) of the one less a of the other, as measured.
 kernel void light_down(texture2d<float, access::read> one [[texture(0)]], texture2d<float, access::read> two [[texture(1)]],
                        texture2d<float> wide [[texture(2)]], texture2d<float, access::write> target [[texture(3)]],
                        texture2d<float> glow [[texture(4)]], constant LightUniforms &u [[buffer(0)]], constant float4 *weights [[buffer(1)]], uint2 position [[thread_position_in_grid]]) {
@@ -196,7 +199,8 @@ kernel void light_down(texture2d<float, access::read> one [[texture(0)]], textur
         uint2 above = uint2(place.x, max(place.y - tap, 0)), below = uint2(place.x, min(place.y + tap, last));
         sum += (one.read(above).rgb + one.read(below).rgb) * weights[tap].rgb + (two.read(above).rgb + two.read(below).rgb) * broad[tap].rgb;
     }
-    sum = max(sum - wide.sample(smooth, placed(place + u.origin, u.wide, wide)).rgb * u.wideShare, 0.0);
+    float3 around = max(wide.sample(smooth, placed(place + u.origin, u.wide, wide)).rgb, 1e-7), change = u.wideShare * log2(max(sum, 1e-7) / around);
+    sum *= exp2(change / (1 + abs(change) / 0.35));
     if (u.taps > 0) { sum = lit(sum, glow.sample(smooth, placed(place + u.origin, u.halo, glow)).rgb, u); }
     target.write(float4(sum, middle.a), position);
 }

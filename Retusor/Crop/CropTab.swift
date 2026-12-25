@@ -119,7 +119,7 @@ struct CropButtons: View {
                 .help("The whole photo, not turned and not cropped")
             Spacer()
             Button("Cancel") { state.cancelCrop() }.help("Leave the crop as it was (Esc)")
-            Button("Done") { state.tab = .edit }.buttonStyle(.glassProminent).help("Go back to editing (Return)")
+            Button("Done") { state.leaveCrop() }.buttonStyle(.glassProminent).help("Go back to editing (Return)")
         }
         .buttonStyle(.glass)
         .buttonBorderShape(.capsule)

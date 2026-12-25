@@ -69,7 +69,9 @@ func film(_ id: String = "kodak-portra-400", _ change: (inout EditSettings) -> V
     /// A phone's photo and a RAW of the same gray card print alike.
     @Test func grayPrintsAsGrayFromEveryKindOfFile() async throws {
         for encoding in [SourceImage.Encoding.display, .sceneNeutral, .sceneApple] {
-            let lab = Lab(rec2020: SIMD3<Double>(try await developed(gray, film(), encoding: encoding)))
+            // A ProRAW's gray card is as light as it's shown, which takes its curve.
+            let light = encoding == .sceneApple ? gray / SourceImage.lift(for: ToneCurves.apple) : gray
+            let lab = Lab(rec2020: SIMD3<Double>(try await developed(light, film(), encoding: encoding)))
             #expect(abs(lab.a) <= 1 && abs(lab.b) <= 1 && abs(lab.l - 54) < 1.5, "\(encoding): \(lab)")
         }
     }
@@ -116,6 +118,17 @@ func film(_ id: String = "kodak-portra-400", _ change: (inout EditSettings) -> V
         #expect(abs(found - expected(40) / expected(10)) < 0.05, "\(found) \(expected(40) / expected(10))")
         let flat = try await developed(gray, film(id), encoding: .sceneNeutral), small = try await developed(gray, film(id) { $0.film.format = .sheet }, encoding: .sceneNeutral)
         #expect(simd_distance(flat, small) < 0.002)
+    }
+
+    /// Detail comes out crisper, but not at the price of black lines around lamps and the sun.
+    @Test(arguments: ["kodak-portra-400", "fuji-velvia-50", "fuji-provia-100f", "fuji-superia-reala"]) func brightLightLeavesNoDarkLineAround(id: String) async throws {
+        for side in [1500, 5712] {
+            let source = TestImages.source(PixelSize(width: side, height: 48), encoding: .sceneNeutral) { x, _ in TestImages.gray(x < side / 2 ? 60 : 0.18) }
+            let request = RenderRequest(settings: film(id), region: CGRect(x: side / 2 - 20, y: 0, width: 120, height: 48), scale: 1)
+            let row = try await Shared.renderer.render(request, source: source).read().row(24).map { Double($0.y) }, plain = row[115]
+            // A third of a stop or so on the print is what edges get.
+            #expect(row.min()! > 0.55 * plain, "\(side): \(row.min()!) beside \(plain)")
+        }
     }
 
     @Test func printSlidersRerunOnlyThePrint() async throws {

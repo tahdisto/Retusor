@@ -41,8 +41,15 @@ public final class SourceImage: @unchecked Sendable {
     /// What a ProRAW says it should be shown with: 64 values for tones 0…1 whose square roots are evenly spaced.
     public let toneCurve: [Float]?
     public let hasAlpha: Bool
+    /// What the light is multiplied by before it exposes a film, so that gray is as it's seen without one.
+    public let filmLift: Float
 
     public var size: PixelSize { PixelSize(width: color.width, height: color.height) }
+
+    /// What a ProRAW without a curve of its own is shown with.
+    public static let usualCurve = ToneCurves.apple
+    /// How much light a curve adds to what it shows as middle gray.
+    public static func lift(for curve: [Float]) -> Float { Float(0.18 / ToneCurves.light(0.18, under: curve)) }
 
     /// Phones save photos with a gain map, and show them with it.
     public var opensInHDR: Bool { encoding == .display && gain != nil && headroom > 1 }
@@ -52,7 +59,7 @@ public final class SourceImage: @unchecked Sendable {
     public func isHDR(_ choice: Bool?) -> Bool { choice ?? opensInHDR }
 
     public init(color: MTLTexture, gain: MTLTexture? = nil, colorGain: MTLTexture? = nil, headroom: Float = 1, encoding: Encoding, asShot: WhitePoint? = nil,
-                toneCurve: [Float]? = nil, hasAlpha: Bool = false) throws {
+                toneCurve: [Float]? = nil, hasAlpha: Bool = false, filmLift: Float? = nil) throws {
         precondition(toneCurve?.count ?? ToneCurves.apple.count == ToneCurves.apple.count)
         self.color = color
         self.gain = gain
@@ -62,6 +69,7 @@ public final class SourceImage: @unchecked Sendable {
         self.asShot = asShot
         self.toneCurve = toneCurve
         self.hasAlpha = hasAlpha
+        self.filmLift = filmLift ?? (encoding == .sceneApple ? Self.lift(for: toneCurve ?? ToneCurves.apple) : 1)
         guard let queue = color.device.makeCommandQueue(), let commands = queue.makeCommandBuffer(),
               let blit = commands.makeBlitCommandEncoder() else { throw EngineError.allocation }
         for texture in [color, gain, colorGain].compactMap(\.self) where texture.mipmapLevelCount > 1 { blit.generateMipmaps(for: texture) }

@@ -49,14 +49,16 @@ enum ToneCurves {
 
     /// 256 values for tones 0…1 whose square roots are evenly spaced.
     static let sceneTable: [Float] = {
-        func light(_ tone: Double) -> Double {
-            let high = max(1, apple.firstIndex { Double($0) >= tone } ?? apple.count - 1)
-            let part = (tone - Double(apple[high - 1])) / Double(apple[high] - apple[high - 1])
-            return pow((Double(high - 1) + part) / Double(apple.count - 1), 2)
-        }
-        let scale = 0.18 / light(0.18)
-        return (0..<256).map { Float(light(pow(Double($0) / 255, 2)) * scale) }
+        let scale = 0.18 / light(0.18, under: apple)
+        return (0..<256).map { Float(light(pow(Double($0) / 255, 2), under: apple) * scale) }
     }()
+
+    /// The light a curve of 64 values, with evenly spaced square roots, turns into a tone.
+    static func light(_ tone: Double, under curve: [Float]) -> Double {
+        let high = max(1, curve.firstIndex { Double($0) >= tone } ?? curve.count - 1), rise = Double(curve[high] - curve[high - 1])
+        let part = rise > 0 ? (tone - Double(curve[high - 1])) / rise : 0
+        return pow((Double(high - 1) + part) / Double(curve.count - 1), 2)
+    }
 
     /// Apple's default RAW curve, 64 values for tones 0…1 whose square roots are evenly spaced. Read off the system's
     /// decoder on macOS 27 with a synthetic RAW.

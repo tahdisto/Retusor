@@ -10,7 +10,7 @@ public struct HalationSettings: SettingGroup {
     /// How much of the returned light gets past the red layer to the green one, and from there to the blue one.
     public var penetration = 35.0
     /// Stops of light given back to what the camera clipped.
-    public var highlightRecovery = 2.0
+    public var highlightRecovery = 4.0
 
     public init() {}
 
@@ -19,7 +19,7 @@ public struct HalationSettings: SettingGroup {
         .init(\.baseThickness, 50...250, 100),
         .init(\.scatter, 0...40, 8),
         .init(\.penetration, SettingRange.unit, 35),
-        .init(\.highlightRecovery, 0...5, 2),
+        .init(\.highlightRecovery, 0...8, 4),
     ]
 
     public var adjusts: Bool { isOn }

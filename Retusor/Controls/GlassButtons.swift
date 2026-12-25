@@ -26,9 +26,10 @@ struct SwitchRow: View {
     let title: String
     let help: String
     @Binding var isOn: Bool
+    @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
-        Toggle(isOn: $isOn) { Text(title).frame(maxWidth: .infinity, alignment: .leading) }
+        Toggle(isOn: $isOn) { Text(title).foregroundStyle(isEnabled ? .primary : .tertiary).frame(maxWidth: .infinity, alignment: .leading) }
             .toggleStyle(.switch)
             .controlSize(.mini)
             .font(.callout)

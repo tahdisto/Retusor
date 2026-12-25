@@ -113,6 +113,7 @@ struct SidePanel: View {
         ScrollView {
             switch state.tab {
             case .edit: EditTab(state: state, model: model)
+            case .film: FilmTab(model: model, thumbnails: state.thumbnails)
             case .crop: CropTab(state: state, model: model)
             }
         }
@@ -126,7 +127,7 @@ struct SidePanel: View {
                 .labelsHidden()
                 .controlSize(.large)
                 .disabled(model.phase != .ready)
-                if state.tab == .edit { HistogramView(model: model) }
+                if state.tab != .crop { HistogramView(model: model) }
             }
             .padding(EdgeInsets(top: 10, leading: 14, bottom: 10, trailing: 14))
         }

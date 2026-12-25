@@ -40,13 +40,14 @@ struct SliderRow: View {
     let reset: () -> Void
     @State private var isDragging = false
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.labelWidth) private var labelWidth
 
     var body: some View {
         HStack(spacing: 8) {
             Text(title)
                 .foregroundStyle(isEnabled ? .primary : .tertiary)
                 .lineLimit(1)
-                .frame(width: 84, alignment: .leading)
+                .frame(width: labelWidth, alignment: .leading)
                 .onTapGesture(count: 2, perform: reset)
                 .scrubbable(value, step: step, onBegin: begin, onChange: { set(clamped($0)) }, onEnd: end)
             SliderTrackView(fraction: scale.fraction(of: value, in: range), origin: range.lowerBound < 0 ? scale.fraction(of: 0, in: range) : nil, colors: track.colors?.map { Color(nsColor: $0) },
@@ -82,4 +83,9 @@ struct SliderRow: View {
         model.peek = nil
         model.endDrag()
     }
+}
+
+extension EnvironmentValues {
+    /// Of the names of sliders, so that the ones on a tab line up.
+    @Entry var labelWidth = 84.0
 }

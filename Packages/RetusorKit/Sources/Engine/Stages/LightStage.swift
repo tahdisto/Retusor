@@ -46,7 +46,7 @@ struct LightStage: RenderStage {
         var cutOffset: SIMD2<Int32>
         var undoesCurve: UInt32 = 0
         var radius: Int32 = 0
-        /// How much of the widest bell is taken off, by layer.
+        /// How much crisper detail gets than its surroundings, by layer.
         var wideShare = SIMD3<Float>.zero
         /// How much of its exposure each layer gets again.
         var returned = SIMD3<Float>.zero
@@ -56,6 +56,8 @@ struct LightStage: RenderStage {
         /// How much of the gain map isn't in the picture.
         var missingGain: Float = 0
         var taps: Int32 = 0
+        /// Of the light that exposes the film.
+        var filmLift: Float = 1
     }
 
     func key(_ plan: RenderPlan) -> AnyHashable? {
@@ -125,6 +127,7 @@ struct LightStage: RenderStage {
         var exposed = input.color
         if let film = emulsion.film {
             uniforms.undoesCurve = plan.source.encoding == .display ? 1 : 0
+            uniforms.filmLift = plan.source.filmLift
             exposed = try gpu.pool.texture(size.width, size.height)
             try gpu.run(lifted == nil ? "light_expose" : "light_expose_lifted", on: encoder,
                         textures: [input.color.texture, exposed.texture, lifted?.texture, cut.color.texture, cut.surroundings.texture],
@@ -164,7 +167,7 @@ struct LightStage: RenderStage {
         try gpu.run("light_blur", on: encoder, textures: [halfway.texture, wide.texture], buffers: [bell], uniforms: blur, size: small)
 
         // The shares go in on the way across; down, the bells only add up.
-        let fine = spread.bells.map { ($0.s1 * scale, (1 + $0.a) * $0.w) }, broad = spread.bells.map { ($0.s2 * scale, (1 + $0.a) * (1 - $0.w)) }
+        let fine = spread.bells.map { ($0.s1 * scale, $0.w) }, broad = spread.bells.map { ($0.s2 * scale, 1 - $0.w) }
         func pair(_ shares: Bool) throws -> MTLBuffer {
             try gpu.buffer([fine, broad].flatMap { bells in Self.weights(bells.map(\.0), shares: bells.map { shares ? $0.1 : 1 }, radius: spread.radius) })
         }
@@ -174,16 +177,14 @@ struct LightStage: RenderStage {
                     uniforms: uniforms, size: (grid.width, grid.height))
     }
 
-    /// Weights from the middle pixel out whose effect on every wave up to two pixels long is exactly the bell's, for each
-    /// layer. Taking the bell's height at each pixel would soften narrow ones too much.
+    /// Weights from the middle pixel out, for each layer: the share of the bell over each pixel. None is below zero, or a lamp
+    /// would leave dark rings.
     static func weights(_ sigmas: [Double], shares: [Double], radius: Int) -> [SIMD4<Float>] {
         var result = [SIMD4<Float>](repeating: .zero, count: radius + 1)
-        let steps = 64
         for (layer, sigma) in sigmas.enumerated() {
-            let response = (0..<steps).map { exp(-2 * pow(.pi * (Double($0) + 0.5) / Double(2 * steps) * sigma, 2)) }
-            let taps = (0...radius).map { tap in
-                response.enumerated().reduce(0) { $0 + $1.element * cos(2 * .pi * (Double($1.offset) + 0.5) / Double(2 * steps) * Double(tap)) } / Double(steps)
-            }
+            // Taking shares over whole pixels widens the bell by a twelfth of a pixel squared, which is taken off first.
+            let narrow = max(sigma * sigma - 1.0 / 12, 1e-6).squareRoot() * 2.0.squareRoot()
+            let taps = (0...radius).map { (erf((Double($0) + 0.5) / narrow) - erf((Double($0) - 0.5) / narrow)) / 2 }
             let sum = taps[0] + 2 * taps.dropFirst().reduce(0, +)
             for tap in 0...radius { result[tap][layer] = Float(taps[tap] / sum * shares[layer]) }
         }

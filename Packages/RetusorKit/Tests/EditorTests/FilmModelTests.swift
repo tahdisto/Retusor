@@ -150,6 +150,24 @@ import UniformTypeIdentifiers
         #expect(abs(mean(file) / mean(onFilm) - 1) < 0.02 && abs(mean(before) / mean(onFilm) - 1) > 0.1, "\(mean(file)) \(mean(onFilm)) \(mean(before))")
     }
 
+    /// The phone underexposes to spare the sky and lightens the rest itself. Film gets the light the photo is seen in, and a
+    /// thumbnail made before it was chosen is as light as the film turns out.
+    @Test(.enabled(if: hasProRAW, "Run scripts/fetch-samples.sh first.")) func filmIsExposedAsThePhotoIsSeen() async throws {
+        let url = folder.appending(path: "a.dng")
+        try FileManager.default.copyItem(at: Self.proRAW, to: url)
+        await model.open(url, as: .file(url))
+        let source = try #require(model.photo).source
+        func stops(_ source: SourceImage, _ settings: EditSettings) async throws -> Double {
+            let values = try await Self.renderer.whole(source, settings, scale: 0.05).values
+            return values.reduce(0) { $0 + Double(log2(max($1.y, 0.002))) } / Double(values.count)
+        }
+        let before = try await stops(source, EditSettings())
+        model.choose(film: "kodak-portra-400")
+        await model.settle()
+        let film = try await stops(#require(model.photo).source, model.settings), thumbnail = try await stops(source, model.settings)
+        #expect(abs(film - before) < 0.6 && abs(film - thumbnail) < 0.3, "\(before) \(film) \(thumbnail)")
+    }
+
     @Test func thumbnailsFollowTheSliders() async throws {
         _ = try await open()
         await model.settle()

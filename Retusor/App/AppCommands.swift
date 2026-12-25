@@ -72,6 +72,7 @@ private struct ImageItems: View {
                 .keyboardShortcut("r", modifiers: [])
                 .disabled(state.tab == .crop)
             Toggle("HDR", systemImage: "sun.max", isOn: Binding(get: { model.isHDR }, set: { model.setHDR($0) }))
+                .disabled(model.isOnFilm)
             Divider()
             Button("Rotate Left", systemImage: "rotate.left") { state.crop.turn(clockwise: false) }
                 .keyboardShortcut("[")
@@ -105,6 +106,16 @@ private struct ViewItems: View {
             Toggle("Photo Only", systemImage: "photo", isOn: $state.photoOnly)
                 .keyboardShortcut("f", modifiers: [])
         }
+        .disabled(model.phase != .ready || state.hasSheet)
+        Divider()
+        // ⌘1 is for 100%.
+        Picker("Tools", selection: $state.tab) {
+            ForEach(Array(PanelTab.allCases.enumerated()), id: \.element) { index, tab in
+                Text(tab.rawValue).tag(tab).keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: [.command, .option])
+            }
+        }
+        .pickerStyle(.inline)
+        .labelsHidden()
         .disabled(model.phase != .ready || state.hasSheet)
         Button(state.showsPanel ? "Hide Panel" : "Show Panel", systemImage: "sidebar.right") { state.showsPanel.toggle() }
             .keyboardShortcut("i", modifiers: [.command, .option])
