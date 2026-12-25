@@ -1,3 +1,5 @@
+<img src="docs/images/icon.png" width="128" alt="">
+
 # Retușor
 
 A photo editor for macOS: open a photo, develop it, export it. Built for iPhone photos (HEIC, JPEG, PNG, ProRAW and
