@@ -1,17 +1,17 @@
 {
   "fill" : {
-    "solid" : "srgb:0.02745,0.03137,0.05882,1.00000"
+    "solid" : "display-p3:0.17000,0.30000,0.93000,1.00000"
   },
   "groups" : [
     {
       "layers" : [
         {
           "glass" : false,
-          "image-name" : "sheet.png",
-          "name" : "Print"
+          "image-name" : "curl.png",
+          "name" : "Curl"
         }
       ],
-      "name" : "Print",
+      "name" : "Curl",
       "shadow" : {
         "kind" : "none",
         "opacity" : 0
@@ -26,10 +26,28 @@
         {
           "glass" : false,
           "image-name" : "film.png",
-          "name" : "Negative"
+          "name" : "Film"
         }
       ],
-      "name" : "Negative",
+      "name" : "Film",
+      "shadow" : {
+        "kind" : "none",
+        "opacity" : 0
+      },
+      "translucency" : {
+        "enabled" : false,
+        "value" : 0.5
+      }
+    },
+    {
+      "layers" : [
+        {
+          "glass" : false,
+          "image-name" : "ground.png",
+          "name" : "Ground"
+        }
+      ],
+      "name" : "Ground",
       "shadow" : {
         "kind" : "none",
         "opacity" : 0
