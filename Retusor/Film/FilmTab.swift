@@ -25,7 +25,9 @@ struct FilmTab: View {
         case .halation:
             VStack(spacing: 4) {
                 FormatRow(model: model)
-                SettingSliders([\.halation.antiHalation, \.halation.baseThickness, \.halation.scatter, \.halation.penetration, \.halation.highlightRecovery], model: model)
+                SettingSlider(\.halation.antiHalation, model: model)
+                SettingSlider(\.halation.baseThickness, initial: model.value(\.film.format).baseThickness, model: model)
+                SettingSliders([\.halation.scatter, \.halation.penetration, \.halation.highlightRecovery], model: model)
             }
             .disabled(!model.isOn(.halation))
         case .grain:

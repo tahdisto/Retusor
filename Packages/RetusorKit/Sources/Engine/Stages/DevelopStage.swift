@@ -9,8 +9,7 @@ struct DevelopStage: RenderStage {
 
     private struct Key: Hashable {
         var film: FilmTables.CurvesKey?
-        /// Without the dye, which spreads later.
-        var crystals: [Double]
+        var crystals: GrainSettings?
         var pixelsPerMicrometer: Double
         var seed: UInt32
     }
@@ -39,8 +38,8 @@ struct DevelopStage: RenderStage {
     func key(_ plan: RenderPlan) -> AnyHashable? {
         guard let emulsion = plan.emulsion, emulsion.film != nil || emulsion.grain != nil else { return nil }
         let film = emulsion.film.map { FilmTables.CurvesKey(film: $0.id, push: emulsion.settings.push, separation: emulsion.settings.separation) }
-        guard let grain = emulsion.grain else { return Key(film: film, crystals: [], pixelsPerMicrometer: 0, seed: 0) }
-        return Key(film: film, crystals: [grain.crystalSize, grain.sizeVariation], pixelsPerMicrometer: emulsion.pixelsPerMicrometer, seed: plan.seed)
+        guard let grain = emulsion.grain else { return Key(film: film, crystals: nil, pixelsPerMicrometer: 0, seed: 0) }
+        return Key(film: film, crystals: grain, pixelsPerMicrometer: emulsion.pixelsPerMicrometer, seed: plan.seed)
     }
 
     func encode(_ input: StageImage, grid: GridRect, plan: RenderPlan, gpu: GPU, encoder: MTLComputeCommandEncoder) throws -> StageImage {

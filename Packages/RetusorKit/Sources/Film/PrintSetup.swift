@@ -71,6 +71,35 @@ public struct PrintSetup: Sendable {
         viewing = Self.seen(waves.map { spectra.matching[$0] * (spectra.viewing[$0] * pow(10, -grade.baseDensity[$0])) })
     }
 
+    /// What a density of the film looks like in the end, in linear Rec.2020: what the shader does for every pixel.
+    public func color(density: SIMD3<Double>) -> SIMD3<Double> { seen(light: light(density: density)) }
+
+    /// Logarithms of the light that gets through the film: to each layer of the paper, or to the eye without one.
+    func light(density: SIMD3<Double>) -> SIMD3<Double> {
+        let sum = Self.through(density, negative, light)
+        return SIMD3(log10(max(1e-5, sum.x)), log10(max(1e-5, sum.y)), log10(max(1e-5, sum.z)))
+    }
+
+    func seen(light: SIMD3<Double>) -> SIMD3<Double> {
+        guard !paperCurves.isEmpty else { return SIMD3(pow(10, light.x), pow(10, light.y), pow(10, light.z)) }
+        let last = Double(paperCurves.count - 1), first = Double(paperRange.lowerBound), step = last / Double(paperRange.upperBound - paperRange.lowerBound)
+        var printed = SIMD3<Double>()
+        for layer in 0..<3 {
+            let place = min(last, max(0, (light[layer] - first) * step)), low = min(paperCurves.count - 2, Int(place)), part = place - Double(low)
+            printed[layer] = Double(paperCurves[low][layer]) * (1 - part) + Double(paperCurves[low + 1][layer]) * part
+        }
+        return Self.through(printed, paper, viewing)
+    }
+
+    private static func through(_ density: SIMD3<Double>, _ dyes: [SIMD4<Float>], _ light: [SIMD4<Float>]) -> SIMD3<Double> {
+        var sum = SIMD3<Double>()
+        for wave in dyes.indices where light[wave] != .zero {
+            let dye = SIMD3<Double>(Double(dyes[wave].x), Double(dyes[wave].y), Double(dyes[wave].z)), lamp = SIMD3<Double>(Double(light[wave].x), Double(light[wave].y), Double(light[wave].z))
+            sum += lamp * exp(-simd_dot(density, dye) * M_LN10)
+        }
+        return sum
+    }
+
     /// The slide against a light its bare film looks white in.
     private static func table(film: FilmCurves, brightness: Double) -> [SIMD4<Float>] {
         let spectra = Spectra.shared, waves = 0..<Spectra.count

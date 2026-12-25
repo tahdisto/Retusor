@@ -90,6 +90,31 @@ private func statistics(_ values: [Double]) -> (mean: Double, deviation: Double)
         #expect(abs(printed.mean / clean - 1) < 0.05, "\(printed.mean) \(clean)")
     }
 
+    /// Grain makes a tone uneven, not lighter or darker, however coarse it is, and at 100% as much as from afar. White is
+    /// where there's nothing for crystals to do.
+    @Test(arguments: ["", "kodak-portra-400", "kodak-tri-x-400", "fuji-velvia-50", "fuji-natura-1600"]) func theToneStaysHoweverCoarse(id: String) async throws {
+        func mean(_ edits: EditSettings, _ gray: Float, scale: Double) async throws -> Double {
+            let source = TestImages.source(PixelSize(width: 6000, height: 128)) { _, _ in TestImages.gray(gray) }
+            var request = RenderRequest(settings: edits, region: CGRect(x: 1000, y: 0, width: 1024, height: 128), scale: scale)
+            request.caching = .none
+            return statistics(try await Shared.renderer.render(request, source: source).read().values.map { Double($0.y) }).mean
+        }
+        func lightness(_ y: Double) -> Double { Lab(rec2020: SIMD3(repeating: y)).l }
+        for (format, size, variation) in [(FilmFormat.small, 1.0, 50.0), (.small, 2, 50), (.half, 3, 50), (.half, 3, 100)] {
+            var edits = settings { $0.grain.isOn = true; $0.film.format = format; $0.grain.crystalSize = size; $0.grain.sizeVariation = variation }
+            if !id.isEmpty { (edits.film.isOn, edits.film.film) = (true, id) }
+            var clean = edits
+            clean.grain.isOn = false
+            for gray in [Float(0.02), 0.18, 0.7, 0.9, 1] {
+                let plain = lightness(try await mean(clean, gray, scale: 1)), near = lightness(try await mean(edits, gray, scale: 1)), far = lightness(try await mean(edits, gray, scale: 0.25))
+                // Paper has no black to make up for bright specks in the deepest shadows, once crystals are made larger than any
+                // film's.
+                let most = size == 1 ? 1.0 : gray < 0.1 ? (size == 2 ? 8 : 14) : size == 2 ? 2 : 4
+                #expect(abs(near - plain) < most && abs(far - plain) < most, "\(format) \(size) \(variation) \(gray): \(plain) \(near) \(far)")
+            }
+        }
+    }
+
     /// Dye spreads into the pixels next to it.
     @Test func cloudsJoinNeighbors() async throws {
         func correlation(_ width: Int, _ cloud: Double) async throws -> Double {
@@ -158,12 +183,23 @@ private func statistics(_ values: [Double]) -> (mean: Double, deviation: Double)
         }
     }
 
-    @Test func theDyeRerunsOnlyThePrint() async throws {
+    @Test func largerCrystalsHaveLargerClouds() async throws {
+        func correlation(_ size: Double) async throws -> Double {
+            let values = try await picture(grain { $0.grain.crystalSize = size }, size: PixelSize(width: 9000, height: 24)), all = statistics(values.values.map { Double($0.y) })
+            let pairs = (0..<24).flatMap { y in zip(values.row(y), values.row(y).dropFirst()).map { (Double($0.y) - all.mean) * (Double($1.y) - all.mean) } }
+            return pairs.reduce(0, +) / Double(pairs.count) / pow(all.deviation, 2)
+        }
+        #expect(try await correlation(3) > correlation(1) + 0.3)
+    }
+
+    @Test func grainRerunsOnlyWhatFollowsIt() async throws {
         let renderer = try Renderer(device: TestGPU.device), source = ramp()
         func computed(_ settings: EditSettings) async throws -> [Stage] {
             try await renderer.render(RenderRequest(settings: settings, region: CGRect(x: 0, y: 0, width: 512, height: 32), scale: 1), source: source).computed
         }
-        _ = try await computed(grain { $0.grain.dyeCloud = 7 })
-        #expect(try await computed(grain { $0.grain.dyeCloud = 7; $0.grain.crystalSize = 2 }) == [.develop, .print])
+        #expect(try await computed(film { $0.grain.isOn = true }) == [.geometry, .light, .develop, .print])
+        for size in [0.5, 2, 3] { #expect(try await computed(film { $0.grain.isOn = true; $0.grain.crystalSize = size }) == [.develop, .print], "\(size)") }
+        _ = try await computed(film { $0.grain.isOn = true; $0.grain.crystalSize = 2 })
+        #expect(try await computed(film { $0.grain.isOn = true; $0.grain.crystalSize = 2; $0.film.magenta = 5 }) == [.print])
     }
 }

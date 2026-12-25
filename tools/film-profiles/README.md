@@ -12,7 +12,10 @@ The data is from [spectral_film_lut](https://github.com/JanLohse/spectral_film_l
 manufacturers' datasheets, digitized. The script refuses any other commit and uses the source's own code to prepare them.
 
 `origins` say how far to trust each group: `measured` is from the film's datasheet, `borrowed` from a related film's,
-`estimated` was reconstructed or guessed by the source's author.
+`estimated` was reconstructed or guessed by the source's author. Numbers that two stocks have in common count as borrowed,
+whichever of the two they were measured on. Most negatives have the shape of Kodak 5207's granularity, at a level that was
+published or guessed. That Tri-X's curves for 9 and 11 minutes stand for one and two stops of push is our estimate, and so
+is `separation`.
 
 ## Running it
 

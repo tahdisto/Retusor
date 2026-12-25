@@ -221,7 +221,7 @@ import UniformTypeIdentifiers
         model.change { $0.film.isOn = true; $0.film.paper = "agfa-paper" }
         await model.flush()
         await model.open(url, as: .file(url))
-        #expect(model.notice == "This photo is printed on a paper this version of Retușor doesn't have, so the film's usual one is used. The choice is kept.")
+        #expect(model.notice == "This photo is printed on a paper this version of Retușor doesn't have, so it's shown the film's usual way. The choice is kept.")
         #expect(model.paper?.id == "kodak-endura-premier" && model.settings.film.paper == "agfa-paper")
     }
 

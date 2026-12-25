@@ -134,10 +134,16 @@ class Converter:
             result["unmixing"] = self.numbers(np.linalg.inv(self.color.CDD_TO_CID @ first._crosstalk_matrix))
         result["sharpness"] = [self.sharpness(*curve) for curve in first.mtf] * (1 if is_bw or len(first.mtf) == 3 else 3)
         text = Path(sys.modules[self.module(variants[0])].__file__).read_text(encoding="utf-8")
+
+        def origin(field):
+            return "borrowed" if self.is_shared(raw, field) else "measured"
+
         result["origins"] = {
-            "sensitivity": "measured", "curves": "measured",
+            "sensitivity": origin("log_sensitivity"), "curves": origin("sensiometric_curve"),
             "dyes": "measured" if is_bw or raw.spectral_density is not None else "estimated",
-            "granularity": self.granularity_origin(text), "sharpness": "measured",
+            # The source says of some levels that they're guessed.
+            "granularity": "estimated" if "# guessed" in text else origin("rms_curve"),
+            "sharpness": origin("mtf"),
         }
         return result
 
@@ -147,11 +153,15 @@ class Converter:
                     if name.startswith("spectral_film_lut.data.") and name.count(".") == 3
                     and any(item is value for item in vars(module).values()))
 
-    @staticmethod
-    def granularity_origin(text):
-        if "# guessed" in text:
-            return "estimated"
-        return "borrowed" if "copied from" in text.lower() else "measured"
+    def is_shared(self, raw, field):
+        """Whether another stock has the very same numbers, which no two datasheets do. The source doesn't always say so."""
+        own = self.module(next(name for name, value in vars(self.data).items() if value is raw))
+        for name, other in vars(self.data).items():
+            if not name.isupper() or getattr(other, field, None) is None or self.module(name) == own:
+                continue
+            if getattr(other, field) == getattr(raw, field):
+                return True
+        return False
 
     def curve(self, at, film, normal):
         np = self.np

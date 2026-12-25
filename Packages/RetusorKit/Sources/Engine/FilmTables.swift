@@ -24,12 +24,16 @@ final class FilmTables {
 
     private struct ExposureKey: Hashable { var film: String, exposure: Double }
     struct CurvesKey: Hashable { var film: String, push, separation: Double }
-    private struct CrystalKey: Hashable { var film: String?, push, size, variation: Double }
+    private struct CrystalKey: Hashable { var film: String?, push: Double, settings: GrainSettings }
+    private struct ToneKey: Hashable { var print: PrintKey?, crystals: CrystalKey, share: Double }
     private struct PrintKey: Hashable { var paper: String?, settings: FilmSettings }
 
     private var exposures = Recent<ExposureKey, ExposureTable>()
     private var curves = Recent<CurvesKey, FilmCurves>()
     private var crystals = Recent<CrystalKey, CrystalModel>()
+    private struct SizesKey: Hashable { var film: String?, push: Double }
+    private var sizes = Recent<SizesKey, CrystalSizes>()
+    private var tones = Recent<ToneKey, GrainTone>()
     private var prints = Recent<PrintKey, PrintSetup>()
 
     func exposure(_ emulsion: Emulsion, _ film: FilmProfile) -> ExposureTable {
@@ -41,14 +45,30 @@ final class FilmTables {
     }
 
     func crystals(_ emulsion: Emulsion, _ grain: GrainSettings) -> CrystalModel {
-        let push = emulsion.film == nil ? 0 : emulsion.settings.push
-        return crystals.value(CrystalKey(film: emulsion.film?.id, push: push, size: grain.crystalSize, variation: grain.sizeVariation)) {
-            CrystalModel(emulsion.film, push: push, settings: grain)
+        let key = crystalKey(emulsion, grain)
+        return crystals.value(key) {
+            CrystalModel(sizes.value(SizesKey(film: key.film, push: key.push)) { CrystalSizes(emulsion.film, push: key.push) }, settings: grain)
         }
     }
 
+    private func crystalKey(_ emulsion: Emulsion, _ grain: GrainSettings) -> CrystalKey {
+        CrystalKey(film: emulsion.film?.id, push: emulsion.film == nil ? 0 : emulsion.settings.push, settings: grain)
+    }
+
+    /// `share` is what's left on a pixel of a square micrometer's variance.
+    func tone(_ emulsion: Emulsion, _ grain: GrainSettings, share: Double) -> GrainTone {
+        let key = ToneKey(print: emulsion.film == nil ? nil : printKey(emulsion), crystals: crystalKey(emulsion, grain), share: share)
+        return tones.value(key) {
+            let model = crystals(emulsion, grain)
+            guard let film = emulsion.film else { return GrainTone(model, share: share) }
+            return GrainTone(curves(emulsion, film), print: print(emulsion, film), crystals: model, share: share)
+        }
+    }
+
+    private func printKey(_ emulsion: Emulsion) -> PrintKey { PrintKey(paper: emulsion.paper?.id, settings: emulsion.settings) }
+
     func print(_ emulsion: Emulsion, _ film: FilmProfile) -> PrintSetup {
-        prints.value(PrintKey(paper: emulsion.paper?.id, settings: emulsion.settings)) {
+        prints.value(printKey(emulsion)) {
             PrintSetup(film, paper: emulsion.paper, curves: curves(emulsion, film), settings: emulsion.settings)
         }
     }

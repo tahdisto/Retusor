@@ -37,6 +37,16 @@ import Testing
         }
     }
 
+    /// Whatever the layers do to each other, they do it to a gray card alike, and the gray card stays gray and as light.
+    @Test(arguments: FilmCatalog.shared.films.filter { $0.group == .slide }.map(\.id)) func grayStaysWhateverIsPushedOrSeparated(id: String) {
+        for separation in [0.0, 50, 100] {
+            for push in [-1.0, 0, 1, 1.5, 2, 3] {
+                let lab = Lab(rec2020: PaperPicture(id) { $0.separation = separation; $0.push = push }.color(gray: 0.18))
+                #expect(abs(lab.l - 52) < 3, "\(separation) \(push): \(lab.l)")
+            }
+        }
+    }
+
     /// Kodak's own curves, moved to the speed the film was shot at.
     @Test func portra800PushIsTheMeasuredOne() throws {
         let film = try #require(FilmCatalog.shared.film("kodak-portra-800"))

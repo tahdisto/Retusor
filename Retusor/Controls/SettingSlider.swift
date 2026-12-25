@@ -9,10 +9,12 @@ struct SettingSlider: View {
     private let item: SliderItem
     private let model: EditorModel
     private let range: ClosedRange<Double>
+    private let initial: Double
 
-    /// `range` is for a slider that can't go as far as the setting at the moment.
-    init(_ path: WritableKeyPath<EditSettings, Double>, range: ClosedRange<Double>? = nil, model: EditorModel) {
+    /// `range` is for a slider that can't go as far as the setting at the moment, `initial` for one that starts elsewhere.
+    init(_ path: WritableKeyPath<EditSettings, Double>, range: ClosedRange<Double>? = nil, initial: Double? = nil, model: EditorModel) {
         item = SliderList[path]
+        self.initial = initial ?? item.initial
         self.range = range ?? item.range
         self.model = model
     }
@@ -21,7 +23,7 @@ struct SettingSlider: View {
         SliderRow(title: item.title, help: item.help, value: model.value(item.path), range: range, step: pow(10, -Double(item.decimals)),
                   decimals: item.decimals, track: item.track, peek: item.peek, hasMiddle: item.initial == 0, model: model,
                   set: { value in model.change { $0[keyPath: item.path] = value } },
-                  reset: { model.change { $0[keyPath: item.path] = item.initial } })
+                  reset: { model.change { $0[keyPath: item.path] = initial } })
     }
 }
 

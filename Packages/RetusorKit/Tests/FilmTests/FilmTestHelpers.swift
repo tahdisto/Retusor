@@ -37,22 +37,7 @@ struct PaperPicture {
     func density(xyz: SIMD3<Double>) -> SIMD3<Double> { curves.densities(exposure(xyz: xyz)) }
 
     /// Linear Rec.2020 of the finished picture.
-    func color(density: SIMD3<Double>) -> SIMD3<Double> {
-        func sum(_ density: SIMD3<Double>, _ dyes: [SIMD4<Float>], _ light: [SIMD4<Float>]) -> SIMD3<Double> {
-            zip(dyes, light).reduce(.zero) { result, pair in
-                let d = density.x * Double(pair.0.x) + density.y * Double(pair.0.y) + density.z * Double(pair.0.z)
-                return result + SIMD3(Double(pair.1.x), Double(pair.1.y), Double(pair.1.z)) * pow(10, -max(0, d))
-            }
-        }
-        guard !setup.paperCurves.isEmpty else { return sum(density, setup.negative, setup.light) }
-        let light = sum(density, setup.negative, setup.light), range = setup.paperRange, last = setup.paperCurves.count - 1
-        let printed = SIMD3<Double>((0..<3).map { layer in
-            let place = (log10(max(1e-5, light[layer])) - Double(range.lowerBound)) / Double(range.upperBound - range.lowerBound) * Double(last)
-            let clamped = min(Double(last), max(0, place)), low = min(last - 1, Int(clamped)), part = clamped - Double(low)
-            return Double(setup.paperCurves[low][layer]) * (1 - part) + Double(setup.paperCurves[low + 1][layer]) * part
-        })
-        return sum(printed, setup.paper, setup.viewing)
-    }
+    func color(density: SIMD3<Double>) -> SIMD3<Double> { setup.color(density: density) }
 
     func color(gray: Double) -> SIMD3<Double> { color(density: density(xyz: SIMD3(0.95047, 1, 1.08883) * gray)) }
 }

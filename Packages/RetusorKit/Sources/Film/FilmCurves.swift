@@ -39,7 +39,7 @@ public struct FilmCurves: Sendable {
         isBlackAndWhite = film.layers == 1
         isReversal = film.group == .slide
         let strength = isBlackAndWhite ? 0 : strength, masking = film.group == .negative ? masking : 0
-        inhibition = (isReversal ? 0.2 : 0.15) / film.gamma * strength
+        let wanted = (isReversal ? 0.2 : 0.15) / film.gamma * strength
 
         let developed = Developed(film, push: push)
         let first = film.curves[0].logExposure[0], last = film.curves[0].logExposure[1], step = (last - first) / Double(Self.count - 1)
@@ -48,7 +48,7 @@ public struct FilmCurves: Sendable {
         most = densities.reduce(SIMD3(repeating: -.infinity)) { simd_max($0, $1) }
 
         // The colored mask of a negative makes up for what each dye takes from the light of the other two.
-        let mask = Self.mask(film, masking: masking, inhibition: inhibition, strength: strength)
+        let mask = Self.mask(film, masking: masking, inhibition: wanted, strength: strength)
         densities = densities.map { mask.inverse * $0 }
         dyes = (0..<Spectra.count).map { wave in
             film.layers == 1 ? SIMD3(1, 0, 0) : mask.transpose * SIMD3(film.dyes[0][wave], film.dyes[1][wave], film.dyes[2][wave])
@@ -56,7 +56,9 @@ public struct FilmCurves: Sendable {
         base = developed.base
 
         let curve = zip(exposures, densities).map { ($0, $1) }
-        let moved = strength == 0 ? nil : Self.adjusted(curve, inhibition: inhibition, isReversal: isReversal, most: most)
+        let adjusted = strength == 0 ? nil : Self.adjusted(curve, inhibition: wanted, isReversal: isReversal, most: most), moved = adjusted?.curve
+        // Steep curves take only a part of it. It has to be the same part here and in the curve, or gray would drift.
+        inhibition = wanted * (adjusted?.share ?? 1)
         let from = min(first, moved?.first ?? first), to = max(last, moved?.last ?? last), across = (to - from) / Double(Self.count - 1)
         range = from...to
         let places = (0..<Self.count).map { from + Double($0) * across }
@@ -101,7 +103,7 @@ public struct FilmCurves: Sendable {
     }
 
     /// The curves from which holding back leads to the measured ones where all layers are exposed alike.
-    private static func adjusted(_ curve: [(Double, SIMD3<Double>)], inhibition: Double, isReversal: Bool, most: SIMD3<Double>) -> Moved {
+    private static func adjusted(_ curve: [(Double, SIMD3<Double>)], inhibition: Double, isReversal: Bool, most: SIMD3<Double>) -> (curve: Moved, share: Double) {
         let taken = curve.map { simd_max(isReversal ? most - $0.1 : $0.1, .zero).sum() * inhibition }
         // Exposure has to go on rising along the curve.
         var share = 1.0
@@ -109,7 +111,7 @@ public struct FilmCurves: Sendable {
             let step = curve[index].0 - curve[index - 1].0, change = taken[index] - taken[index - 1], least = max(step * 0.15, 1e-5)
             if step - change < least, change > 1e-8 { share = min(share, max(0, (step - least) / change)) }
         }
-        return Moved(exposures: zip(curve, taken).map { $0.0 - $1 * share }, densities: curve.map(\.1))
+        return (Moved(exposures: zip(curve, taken).map { $0.0 - $1 * share }, densities: curve.map(\.1)), share)
     }
 
     /// A curve whose points aren't evenly spaced, smooth and without waves between them.

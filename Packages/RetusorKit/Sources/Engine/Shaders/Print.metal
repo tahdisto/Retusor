@@ -3,6 +3,7 @@
 
 struct PrintUniforms {
     /// The highest density each table goes to.
+    float filmFirst;
     float filmRange;
     float paperRange;
     float paperFirst;
@@ -16,9 +17,20 @@ struct GrainUniforms {
     uint hasGrain;
     float slope;
     float toe;
+    float step;
 };
 
+constant int tonePoints = 64;
+
+/// What GrainTone has for a density of each layer.
+static float3 toneAt(float3 density, constant float4 *tone, constant GrainUniforms &g) {
+    float3 place = clamp(density * g.step, 0.0, float(tonePoints - 1));
+    int3 low = min(int3(place), tonePoints - 2);
+    return mix(float3(tone[low.x].r, tone[low.y].g, tone[low.z].b), float3(tone[low.x + 1].r, tone[low.y + 1].g, tone[low.z + 1].b), place - float3(low));
+}
+
 struct TableUniforms {
+    float first;
     float range;
     /// Whether it holds logarithms of light, or cube roots of color, which is close to how the eye sees steps.
     uint isLogarithm;
@@ -30,8 +42,8 @@ constant int waves = 41;
 /// points are enough; what bends, the paper's curve, comes between the two tables.
 kernel void print_table(texture3d<float, access::write> table [[texture(0)]], constant TableUniforms &u [[buffer(0)]], constant float4 *dyes [[buffer(1)]],
                         constant float4 *light [[buffer(2)]], uint3 position [[thread_position_in_grid]]) {
-    float3 density = float3(position) / (table.get_width() - 1) * u.range, sum = 0;
-    for (int wave = 0; wave < waves; wave++) { sum += exp2(-max(dot(density, dyes[wave].rgb), 0.0) * 3.32192809) * light[wave].rgb; }
+    float3 density = u.first + float3(position) / (table.get_width() - 1) * u.range, sum = 0;
+    for (int wave = 0; wave < waves; wave++) { sum += exp2(-dot(density, dyes[wave].rgb) * 3.32192809) * light[wave].rgb; }
     table.write(float4(u.isLogarithm ? log10(max(sum, 1e-5)) : pow(max(sum, 0.0), 1.0 / 3), 1), position);
 }
 
@@ -53,11 +65,17 @@ static float3 looked(texture3d<float, access::read> table, float3 place) {
 kernel void print_film(texture2d<float, access::read> source [[texture(0)]], texture3d<float, access::read> film [[texture(1)]],
                        texture3d<float, access::read> paper [[texture(2)]], texture2d<float, access::write> target [[texture(3)]],
                        texture2d<float, access::read> grain [[texture(4)]], constant PrintUniforms &u [[buffer(0)]], constant float3 *curves [[buffer(1)]],
-                       constant GrainUniforms &g [[buffer(2)]], uint2 position [[thread_position_in_grid]]) {
+                       constant GrainUniforms &g [[buffer(2)]], constant float4 *tone [[buffer(3)]], uint2 position [[thread_position_in_grid]]) {
     uint2 place = uint2(int2(position) + g.offset);
     float4 pixel = source.read(place);
-    if (g.hasGrain) { pixel.rgb += grain.read(place).rgb; }
-    float3 color = looked(film, pixel.rgb / u.filmRange);
+    float3 shift = 0;
+    if (g.hasGrain) {
+        shift = toneAt(pixel.rgb, tone, g);
+        pixel.rgb += grain.read(place).rgb;
+    }
+    float3 color = looked(film, (pixel.rgb - u.filmFirst) / u.filmRange);
+    // The table has logarithms of light, or cube roots of it.
+    if (g.hasGrain) { color = u.paperPoints > 0 ? color + shift : color * exp2(shift * 1.10730936); }
     if (u.paperPoints > 0) {
         float3 at = clamp((color - u.paperFirst) * u.paperStep, 0.0, float(u.paperPoints - 1));
         int3 low = min(int3(at), u.paperPoints - 2);
@@ -71,9 +89,16 @@ kernel void print_film(texture2d<float, access::read> source [[texture(0)]], tex
 /// The picture without a film: the light that would leave the density its crystals have, developed the usual way.
 kernel void print_light(texture2d<float, access::read> source [[texture(0)]], texture2d<float, access::write> target [[texture(1)]],
                         texture2d<float, access::read> grain [[texture(2)]], constant DevelopUniforms &u [[buffer(0)]], constant float *apple [[buffer(1)]],
-                        constant GrainUniforms &g [[buffer(2)]], uint2 position [[thread_position_in_grid]]) {
+                        constant GrainUniforms &g [[buffer(2)]], constant float4 *tone [[buffer(3)]], uint2 position [[thread_position_in_grid]]) {
     uint2 place = uint2(int2(position) + g.offset);
     float4 pixel = source.read(place);
-    if (g.hasGrain) { pixel.rgb = max((pixel.rgb + g.toe) * exp2(grain.read(place).rgb / g.slope * 3.32192809) - g.toe, 0.0); }
+    if (g.hasGrain) {
+        float3 light = max(pixel.rgb, 0.0), spread = toneAt(g.slope * log10(1 + light / g.toe), tone, g);
+        // Nothing is brighter than white, so toward it there's less and less for crystals to do, as on a print.
+        float3 room = g.slope * max(log10((u.white + g.toe) / (light + g.toe)), 0.0), part = min(room / max(2 * spread, 1e-6), 1.0);
+        // Uneven density lets more light through than its mean does. Taking that off keeps the tone.
+        float3 even = part * spread, change = part * grain.read(place).rgb - 1.15129255 / g.slope * even * even;
+        pixel.rgb = max((light + g.toe) * exp2(change / g.slope * 3.32192809) - g.toe, 0.0);
+    }
     target.write(float4(developed(pixel.rgb, u, apple), pixel.a), position);
 }

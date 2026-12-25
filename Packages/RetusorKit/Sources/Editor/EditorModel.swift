@@ -212,7 +212,7 @@ import Observation
                 if FilmCatalog.shared.film(for: saved.settings.film) == nil {
                     notice = "This photo is on a film this version of Retușor doesn't have, so it's shown without it. The choice is kept."
                 } else if let paper = saved.settings.film.paper, FilmCatalog.shared.paper(paper) == nil {
-                    notice = "This photo is printed on a paper this version of Retușor doesn't have, so the film's usual one is used. The choice is kept."
+                    notice = "This photo is printed on a paper this version of Retușor doesn't have, so it's shown the film's usual way. The choice is kept."
                 }
             }
         case .newerFormat:
