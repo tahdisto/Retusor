@@ -152,7 +152,7 @@ Three sections are enabled independently. If film is off, halation and grain are
    - Exposure: −3…+3 EV, with a Compensate in Print toggle (on)
    - Push/Pull: −1…+2 stops, up to +3 for B&W
    - Color Separation: the strength of interlayer effects, each film has its own default value
-   - **Print:** Paper, Print Exposure ±2 EV, color head C/M/Y ±50 CC; for B&W paper — Grade −1…5
+   - **Print:** Paper, Print Exposure ±2 EV, color head C/M/Y ±50 CC; for B&W paper — Grade −1…5. The sliders go by the picture **[my decision]**: up is a lighter print, and more of the color named
 2. **Halation** — parameters of the film, not of a glow:
    - Anti-Halation Layer: how much the layer absorbs reflected light, from "as on this film" to completely removed
    - Base Thickness: thickness of the base in micrometers, sets the halo radius; by default taken from the format
@@ -212,6 +212,7 @@ Working space: linear Rec.2020, 16-bit floating point, highlights brighter than 
 - **HDR [user's decision, 2026-12-25]** is a switch in the Light section, for each photo, saved with its edits. A photo with a gain map opens with it on, as on the iPhone; any other opens with it off **[my decision]**.
   - On screen the map is applied as far as the screen can go above white at the moment, as ISO 21496-1 describes. The last stages (curve, grading) give brighter light what they give white, and its extra brightness back.
   - HEIC and JPEG are exported with the ordinary picture and a gain map, which has a channel for each color so that bright colored lights stay as they were. TIFF and PNG get the ordinary picture.
+  - With film on there is no HDR **[my decision]**: paper and a slide on a light table have a white of their own. The switch is dimmed, the setting is kept. Halation and grain without film leave HDR as it is.
   - ProRAW shows no HDR until it is switched on. Then its lights are taken from the system's extended rendering, and the tones under white stay as they were.
 - **The gain map is the basis of film for HEIC.** It holds the brightness of lights and sky that the SDR version clipped. If there is no map (PNG, old JPEG), the brightness of clipped sources is set by the Highlight Recovery parameter.
 - **RAW** is decoded by the system into linear light: without a tone curve, without gamut compression, preserving highlight headroom. ProRAW without film opens looking similar to its appearance in Photos, with the tone map and the tone curve from the file. With film, both are removed.
@@ -261,11 +262,11 @@ A film profile contains: the spectral sensitivity of the three layers, character
 | --- | --- |
 | Sensitivity and characteristic curves | Digitized from datasheets |
 | Dye spectra of color negatives | Datasheets have no separate layer spectra, they are reconstructed from the combined spectrum |
-| Granularity of color negatives | The curve shape is taken from the Kodak 5207 motion picture film (except Agfa Vista 100). The level for Kodak films is estimated by the author of the data, for Fuji it is mostly from datasheets. For Kodak the level is refined using the Print Grain Index: it is published (for Portra 400 on 135: 37 at 4.4×, 59 at 8.8×, 89 at 17.8×) |
+| Granularity of color negatives | The curve shape is taken from the Kodak 5207 motion picture film (except Agfa Vista 100). The level for Kodak films is estimated by the author of the data, for Fuji it is mostly from datasheets. The estimate for Portra 400, 3.7, agrees with its published Print Grain Index on 135 (37 at 4.4×), so the levels are taken as they are |
 | Granularity of slides and Tri-X | Level from datasheets; for Velvia, Provia and Kodachrome the curve shape is taken from Ektachrome 100D |
 | Interlayer effects | Manufacturers do not publish them. The model is ported from `spectral_film_lut`, it has two quantities: dye inhibition and color masking |
 | Base thickness | From datasheets: for Portra 400 0.10 mm for 135 and 120, 0.19 mm for sheet film (the 2010 edition states 0.13 mm for 135) |
-| Anti-halation layer | Not in datasheets, the absorption is fitted |
+| Anti-halation layer | Not in datasheets, the absorption is estimated: a density of 0.6, which lets 0.5% of the light that enters the base return, against 58% without the layer |
 
 Consequence: the character of the films will be recognizable, but there will be no 1:1 match with Dehancer or a real scan. Dehancer measures prints, we have no such measurements.
 
@@ -290,11 +291,11 @@ The interface offers only the papers compatible with the selected film.
    - on the way there and back the light is attenuated by the anti-halation layer;
    - the returned light exposes the red layer first, it is closest to the base, then the green one. Hence the red and orange color, it is not set by hand.
 
-   From these parameters a spread function is computed for each layer, the GPU convolves the exposure with it. There is no brightness threshold: the halo is visible around bright sources by itself, because they are far brighter than everything else.
+   From these parameters a spread function is computed for each layer, the GPU convolves the exposure with it. Evenly lit areas keep their exposure: the published sensitivity already includes the light that returns. There is no brightness threshold: the halo is visible around bright sources by itself, because they are far brighter than everything else.
 3. **Film sharpness.** MTF from the profile, also in micrometers.
-4. **Development.** Logarithm of exposure → characteristic curves → densities of the three layers, with interlayer inhibition and color masking per the `spectral_film_lut` model. Both quantities start at 0.5 for all films, as in the source's interface, and are then tuned for each film by eye and marked `estimated`. The "color separation" slider controls the inhibition. Push/Pull uses real curves where they exist (Portra 800 at 1600 and 3200, Tri-X with different development times). For the other films it is modeled, and the interface marks this.
+4. **Development.** Logarithm of exposure → characteristic curves → densities of the three layers, with interlayer inhibition and color masking per the `spectral_film_lut` model. Both quantities start at 0.5 for all films, as in the source's interface, and are then tuned for each film by eye and marked `estimated`. The "color separation" slider controls the inhibition. Push/Pull means shot at another speed and developed to match: middle gray stays, contrast and grain change **[my decision]**. It uses real curves where they exist (Portra 800 at 1600 and 3200, Tri-X with different development times). For the other films it is modeled by what the measured ones do, ×1.2 contrast a stop, and the interface marks this.
 5. **Grain.** It arises from development itself rather than being added after it:
-   - each color layer has three groups of crystals: large sensitive ones, medium and small;
+   - each color layer has three groups of crystals: large sensitive ones, medium and small. Their sizes are fixed, the share of the density each group makes follows exposure: with fixed shares the model misses the datasheets by up to 55%, with changing ones it meets them;
    - from the area of a pixel on the film it is known how many crystals of each group fall on it;
    - exposure and the characteristic curve give the probability of development, the number of developed crystals is random;
    - each developed crystal produces a dye cloud of a given diameter, which extends into neighboring pixels;
