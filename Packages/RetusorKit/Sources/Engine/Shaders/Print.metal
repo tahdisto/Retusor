@@ -11,6 +11,13 @@ struct PrintUniforms {
     int paperPoints;
 };
 
+struct GrainUniforms {
+    int2 offset;
+    uint hasGrain;
+    float slope;
+    float toe;
+};
+
 struct TableUniforms {
     float range;
     /// Whether it holds logarithms of light, or cube roots of color, which is close to how the eye sees steps.
@@ -45,22 +52,28 @@ static float3 looked(texture3d<float, access::read> table, float3 place) {
 
 kernel void print_film(texture2d<float, access::read> source [[texture(0)]], texture3d<float, access::read> film [[texture(1)]],
                        texture3d<float, access::read> paper [[texture(2)]], texture2d<float, access::write> target [[texture(3)]],
-                       constant PrintUniforms &u [[buffer(0)]], constant float3 *curves [[buffer(1)]], uint2 position [[thread_position_in_grid]]) {
-    float4 pixel = source.read(position);
+                       texture2d<float, access::read> grain [[texture(4)]], constant PrintUniforms &u [[buffer(0)]], constant float3 *curves [[buffer(1)]],
+                       constant GrainUniforms &g [[buffer(2)]], uint2 position [[thread_position_in_grid]]) {
+    uint2 place = uint2(int2(position) + g.offset);
+    float4 pixel = source.read(place);
+    if (g.hasGrain) { pixel.rgb += grain.read(place).rgb; }
     float3 color = looked(film, pixel.rgb / u.filmRange);
     if (u.paperPoints > 0) {
-        float3 place = clamp((color - u.paperFirst) * u.paperStep, 0.0, float(u.paperPoints - 1));
-        int3 low = min(int3(place), u.paperPoints - 2);
+        float3 at = clamp((color - u.paperFirst) * u.paperStep, 0.0, float(u.paperPoints - 1));
+        int3 low = min(int3(at), u.paperPoints - 2);
         float3 from = float3(curves[low.x].r, curves[low.y].g, curves[low.z].b), to = float3(curves[low.x + 1].r, curves[low.y + 1].g, curves[low.z + 1].b);
-        color = looked(paper, mix(from, to, place - float3(low)) / u.paperRange);
+        color = looked(paper, mix(from, to, at - float3(low)) / u.paperRange);
     }
     // Paper has nothing brighter than its white.
     target.write(float4(saturate(color * color * color), pixel.a), position);
 }
 
-/// The picture without a film: its light is developed the usual way.
+/// The picture without a film: the light that would leave the density its crystals have, developed the usual way.
 kernel void print_light(texture2d<float, access::read> source [[texture(0)]], texture2d<float, access::write> target [[texture(1)]],
-                        constant DevelopUniforms &u [[buffer(0)]], constant float *apple [[buffer(1)]], uint2 position [[thread_position_in_grid]]) {
-    float4 pixel = source.read(position);
+                        texture2d<float, access::read> grain [[texture(2)]], constant DevelopUniforms &u [[buffer(0)]], constant float *apple [[buffer(1)]],
+                        constant GrainUniforms &g [[buffer(2)]], uint2 position [[thread_position_in_grid]]) {
+    uint2 place = uint2(int2(position) + g.offset);
+    float4 pixel = source.read(place);
+    if (g.hasGrain) { pixel.rgb = max((pixel.rgb + g.toe) * exp2(grain.read(place).rgb / g.slope * 3.32192809) - g.toe, 0.0); }
     target.write(float4(developed(pixel.rgb, u, apple), pixel.a), position);
 }

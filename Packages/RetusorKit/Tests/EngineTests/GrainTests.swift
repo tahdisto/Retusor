@@ -1,0 +1,161 @@
+import CoreGraphics
+import Edits
+import Film
+import Foundation
+import Metal
+import TestSupport
+import Testing
+import simd
+@testable import Engine
+
+func grain(_ change: (inout EditSettings) -> Void = { _ in }) -> EditSettings {
+    settings {
+        $0.grain.isOn = true
+        change(&$0)
+    }
+}
+
+/// Mean and standard deviation.
+private func statistics(_ values: [Double]) -> (mean: Double, deviation: Double) {
+    let mean = values.reduce(0, +) / Double(values.count)
+    return (mean, (values.reduce(0) { $0 + pow($1 - mean, 2) } / Double(values.count)).squareRoot())
+}
+
+@Suite struct GrainTests {
+    /// How much each pixel's density differs from what the exposure alone gives, on an evenly lit film: the crystals before
+    /// their dye spreads. `pixel` is in micrometers.
+    private func field(_ edits: EditSettings, exposure: Double, pixel: Double, size: PixelSize = PixelSize(width: 1024, height: 256)) throws -> (density: SIMD4<Float>, grain: PixelBuffer) {
+        let gpu = try GPU(device: TestGPU.device), side = Int((36_000 / pixel).rounded())
+        // Only the size of the frame matters for the plan.
+        let frame = TestImages.source(PixelSize(width: side, height: 1), encoding: .sceneNeutral) { _, _ in .zero }
+        let plan = try RenderPlan(RenderRequest(settings: edits, region: CGRect(origin: .zero, size: size.cgSize), scale: 1), source: frame)
+        let lit = TestImages.source(size, encoding: .sceneNeutral) { _, _ in TestImages.gray(Float(exposure)) }
+        let commands = gpu.queue.makeCommandBuffer()!, encoder = commands.makeComputeCommandEncoder()!
+        let color = try gpu.pool.texture(size.width, size.height), grid = GridRect(x: 0, y: 0, width: size.width, height: size.height)
+        try gpu.run("copy_texture", on: encoder, textures: [lit.color, color.texture], uniforms: UInt32(0), size: (size.width, size.height))
+        let result = try DevelopStage().encode(StageImage(color: color, surroundings: nil, grid: grid), grid: grid, plan: plan, gpu: gpu, encoder: encoder)
+        encoder.endEncoding()
+        commands.commit()
+        commands.waitUntilCompleted()
+        return (PixelBuffer(result.color.texture)[0, 0], PixelBuffer(result.grain!.texture))
+    }
+
+    private func blocks(_ picture: PixelBuffer, _ side: Int, _ layer: Int = 1) -> [Double] {
+        (0..<picture.size.height / side).flatMap { y in
+            (0..<picture.size.width / side).map { x in
+                (0..<side * side).reduce(0) { $0 + Double(picture[x * side + $1 % side, y * side + $1 / side][layer]) } / Double(side * side)
+            }
+        }
+    }
+
+    /// 48 µm holes, as squares of the same area: 4 pixels wide, or 16 finer ones where crystals are few.
+    @Test(arguments: ["kodak-portra-400", "fuji-velvia-50", "kodak-tri-x-400", "fuji-natura-1600"]) func countedGrainMatchesTheDatasheet(id: String) throws {
+        let profile = try #require(FilmCatalog.shared.film(id)), model = CrystalModel(profile, push: 0, settings: GrainSettings()), hole = 48 * (Double.pi / 4).squareRoot()
+        for stops in [-2.0, 0, 2] {
+            for across in [4, 16] {
+                let edits = grain { $0.film.isOn = true; $0.film.film = id }
+                let field = try field(edits, exposure: pow(10, profile.curves[0].logReference[0]) * pow(2, stops), pixel: hole / Double(across), size: PixelSize(width: 1024, height: across == 4 ? 256 : 1024))
+                let found = statistics(blocks(field.grain, across)), layer = min(1, profile.layers - 1)
+                let expected = model.deviation(layer: layer, density: Double(field.density[1]), aperture: 48)
+                #expect(abs(found.deviation / expected - 1) < 0.1 && abs(found.mean) < 0.002, "\(stops) \(across): \(found) of \(expected)")
+            }
+        }
+    }
+
+    /// While pixels are large compared with the dye, half the pixels have half the grain, and a larger film is finer.
+    @Test func grainFollowsTheAreaOfFilm() throws {
+        let one = statistics(try field(grain(), exposure: 0.18, pixel: 12).grain.values.map { Double($0.y) }).deviation
+        let two = statistics(try field(grain(), exposure: 0.18, pixel: 24).grain.values.map { Double($0.y) }).deviation
+        let larger = statistics(try field(grain { $0.film.format = .medium67 }, exposure: 0.18, pixel: 12).grain.values.map { Double($0.y) }).deviation
+        #expect(abs(two / one - 0.5) < 0.05 && abs(larger / one - 36.0 / 70) < 0.05, "\(two / one) \(larger / one)")
+    }
+
+    private func picture(_ edits: EditSettings, gray: Float = 0.18, size: PixelSize = PixelSize(width: 1200, height: 160), seed: UInt32 = 1, region: CGRect? = nil,
+                         encoding: SourceImage.Encoding = .display) async throws -> PixelBuffer {
+        let source = TestImages.source(size, encoding: encoding) { _, _ in TestImages.gray(gray) }
+        var request = RenderRequest(settings: edits, region: region ?? CGRect(origin: .zero, size: size.cgSize), scale: 1)
+        request.seed = seed
+        request.caching = .none
+        return try await Shared.renderer.render(request, source: source).read()
+    }
+
+    @Test(arguments: [FilmFormat.half, .small, .sheet]) func theToneStays(format: FilmFormat) async throws {
+        for gray in [Float(0.02), 0.18, 0.7] {
+            let found = statistics(try await picture(grain { $0.film.format = format }, gray: gray).values.map { Double($0.y) })
+            #expect(abs(found.mean / Double(gray) - 1) < 0.03, "\(gray): \(found)")
+            #expect(found.deviation > 0.002 * Double(gray))
+        }
+        let printed = statistics(try await picture(grain { $0.film.isOn = true; $0.film.format = format }).values.map { Double($0.y) })
+        let clean = Double(try await developed(0.18, film { $0.film.format = format }))
+        #expect(abs(printed.mean / clean - 1) < 0.05, "\(printed.mean) \(clean)")
+    }
+
+    /// Dye spreads into the pixels next to it.
+    @Test func cloudsJoinNeighbors() async throws {
+        func correlation(_ width: Int, _ cloud: Double) async throws -> Double {
+            let values = try await picture(grain { $0.grain.dyeCloud = cloud }, size: PixelSize(width: width, height: 24)), row = { (y: Int) in values.row(y).map { Double($0.y) } }
+            let all = statistics(values.values.map { Double($0.y) })
+            let pairs = (0..<24).flatMap { y in zip(row(y), row(y).dropFirst()).map { ($0 - all.mean) * ($1 - all.mean) } }
+            return pairs.reduce(0, +) / Double(pairs.count) / pow(all.deviation, 2)
+        }
+        let joined = try await correlation(12_000, 12), apart = try await correlation(3000, 2)
+        #expect(joined >= 0.5 && abs(apart) <= 0.1, "\(joined) \(apart)")
+    }
+
+    @Test func theGrainStaysPut() async throws {
+        for edits in [grain(), grain { $0.film.isOn = true; $0.halation.isOn = true }] {
+            let whole = try await picture(edits), part = try await picture(edits, region: CGRect(x: 300, y: 40, width: 200, height: 90))
+            #expect(part.difference(from: whole.cropped(x: 300, y: 40, width: 200, height: 90)) <= 0.001)
+            #expect(try await picture(edits).difference(from: whole) == 0)
+            #expect(try await picture(edits, seed: 2).difference(from: whole) > 0.01)
+        }
+    }
+
+    @Test func blackAndWhiteGrainHasNoColor() async throws {
+        let values = try await picture(grain { $0.film.isOn = true; $0.film.film = "kodak-tri-x-400" }).values
+        #expect(values.allSatisfy { max($0.x, $0.y, $0.z) - min($0.x, $0.y, $0.z) < 0.002 } && statistics(values.map { Double($0.y) }).deviation > 0.005)
+        let color = try await picture(grain()).values
+        #expect(color.contains { abs($0.x - $0.y) > 0.01 })
+    }
+
+    @Test func aNegativeIsCoarserInTheShadows() throws {
+        func relative(_ stops: Double) throws -> Double { statistics(try field(grain { $0.film.isOn = true }, exposure: 0.03 * pow(2, stops), pixel: 12).grain.values.map { Double($0.y) }).deviation }
+        #expect(try relative(-3) > 1.15 * relative(2))
+    }
+
+    @Test func blackWhiteAndHDRStayWithinBounds() async throws {
+        for edits in [grain(), grain { $0.halation.isOn = true }, grain { $0.film.isOn = true; $0.film.push = 3; $0.film.format = .half; $0.grain.crystalSize = 3; $0.grain.sizeVariation = 100 }] {
+            for gray in [Float(0), 1] {
+                let values = try await picture(edits, gray: gray).values
+                #expect(values.allSatisfy { [$0.x, $0.y, $0.z].allSatisfy { $0.isFinite && $0 >= 0 && $0 <= 1 } && $0.w == 1 })
+            }
+            #expect(statistics(try await picture(edits, gray: 0).values.map { Double($0.y) }).mean < 0.05)
+        }
+        let source = TestImages.source(PixelSize(width: 256, height: 64), headroom: 8, gain: { _, _ in 3 }) { _, _ in TestImages.gray(0.8) }
+        var request = RenderRequest(settings: grain { $0.film.format = .sheet }, region: CGRect(x: 0, y: 0, width: 256, height: 64), scale: 1)
+        request.peak = 8
+        let bright = statistics(try await Shared.renderer.render(request, source: source).read().values.map { Double($0.y) })
+        #expect(abs(log2(bright.mean / 6.4)) < 0.1, "\(bright)")
+    }
+
+    @Test func allEightCombinationsRunTheRightStages() async throws {
+        for bits in 0..<8 {
+            let edits = settings { $0.film.isOn = bits & 1 != 0; $0.halation.isOn = bits & 2 != 0; $0.grain.isOn = bits & 4 != 0 }
+            var request = RenderRequest(settings: edits, region: CGRect(x: 0, y: 0, width: 512, height: 32), scale: 1)
+            request.caching = .none
+            let frame = try await Shared.renderer.render(request, source: ramp())
+            let expected: [Stage] = [.geometry] + (bits & 3 != 0 ? [.light] : []) + (bits & 5 != 0 ? [.develop] : []) + (bits != 0 ? [.print] : [])
+            #expect(frame.computed == expected, "\(bits)")
+            #expect(frame.read().values.allSatisfy { $0.x.isFinite && $0.y.isFinite && $0.z.isFinite })
+        }
+    }
+
+    @Test func theDyeRerunsOnlyThePrint() async throws {
+        let renderer = try Renderer(device: TestGPU.device), source = ramp()
+        func computed(_ settings: EditSettings) async throws -> [Stage] {
+            try await renderer.render(RenderRequest(settings: settings, region: CGRect(x: 0, y: 0, width: 512, height: 32), scale: 1), source: source).computed
+        }
+        _ = try await computed(grain { $0.grain.dyeCloud = 7 })
+        #expect(try await computed(grain { $0.grain.dyeCloud = 7; $0.grain.crystalSize = 2 }) == [.develop, .print])
+    }
+}

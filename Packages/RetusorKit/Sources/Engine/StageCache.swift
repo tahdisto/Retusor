@@ -8,6 +8,8 @@ struct StageImage {
     /// The stops HDR adds to red, green and blue, where they differ.
     var colorGain: PooledTexture?
     let grid: GridRect
+    /// How far each layer's density is from what the exposure alone would give: the crystals, before their dye spreads.
+    var grain: PooledTexture?
     /// The picture as it was cut out, for a later stage that asks what the camera had.
     var cut: CutPicture?
 }

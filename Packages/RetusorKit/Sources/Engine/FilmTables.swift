@@ -24,10 +24,12 @@ final class FilmTables {
 
     private struct ExposureKey: Hashable { var film: String, exposure: Double }
     struct CurvesKey: Hashable { var film: String, push, separation: Double }
+    private struct CrystalKey: Hashable { var film: String?, push, size, variation: Double }
     private struct PrintKey: Hashable { var paper: String?, settings: FilmSettings }
 
     private var exposures = Recent<ExposureKey, ExposureTable>()
     private var curves = Recent<CurvesKey, FilmCurves>()
+    private var crystals = Recent<CrystalKey, CrystalModel>()
     private var prints = Recent<PrintKey, PrintSetup>()
 
     func exposure(_ emulsion: Emulsion, _ film: FilmProfile) -> ExposureTable {
@@ -36,6 +38,13 @@ final class FilmTables {
 
     func curves(_ emulsion: Emulsion, _ film: FilmProfile) -> FilmCurves {
         curves.value(CurvesKey(film: film.id, push: emulsion.settings.push, separation: emulsion.settings.separation)) { FilmCurves(film, settings: emulsion.settings) }
+    }
+
+    func crystals(_ emulsion: Emulsion, _ grain: GrainSettings) -> CrystalModel {
+        let push = emulsion.film == nil ? 0 : emulsion.settings.push
+        return crystals.value(CrystalKey(film: emulsion.film?.id, push: push, size: grain.crystalSize, variation: grain.sizeVariation)) {
+            CrystalModel(emulsion.film, push: push, settings: grain)
+        }
     }
 
     func print(_ emulsion: Emulsion, _ film: FilmProfile) -> PrintSetup {
@@ -53,13 +62,15 @@ struct Emulsion {
     let paper: FilmProfile?
     let settings: FilmSettings
     let halation: HalationSettings?
+    let grain: GrainSettings?
     /// Rendered pixels for each micrometer of the film.
     let pixelsPerMicrometer: Double
 
     init?(_ settings: EditSettings, source: PixelSize, scale: Double) {
         let catalog = FilmCatalog.shared, film = catalog.film(for: settings.film)
         halation = settings.halation.adjusts ? settings.halation : nil
-        guard film != nil || halation != nil else { return nil }
+        grain = settings.grain.adjusts ? settings.grain : nil
+        guard film != nil || halation != nil || grain != nil else { return nil }
         self.film = film
         paper = film.flatMap { catalog.paper(for: settings.film, film: $0) }
         self.settings = settings.film

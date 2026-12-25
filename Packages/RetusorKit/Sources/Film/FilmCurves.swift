@@ -6,6 +6,8 @@ import simd
 /// they develop: a layer's density comes from its own exposure less what all of them gave off.
 public struct FilmCurves: Sendable {
     public static let count = 1024
+    /// How much contrast a stop of push adds where nobody measured: what the measured films gain, on average.
+    static let contrastPerStop = 1.2
     /// Log exposures the curves go over, evenly.
     public let range: ClosedRange<Double>
     /// Density before the layers hold each other back, which says how much they do.
@@ -147,9 +149,6 @@ public struct FilmCurves: Sendable {
 
 /// The film's curve when it's shot faster or slower than it is and developed to match, over the exposure the scene gives.
 private struct Developed {
-    /// How much contrast a stop adds: what the measured films gain, on average.
-    static let contrast = 1.2
-
     private let from: FilmProfile.Curve
     private let to: FilmProfile.Curve
     private let part: Double
@@ -166,7 +165,7 @@ private struct Developed {
             stretch = 1
         } else {
             let base = push > 0 ? last : film.curves[0]
-            (from, to, part, stretch) = (base, base, 0, pow(Self.contrast, push - base.at))
+            (from, to, part, stretch) = (base, base, 0, pow(FilmCurves.contrastPerStop, push - base.at))
         }
     }
 

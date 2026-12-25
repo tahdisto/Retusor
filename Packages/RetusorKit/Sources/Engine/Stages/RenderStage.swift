@@ -18,6 +18,7 @@ struct RenderPlan {
     let crop: CGRect
     /// The film, when the photo is shown on one.
     let emulsion: Emulsion?
+    let seed: UInt32
 
     init(_ request: RenderRequest, source: SourceImage) throws {
         let region = request.region
@@ -32,6 +33,7 @@ struct RenderPlan {
             : GeometryTransform(settings.geometry, distortion: distortion, source: source.size)
         crop = showsWholeFrame ? GeometryTransform(settings.geometry, distortion: distortion, source: source.size).crop
             : CGRect(origin: .zero, size: transform.crop.size)
+        seed = request.seed
         showsSharpenMask = request.overlay == .sharpenMask
         peak = source.isHDR(settings) && request.peak.isFinite ? min(16, max(1, request.peak)) : 1
         emulsion = showsSharpenMask ? nil : Emulsion(settings, source: source.size, scale: scale)
