@@ -55,6 +55,9 @@ PAPERS = [
      {-1: "KODAK_POLYMAX_GRADE_MINUS_1"} | {g: f"KODAK_POLYMAX_GRADE_{g}" for g in range(6)}),
 ]
 EXPOSURES = range(-3, 4)
+# How strongly the layers hold each other back. Makers don't publish it, and the source takes 0.5 for every film, with which
+# slides are paler than what was photographed. These are ours, by eye: Velvia is known for its color, Provia for being true.
+SEPARATION = {"fuji-velvia-50": 1.4, "kodak-kodachrome-64": 1.1, "fuji-provia-100f": 0.9, "kodak-ektachrome-100d": 0.7}
 
 
 def main():
@@ -125,6 +128,7 @@ class Converter:
         if not is_film:
             return result
         result["iso"] = first.iso
+        result["separation"] = SEPARATION.get(identifier, 0.5)
         if not is_bw:
             # Takes apart what the densitometer saw of each dye in the other two.
             result["unmixing"] = self.numbers(np.linalg.inv(self.color.CDD_TO_CID @ first._crosstalk_matrix))

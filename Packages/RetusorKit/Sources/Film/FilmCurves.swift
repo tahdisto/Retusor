@@ -6,6 +6,7 @@ import simd
 /// they develop: a layer's density comes from its own exposure less what all of them gave off.
 public struct FilmCurves: Sendable {
     public static let count = 1024
+    static let mostInhibition = 1.6
     /// How much contrast a stop of push adds where nobody measured: what the measured films gain, on average.
     static let contrastPerStop = 1.2
     /// Log exposures the curves go over, evenly.
@@ -28,8 +29,10 @@ public struct FilmCurves: Sendable {
     let isBlackAndWhite: Bool
 
     public init(_ film: FilmProfile, settings: FilmSettings) {
-        // Masking is as the film has it. The slider is for what the layers do to each other.
-        self.init(film, push: settings.push, inhibition: settings.separation / 100, masking: 0.5)
+        // Masking is as the film has it. The slider is for what the layers do to each other: in the middle as on this film, at
+        // the end twice that, or as much as there can be before colors fall apart.
+        let own = film.separation ?? 0.5, most = max(own, min(2 * own, Self.mostInhibition)), place = settings.separation / 50
+        self.init(film, push: settings.push, inhibition: place <= 1 ? own * place : own + (most - own) * (place - 1), masking: 0.5)
     }
 
     public init(_ film: FilmProfile, push: Double, inhibition strength: Double, masking: Double) {

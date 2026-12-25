@@ -27,7 +27,9 @@ func film(_ id: String = "kodak-portra-400", _ change: (inout EditSettings) -> V
             return SIMD4(SIMD3<Float>(color), 1)
         }
         for result in reference.results where result.couplers == 0.5 && result.film != "kodak-tri-x-400" {
-            let picture = try await Shared.renderer.whole(source, film(result.film) { $0.film.paper = result.paper })
+            // The source takes 0.5 for every film.
+            let own = try #require(FilmCatalog.shared.film(result.film)?.separation)
+            let picture = try await Shared.renderer.whole(source, film(result.film) { $0.film.paper = result.paper; $0.film.separation = 25 / own })
             let differences = result.xyz.enumerated().map { index, expected in
                 let pixel = picture[(index % 24) * block + block / 2, (index / 24) * block + block / 2]
                 return Lab(rec2020: SIMD3(Double(pixel.x), Double(pixel.y), Double(pixel.z))).difference(Lab(xyz: SIMD3(expected[0], expected[1], expected[2])))

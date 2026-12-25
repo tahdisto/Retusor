@@ -55,6 +55,8 @@ public struct FilmProfile: Decodable, Identifiable, Sendable {
     public let group: FilmGroup
     /// Films only, as are the ones below that may be missing.
     public let iso: Int?
+    /// How strongly the layers hold each other back while they develop. Always estimated.
+    public let separation: Double?
     public let sensitivity: [[Double]]
     /// The density of one unit of each layer's dye, by wavelength.
     public let dyes: [[Double]]
@@ -68,7 +70,7 @@ public struct FilmProfile: Decodable, Identifiable, Sendable {
 
     public var layers: Int { dyes.count }
 
-    private enum Key: CodingKey { case id, name, maker, group, iso, sensitivity, dyes, gamma, curves, unmixing, sharpness, origins }
+    private enum Key: CodingKey { case id, name, maker, group, iso, separation, sensitivity, dyes, gamma, curves, unmixing, sharpness, origins }
 
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: Key.self)
@@ -77,6 +79,7 @@ public struct FilmProfile: Decodable, Identifiable, Sendable {
         maker = try values.decode(String.self, forKey: .maker)
         group = try values.decode(FilmGroup.self, forKey: .group)
         iso = try values.decodeIfPresent(Int.self, forKey: .iso)
+        separation = try values.decodeIfPresent(Double.self, forKey: .separation)
         sensitivity = try values.decode([[Double]].self, forKey: .sensitivity)
         dyes = try values.decode([[Double]].self, forKey: .dyes)
         gamma = try values.decode(Double.self, forKey: .gamma)
