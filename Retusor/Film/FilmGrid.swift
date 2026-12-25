@@ -47,7 +47,8 @@ private struct FilmButton: View {
                     }
                     .clipShape(.rect(cornerRadius: 6))
                     .overlay { if isChosen { RoundedRectangle(cornerRadius: 6).strokeBorder(Color.accentColor, lineWidth: 2) } }
-                Text(film.name)
+                // Lines break between words, and not inside X-TRA.
+                Text(film.name.replacingOccurrences(of: "-", with: "\u{2011}"))
                     .font(.caption2.weight(isChosen ? .semibold : .regular))
                     .multilineTextAlignment(.center)
                     .lineLimit(2)

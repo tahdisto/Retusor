@@ -52,24 +52,24 @@ On an M4 Pro, in milliseconds, for a 24 MP photo in a 3024 × 1964 view. Five ru
 
 | | Typical | Slowest | Target |
 | --- | ---: | ---: | ---: |
-| Light, color or effects slider | 2.6 | 4.1 | 16 |
-| Curve slider | 0.5 | 0.7 | 16 |
-| Film or halation slider | 7.8 | 9.9 | 16 |
-| Grain slider | 3.5 | 5.0 | 16 |
-| Print slider | 2.0 | 3.6 | 16 |
-| Light slider with film, halation and grain on | 10.7 | 12.7 | 16 |
-| Noise reduction slider | 10.9 | 12.8 | 50 |
-| Perspective slider | 6.3 | 7.9 | 50 |
-| HEIC, 24 MP: first image | 74 | 105 | 100 |
-| HEIC, 24 MP: full quality | 237 | 258 | 500 |
-| ProRAW, 12 MP: first image | 76 | 80 | 100 |
-| ProRAW, 12 MP: full quality | 116 | 120 | 2000 |
-| RAW, 48 MP: full quality | 106 | 110 | 2000 |
-| Export to JPEG, 24 MP, every tool of Edit in use | 203 | 219 | 3000 |
-| The same with film, halation and grain | 374 | 383 | 3000 |
+| Light, color or effects slider | 2.6 | 3.8 | 16 |
+| Curve slider | 0.5 | 0.8 | 16 |
+| Film or halation slider | 11.1 | 14.5 | 16 |
+| Grain slider | 8.3 | 9.4 | 16 |
+| Print slider | 6.8 | 7.9 | 16 |
+| Light slider with film, halation and grain on | 10.8 | 14.8 | 16 |
+| Noise reduction slider | 10.3 | 13.6 | 50 |
+| Perspective slider | 6.1 | 7.5 | 50 |
+| HEIC, 24 MP: first image | 68 | 100 | 100 |
+| HEIC, 24 MP: full quality | 212 | 325 | 500 |
+| ProRAW, 12 MP: first image | 75 | 83 | 100 |
+| ProRAW, 12 MP: full quality | 112 | 119 | 2000 |
+| RAW, 48 MP: full quality | 107 | 120 | 2000 |
+| Export to JPEG, 24 MP, every tool of Edit in use | 199 | 216 | 3000 |
+| The same with film, halation and grain | 377 | 393 | 3000 |
 
-"Typical" is the middle run's median, "slowest" the worst run's 95th percentile. The first image of a HEIC went 5 ms over its
-target in one of the five runs.
+"Typical" is the middle run's median, "slowest" the worst run's 95th percentile. While macOS scans files in the background,
+the first image of a HEIC can take a few milliseconds more than its target.
 
 ## Building
 
