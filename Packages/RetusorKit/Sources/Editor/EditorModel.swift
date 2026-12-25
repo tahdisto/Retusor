@@ -48,7 +48,7 @@ import Observation
         peek ?? (showsClippedHighlights || showsClippedShadows ? .clipping(highlights: showsClippedHighlights, shadows: showsClippedShadows) : nil)
     }
     /// How many times brighter than white the screen can be now. It changes with the screen's brightness.
-    public var displayPeak = 1.0 { didSet { if displayPeak != oldValue, isHDR { settingsVersion += 1; refresh() } } }
+    public var displayPeak = 1.0 { didSet { if displayPeak != oldValue, isShownInHDR { settingsVersion += 1; refresh() } } }
     /// Shows what the crop cuts off as well.
     public var showsWholeFrame = false { didSet { if showsWholeFrame != oldValue { viewport.showAll(); refresh() } } }
     /// Sections left out of the picture on the canvas. Files are written with them.
@@ -206,7 +206,7 @@ import Observation
             bringBackHistory(of: saved.settings)
         case .newerFormat:
             isReadOnly = true
-            notice = "This photo was edited with a newer version of Retușor. You can look at it, but not change it."
+            notice = "This photo was edited with a newer version of Retușor, so it's shown without those edits and can't be changed."
         case .damaged(let backup):
             notice = "The saved edits of this photo were damaged, so it's shown without them. The damaged file is kept as \(backup.lastPathComponent)."
         case .unreadable:
@@ -347,6 +347,8 @@ import Observation
 
     /// Whether bright light may be brighter than white.
     public var isHDR: Bool { photo?.source.isHDR(value(\.hdr)) ?? false }
+    /// The same for what the canvas shows, which may be the original, or without Light.
+    public var isShownInHDR: Bool { photo?.source.isHDR(showsOriginal || hiddenSections.contains(.light) ? nil : value(\.hdr)) ?? false }
 
     public func setHDR(_ isOn: Bool) {
         guard let source = photo?.source else { return }
@@ -378,7 +380,11 @@ import Observation
 
     private func settingsChanged() {
         settingsVersion += 1
-        if let photo, photo.format.isRaw, decodeOptions != decodedWith, decodeOptions != failedOptions { decodeAgain() }
+        if let photo, photo.format.isRaw, decodeOptions != failedOptions {
+            // Something else is asked for, so what failed may be tried again after it.
+            failedOptions = nil
+            if decodeOptions != decodedWith { decodeAgain() }
+        }
         refresh()
     }
 

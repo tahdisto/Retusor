@@ -18,9 +18,6 @@ struct MainWindow: View {
         return Binding(get: { state.showsPanel && hasPlace }, set: { if hasPlace { state.showsPanel = $0 } })
     }
 
-    /// Without a photo there's no key to come back with.
-    private var hidesAll: Bool { state.photoOnly && (model.phase == .ready || model.phase == .loading) }
-
     var body: some View {
         center
             .overlay(alignment: .top) { NoticeBanner(model: model) }
@@ -36,11 +33,15 @@ struct MainWindow: View {
                 SidePanel(state: state, model: model)
                     .inspectorColumnWidth(min: 290, ideal: 312, max: 420)
             }
-            .onChange(of: model.phase) { _, phase in if phase != .loading { staysOpen = phase == .ready } }
+            .onChange(of: model.phase) { _, phase in
+                if phase != .loading { staysOpen = phase == .ready }
+                // There's no photo to show alone, and the toolbar is needed.
+                if case .failed = phase { state.photoOnly = false }
+            }
             .navigationTitle(model.phase == .empty ? "" : state.title)
             .navigationSubtitle(subtitle)
-            .toolbar { if !hidesAll { toolbar } }
-            .toolbarVisibility(hidesAll ? .hidden : .visible, for: .windowToolbar)
+            .toolbar { if !state.photoOnly { toolbar } }
+            .toolbarVisibility(state.photoOnly ? .hidden : .visible, for: .windowToolbar)
             .sheet(isPresented: $state.exports) { ExportSheet(state: state, model: model) }
             .overlay { if isTargeted { Rectangle().strokeBorder(Color.accentColor, lineWidth: 3).allowsHitTesting(false) } }
             .onDrop(of: [.fileURL], isTargeted: $isTargeted) { providers in
@@ -89,12 +90,10 @@ struct MainWindow: View {
                 .disabled(!model.canUndo).help("Undo (⌘Z)")
             Button("Redo", systemImage: "arrow.uturn.forward") { model.redo() }
                 .disabled(!model.canRedo).help("Redo (⇧⌘Z)")
-        }
-        ToolbarSpacer(.fixed, placement: .primaryAction)
-        ToolbarItem(placement: .primaryAction) {
             Button(state.showsPanel ? "Hide Panel" : "Show Panel", systemImage: "sidebar.right") { state.showsPanel.toggle() }
                 .disabled(model.phase != .ready).help("Show or hide the panel (⌥⌘I)")
         }
+        ToolbarSpacer(.fixed, placement: .primaryAction)
         // The one that matters most, at the very end.
         ToolbarItem(placement: .primaryAction) {
             Button("Export", systemImage: "square.and.arrow.up") { state.exports = true }

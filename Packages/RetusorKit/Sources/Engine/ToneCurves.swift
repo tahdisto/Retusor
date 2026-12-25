@@ -8,6 +8,8 @@ enum ToneCurves {
     static func gainWeight(_ light: LightSettings, source: SourceImage, peak: Double) -> Double {
         guard source.gain != nil else { return 0 }
         let room = source.headroom > 1 ? log2(peak) / log2(Double(source.headroom)) : 0
+        // A ProRAW's lights aren't clipped, so there's nothing to bring back.
+        if source.encoding != .display { return min(1, max(0, room)) }
         return min(1, max(0, room, -light.highlights / 100, -light.exposure / 2))
     }
 

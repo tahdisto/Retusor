@@ -33,7 +33,8 @@ struct HistogramView: View {
                 Spacer()
                 mark("Show Clipped Highlights", isOn: $model.showsClippedHighlights, share: model.histogram?.clippedHighlights, color: .red)
             }
-            .padding(1)
+            .padding(.horizontal, 1.5)
+            .padding(.vertical, 1)
         }
     }
 

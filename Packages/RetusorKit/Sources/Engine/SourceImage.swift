@@ -30,6 +30,8 @@ public final class SourceImage: @unchecked Sendable {
     public let color: MTLTexture
     /// log2 of HDR over SDR, upright, with mipmaps. It may be smaller than `color`.
     public let gain: MTLTexture?
+    /// The same for red, green and blue apart, where the HDR version has other colors and not only more light.
+    public let colorGain: MTLTexture?
     /// How far above white the HDR version goes, 1 when there's none.
     public let headroom: Float
     public let encoding: Encoding
@@ -47,11 +49,12 @@ public final class SourceImage: @unchecked Sendable {
     /// `choice` is the person's, nil when there's none.
     public func isHDR(_ choice: Bool?) -> Bool { choice ?? opensInHDR }
 
-    public init(color: MTLTexture, gain: MTLTexture? = nil, headroom: Float = 1, encoding: Encoding, asShot: WhitePoint? = nil,
+    public init(color: MTLTexture, gain: MTLTexture? = nil, colorGain: MTLTexture? = nil, headroom: Float = 1, encoding: Encoding, asShot: WhitePoint? = nil,
                 toneCurve: [Float]? = nil, hasAlpha: Bool = false) throws {
         precondition(toneCurve?.count ?? ToneCurves.apple.count == ToneCurves.apple.count)
         self.color = color
         self.gain = gain
+        self.colorGain = colorGain
         self.headroom = max(1, headroom)
         self.encoding = encoding
         self.asShot = asShot
@@ -59,7 +62,7 @@ public final class SourceImage: @unchecked Sendable {
         self.hasAlpha = hasAlpha
         guard let queue = color.device.makeCommandQueue(), let commands = queue.makeCommandBuffer(),
               let blit = commands.makeBlitCommandEncoder() else { throw EngineError.allocation }
-        for texture in [color, gain].compactMap(\.self) where texture.mipmapLevelCount > 1 { blit.generateMipmaps(for: texture) }
+        for texture in [color, gain, colorGain].compactMap(\.self) where texture.mipmapLevelCount > 1 { blit.generateMipmaps(for: texture) }
         blit.endEncoding()
         commands.commit()
         commands.waitUntilCompleted()

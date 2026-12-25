@@ -22,6 +22,7 @@ struct LookStage: RenderStage {
         var vibrance: Float
         var saturation: Float
         var mixes: UInt32
+        var hasColorGain: UInt32
     }
 
     private struct EffectsUniforms {
@@ -102,13 +103,13 @@ struct LookStage: RenderStage {
         let mixer = try gpu.buffer(ColorWheel.mixerTable(plan.settings.mixer)), curve = try gpu.buffer(plan.source.toneCurve ?? ToneCurves.apple)
         let color = try gpu.pool.texture(grid.width, grid.height)
         guard looksAround(plan) else {
-            try gpu.run("look", on: encoder, textures: [input.color.texture, input.surroundings?.texture, color.texture],
+            try gpu.run("look", on: encoder, textures: [input.color.texture, input.surroundings?.texture, color.texture, nil, input.colorGain?.texture],
                         buffers: [mixer, gpu.buffer([effects]), gpu.buffer([develop]), curve], uniforms: tone, size: (grid.width, grid.height))
             return StageImage(color: color, surroundings: nil, grid: grid)
         }
         let size = (width: input.grid.width, height: input.grid.height)
         let clear = try gpu.pool.texture(size.width, size.height), light = try gpu.pool.texture(size.width, size.height, .r16Float)
-        try gpu.run("look_before", on: encoder, textures: [input.color.texture, input.surroundings?.texture, clear.texture, light.texture],
+        try gpu.run("look_before", on: encoder, textures: [input.color.texture, input.surroundings?.texture, clear.texture, light.texture, input.colorGain?.texture],
                     buffers: [mixer, gpu.buffer([effects])], uniforms: tone, size: size)
         let weights = try gpu.buffer(gaussians(sigmas(plan), radius: radius(plan)))
         let across = try gpu.pool.texture(size.width, size.height), down = try gpu.pool.texture(size.width, size.height)
@@ -126,7 +127,7 @@ struct LookStage: RenderStage {
                             exposure: Float(light.exposure), gainWeight: Float(gainWeight(plan)),
                             contrast: Float(light.contrast / 100), highlights: Float(light.highlights / 100), shadows: Float(light.shadows / 100),
                             whites: Float(light.whites / 100), blacks: Float(light.blacks / 100),
-                            vibrance: Float(look.vibrance / 100), saturation: Float(look.saturation / 100), mixes: plan.settings.mixer.adjusts ? 1 : 0)
+                            vibrance: Float(look.vibrance / 100), saturation: Float(look.saturation / 100), mixes: plan.settings.mixer.adjusts ? 1 : 0, hasColorGain: plan.source.colorGain == nil ? 0 : 1)
     }
 
     private func effectsUniforms(_ plan: RenderPlan, input: StageImage, grid: GridRect) -> EffectsUniforms {

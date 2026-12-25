@@ -12,7 +12,7 @@ struct PhotoCanvas: View {
             // Read here, so that SwiftUI updates the canvas when any of it changes.
             Canvas(state: state, model: model, frame: model.frame, viewport: model.viewport,
                    hasPreview: model.preview != nil && model.frame == nil, picksWhite: state.picksWhite, isHandHeld: state.isHandHeld, cropFrame: state.tab == .crop ? state.crop.frame : nil,
-                   drawsGuides: state.crop.drawsGuides, isHDR: model.isHDR, covered: covered(room.safeAreaInsets))
+                   drawsGuides: state.crop.drawsGuides, isHDR: model.isShownInHDR, covered: covered(room.safeAreaInsets))
                 .ignoresSafeArea()
         }
         .overlay { if state.tab == .crop, model.phase == .ready { CropOverlay(tool: state.crop).ignoresSafeArea() } }
@@ -21,7 +21,7 @@ struct PhotoCanvas: View {
     /// The crop's handles need room around the photo.
     private func covered(_ insets: EdgeInsets) -> EdgeInsets {
         // Nothing lies over it then, whatever the hidden title bar takes.
-        if state.photoOnly { return EdgeInsets() }
+        let insets = state.photoOnly ? EdgeInsets() : insets
         guard state.tab == .crop else { return insets }
         let room = 24.0
         return EdgeInsets(top: insets.top + room, leading: insets.leading + room, bottom: insets.bottom + room, trailing: insets.trailing + room)

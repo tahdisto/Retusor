@@ -111,7 +111,7 @@ final class CanvasView: NSView, CALayerDelegate {
 
     /// Asks the screen for as much brightness above white as the photo has, and tells the engine how much there is.
     func followHeadroom() {
-        let isHDR = model.isHDR && window != nil
+        let isHDR = model.isShownInHDR && window != nil
         metal.preferredDynamicRange = isHDR ? .high : .standard
         metal.contentsHeadroom = isHDR ? min(Self.mostHeadroom, max(2, Double(model.photo?.source.headroom ?? 1))) : 1
         if isHDR, headroomWatch == nil {

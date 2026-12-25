@@ -25,7 +25,7 @@ struct ImageDecoder {
         let whole = picture
         if isHDR { picture = whole.applyingFilter("CIToneMapHeadroom", parameters: ["inputTargetHeadroom": 1.0]) }
         let color: MTLTexture
-        var gain: MTLTexture?, headroom: Float = 1
+        var map: GainMap?, headroom: Float = 1
         if hasMap || isHDR, let maker = canvas.gainMaps {
             // Phones save the map at half the photo's size or less.
             let half = PixelSize(width: max(1, size.width / 2), height: max(1, size.height / 2)), plain = picture
@@ -38,7 +38,7 @@ struct ImageDecoder {
             }])
             color = drawn[0][0]
             if let bright = drawn[1].first {
-                gain = try maker.gain(hdr: bright, sdr: drawn[0][1])
+                map = try maker.gain(hdr: bright, sdr: drawn[0][1])
                 headroom = brightness.withLock { $0 }
             }
         } else {
@@ -46,7 +46,7 @@ struct ImageDecoder {
         }
         // Many files have the channel with nothing in it.
         let hasAlpha = try properties[kCGImagePropertyHasAlpha] as? Bool ?? false && SourceImage.extremes(color).least.w < 1
-        let image = try SourceImage(color: color, gain: gain, headroom: headroom, encoding: .display, hasAlpha: hasAlpha)
+        let image = try SourceImage(color: color, gain: map?.gain, colorGain: map?.color, headroom: headroom, encoding: .display, hasAlpha: hasAlpha)
         return DecodedPhoto(source: image, format: format, metadata: PhotoMetadata(properties, pixelSize: size))
     }
 

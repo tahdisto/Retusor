@@ -92,4 +92,18 @@ import Testing
         #expect(histogram.clippedHighlights == 0 && ordinary.clippedHighlights == 1)
         #expect(try await renderer.histogram(frame(photo(1), peak: 4)).clippedHighlights == 0.5)
     }
+
+    /// Its map says how much brighter lights are, not how to bring back what was clipped: nothing was.
+    @Test func aProRAWsMapIsForHDROnly() async throws {
+        let size = PixelSize(width: 32, height: 16)
+        let plain = TestImages.source(size, encoding: .sceneApple) { x, _ in TestImages.gray(Float(x) / 32) }
+        let mapped = TestImages.source(size, encoding: .sceneApple, headroom: 2, gain: { x, _ in Float(x) / 32 }) { x, _ in TestImages.gray(Float(x) / 32) }
+        for (exposure, highlights) in [(-1.0, 0.0), (0, -60), (1, 20)] {
+            var settings = EditSettings()
+            settings.light.exposure = exposure
+            settings.light.highlights = highlights
+            let one = try await frame(plain, settings, peak: 1).read(), other = try await frame(mapped, settings, peak: 1).read()
+            #expect(one.difference(from: other) < 0.002, "\(exposure), \(highlights)")
+        }
+    }
 }

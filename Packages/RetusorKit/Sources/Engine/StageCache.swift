@@ -5,6 +5,8 @@ struct StageImage {
     let color: PooledTexture
     /// What each pixel's surroundings are like, on the same grid. Nil once no stage needs it.
     var surroundings: PooledTexture?
+    /// The stops HDR adds to red, green and blue, where they differ.
+    var colorGain: PooledTexture?
     let grid: GridRect
 }
 

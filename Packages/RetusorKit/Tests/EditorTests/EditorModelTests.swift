@@ -692,4 +692,39 @@ import UniformTypeIdentifiers
         await model.settle()
         #expect(model.histogram?.luminance == edited.luminance)
     }
+
+    /// Back with its disk, the photo takes what it couldn't before.
+    @Test func whatFailedIsTriedAgainOnceItIsAskedForAgain() async throws {
+        let url = folder.appending(path: "a.dng"), away = folder.appending(path: "away.dng")
+        try FixtureFiles.bayerDNG(at: url)
+        await model.open(url, as: .file(url))
+        try FileManager.default.moveItem(at: url, to: away)
+        model.change { $0.optics.lensProfile = false }
+        await model.settle()
+        #expect(model.notice != nil)
+        try FileManager.default.moveItem(at: away, to: url)
+        model.change { $0.optics.lensProfile = true }
+        await model.settle()
+        let before = try #require(model.photo?.source.id)
+        model.change { $0.optics.lensProfile = false }
+        await model.settle()
+        #expect(model.photo?.source.id != before)
+    }
+
+    /// The eye of Light hides its HDR switch too.
+    @Test func whatIsShownDecidesOnHDR() async throws {
+        let url = folder.appending(path: "hdr.heic")
+        try FixtureFiles.gainMapPhoto(at: url, type: .heic)
+        model.displayPeak = 4
+        await model.open(url, as: .file(url))
+        model.setHDR(false)
+        #expect(!model.isHDR && !model.isShownInHDR)
+        model.hiddenSections = [.light]
+        #expect(!model.isHDR && model.isShownInHDR)
+        await model.settle()
+        #expect(model.frame?.peak == 4)
+        model.hiddenSections = []
+        model.showsOriginal = true
+        #expect(model.isShownInHDR)
+    }
 }

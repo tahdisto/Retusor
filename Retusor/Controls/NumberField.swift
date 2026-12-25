@@ -79,7 +79,14 @@ private final class FieldKeys {
 
     func listen() {
         guard monitor == nil else { return }
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown]) { [weak self] event in
+            if event.type == .leftMouseDown {
+                // A click anywhere else ends the typing before it does what it's for.
+                if let window = event.window, let text = window.firstResponder as? NSTextView, !text.visibleRect.contains(text.convert(event.locationInWindow, from: nil)) {
+                    window.makeFirstResponder(nil)
+                }
+                return event
+            }
             // Only while a field really is being edited, not one left behind when its section was closed.
             guard let self, NSApp.keyWindow?.firstResponder is NSTextView else { return event }
             let amount = event.modifierFlags.contains(.shift) ? 10.0 : 1

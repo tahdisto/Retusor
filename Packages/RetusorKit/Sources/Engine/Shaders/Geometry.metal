@@ -15,6 +15,7 @@ struct GeometryUniforms {
     /// Clears what lies outside the photo instead of repeating its edge.
     uint clearsOutside;
     uint hasGain;
+    uint hasColorGain;
     /// How much larger the lens drew red and blue.
     float2 aberration;
 };
@@ -77,8 +78,9 @@ static float4 shrunk(texture2d<float> source, float2 point, float level) {
             float4 value = source.read(uint2(clamp(first + int2(x, y), int2(0), size - 1)), halving);
             sum += value * weight;
             total += weight;
-            // Only those in the middle say how bright it may be, so a lamp gets no dark ring.
-            if (across[x] > 0 && down[y] > 0) {
+            // Only those in the middle say how bright it may be, so a lamp gets no dark ring. Not the ones at the very end of
+            // it, which rounding could put on either side.
+            if (across[x] > 0.03 && down[y] > 0.03) {
                 low = min(low, value);
                 high = max(high, value);
             }
@@ -103,7 +105,8 @@ static float4 sampleSource(texture2d<float> source, float2 point, float level, c
 
 kernel void geometry_color(texture2d<float> source [[texture(0)]], texture2d<float> local [[texture(1)]],
                            texture2d<float> gain [[texture(2)]], texture2d<float, access::write> target [[texture(3)]],
-                           texture2d<float, access::write> surroundings [[texture(4)]],
+                           texture2d<float, access::write> surroundings [[texture(4)]], texture2d<float> colorGain [[texture(5)]],
+                           texture2d<float, access::write> gains [[texture(6)]],
                            constant GeometryUniforms &u [[buffer(0)]], uint2 position [[thread_position_in_grid]]) {
     float2 pixel = float2(int2(position) + u.origin) + 0.5;
     float2 point = sourcePoint(pixel, u);
@@ -133,5 +136,6 @@ kernel void geometry_color(texture2d<float> source [[texture(0)]], texture2d<flo
     float light = stops(brightness(max(color.rgb, 0.0)));
     float base = line.x * light + line.y;
     float added = u.hasGain ? gain.sample(smooth, place, metal::level(max(0.0, level + log2(gain.get_width() / u.sourceSize.x)))).r : 0;
+    if (u.hasColorGain) { gains.write(colorGain.sample(smooth, place, metal::level(max(0.0, level + log2(colorGain.get_width() / u.sourceSize.x)))), position); }
     surroundings.write(float4(base, added, max(0.0, line.z * light + line.w), light - base), position);
 }

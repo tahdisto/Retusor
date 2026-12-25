@@ -19,6 +19,7 @@ struct ToneUniforms {
     float vibrance;
     float saturation;
     uint mixes;
+    uint hasColorGain;
 };
 
 struct EffectsUniforms {
@@ -99,10 +100,10 @@ static float3 recolored(float3 color, constant ToneUniforms &u, constant float4 
 static float held(float x, float most) { return x / (1 + abs(x) / most); }
 
 /// White balance, exposure, the tone sliders, the mixer, dehaze and clarity.
-static float3 toned(float3 color, Surroundings surroundings, constant ToneUniforms &t, constant EffectsUniforms &u, constant float4 *mixer) {
+static float3 toned(float3 color, Surroundings surroundings, float3 gain, constant ToneUniforms &t, constant EffectsUniforms &u, constant float4 *mixer) {
     color = max(color, 0.0);
     float before = stops(brightness(color));
-    color = max(t.whiteBalance * color * exp2(t.gainWeight * surroundings.gain), 0.0) * exp2(t.exposure);
+    color = max(t.whiteBalance * color * exp2(t.gainWeight * gain), 0.0) * exp2(t.exposure);
     float p = stops(brightness(color)), change = toneMoved(p, surroundings.base + p - before, t) - p;
     color *= exp2(change);
     if (t.mixes || t.vibrance != 0 || t.saturation != 0) { color = max(recolored(color, t, mixer), 0.0); }
@@ -183,11 +184,13 @@ static float3 developed(float3 color, constant DevelopUniforms &u, constant floa
 
 /// All of it, when no pixel needs its neighbors.
 kernel void look(texture2d<float, access::read> source [[texture(0)]], texture2d<float, access::read> around [[texture(1)]],
-                 texture2d<float, access::write> target [[texture(2)]], constant ToneUniforms &t [[buffer(0)]], constant float4 *mixer [[buffer(1)]],
+                 texture2d<float, access::write> target [[texture(2)]], texture2d<float, access::read> gains [[texture(4)]], constant ToneUniforms &t [[buffer(0)]], constant float4 *mixer [[buffer(1)]],
                  constant EffectsUniforms &u [[buffer(2)]], constant DevelopUniforms &v [[buffer(3)]], constant float *apple [[buffer(4)]],
                  uint2 position [[thread_position_in_grid]]) {
     float4 pixel = source.read(position);
-    float3 color = toned(pixel.rgb, Surroundings(around.read(position)), t, u, mixer);
+    Surroundings surroundings(around.read(position));
+    float3 gain = t.hasColorGain ? gains.read(position).rgb : float3(surroundings.gain);
+    float3 color = toned(pixel.rgb, surroundings, gain, t, u, mixer);
     color *= exp2(vignette(stops(brightness(color)), position, u));
     target.write(float4(developed(color, v, apple), pixel.a), position);
 }
@@ -195,10 +198,12 @@ kernel void look(texture2d<float, access::read> source [[texture(0)]], texture2d
 /// What comes before the blurs, and the brightness they're made of.
 kernel void look_before(texture2d<float, access::read> source [[texture(0)]], texture2d<float, access::read> around [[texture(1)]],
                         texture2d<float, access::write> target [[texture(2)]], texture2d<float, access::write> light [[texture(3)]],
-                        constant ToneUniforms &t [[buffer(0)]], constant float4 *mixer [[buffer(1)]], constant EffectsUniforms &u [[buffer(2)]],
+                        texture2d<float, access::read> gains [[texture(4)]], constant ToneUniforms &t [[buffer(0)]], constant float4 *mixer [[buffer(1)]], constant EffectsUniforms &u [[buffer(2)]],
                         uint2 position [[thread_position_in_grid]]) {
     float4 pixel = source.read(position);
-    float3 color = toned(pixel.rgb, Surroundings(around.read(position)), t, u, mixer);
+    Surroundings surroundings(around.read(position));
+    float3 gain = t.hasColorGain ? gains.read(position).rgb : float3(surroundings.gain);
+    float3 color = toned(pixel.rgb, surroundings, gain, t, u, mixer);
     target.write(float4(color, pixel.a), position);
     light.write(float4(stops(brightness(color))), position);
 }

@@ -29,7 +29,7 @@ private struct FileItems: View {
         Divider()
         Button("Export…", systemImage: "square.and.arrow.up") { state.exports = true }
             .keyboardShortcut("e", modifiers: [.command, .shift])
-            .disabled(model.phase != .ready || state.exports)
+            .disabled(model.phase != .ready || state.hasSheet)
     }
 }
 
@@ -39,13 +39,13 @@ private struct EditItems: View {
 
     var body: some View {
         // Never disabled: they also undo typing, which the model knows nothing about.
-        Button("Undo", systemImage: "arrow.uturn.backward") { if !typing(#selector(UndoManager.undo)), !state.exports { model.undo() } }
+        Button("Undo", systemImage: "arrow.uturn.backward") { if !typing(#selector(UndoManager.undo)), !state.hasSheet { model.undo() } }
             .keyboardShortcut("z")
-        Button("Redo", systemImage: "arrow.uturn.forward") { if !typing(#selector(UndoManager.redo)), !state.exports { model.redo() } }
+        Button("Redo", systemImage: "arrow.uturn.forward") { if !typing(#selector(UndoManager.redo)), !state.hasSheet { model.redo() } }
             .keyboardShortcut("z", modifiers: [.command, .shift])
         Divider()
         Button("Reset All Edits", systemImage: "arrow.counterclockwise") { model.resetAll() }
-            .disabled(!model.canReset || state.exports)
+            .disabled(!model.canReset || state.hasSheet)
     }
 
     /// While a number is being typed, undo is about the typing.
@@ -80,7 +80,7 @@ private struct ImageItems: View {
             Button("Flip Horizontally", systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right") { state.crop.flip(horizontally: true) }
             Button("Flip Vertically", systemImage: "arrow.up.and.down.righttriangle.up.righttriangle.down") { state.crop.flip(horizontally: false) }
         }
-        .disabled(model.phase != .ready || model.isReadOnly || state.exports)
+        .disabled(model.phase != .ready || model.isReadOnly || state.hasSheet)
     }
 }
 
@@ -105,7 +105,7 @@ private struct ViewItems: View {
             Toggle("Photo Only", systemImage: "photo", isOn: $state.photoOnly)
                 .keyboardShortcut("f", modifiers: [])
         }
-        .disabled(model.phase != .ready || state.exports)
+        .disabled(model.phase != .ready || state.hasSheet)
         Button(state.showsPanel ? "Hide Panel" : "Show Panel", systemImage: "sidebar.right") { state.showsPanel.toggle() }
             .keyboardShortcut("i", modifiers: [.command, .option])
             .disabled(model.phase != .ready || state.photoOnly)

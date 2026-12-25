@@ -348,4 +348,47 @@ import simd
             }
         }
     }
+
+    // MARK: What the screen shows
+
+    private func seen(_ source: SourceImage, _ settings: EditSettings, scale: Double = 1, peak: Double = 8) async throws -> PixelBuffer {
+        var request = RenderRequest(settings: settings, region: CGRect(origin: .zero, size: Self.renderer.outputSize(settings, source: source).cgSize), scale: scale)
+        request.peak = peak
+        return try await Self.renderer.render(request, source: source).read()
+    }
+
+    /// The ordinary picture has rolled such light off to a paler color, so one number a pixel can't bring it back.
+    @Test(arguments: [ExportOptions.Format.heic, .jpeg]) func coloredLightKeepsItsColorInHDR(format: ExportOptions.Format) async throws {
+        let sunset = TestImages.source(PixelSize(width: 256, height: 128), headroom: 4, gain: { x, _ in x > 128 ? 1.5 : 0 }) { x, _ in x > 128 ? SIMD4(0.9, 0.5, 0.15, 1) : SIMD4(0.2, 0.25, 0.3, 1) }
+        let photo = DecodedPhoto(source: sunset, format: .heic, metadata: PhotoMetadata([:], pixelSize: sunset.size)), url = folder.appending(path: "sunset.\(format.fileExtension)")
+        var settings = EditSettings()
+        settings.light.exposure = 1.3
+        try await exporter.export(photo, settings: settings, options: ExportOptions(format: format, quality: 1), to: url)
+        let here = try await seen(sunset, settings)[200, 64], there = try await seen(decoder.decode(url).source, EditSettings())[200, 64]
+        #expect(here.x > 2 && zip([here.x, here.y, here.z], [there.x, there.y, there.z]).allSatisfy { abs(log2($0 / $1)) < 0.12 }, "\(here) and \(there)")
+    }
+
+    /// A lamp on a dark wall got a dark line around it.
+    @Test func aSmallerFileLooksLikeThePreview() async throws {
+        let lamp = TestImages.source(PixelSize(width: 1200, height: 800)) { x, y in TestImages.gray((400..<800).contains(x) && (300..<500).contains(y) ? 1 : 0.1) }
+        let photo = DecodedPhoto(source: lamp, format: .png, metadata: PhotoMetadata([:], pixelSize: lamp.size)), url = folder.appending(path: "small.tiff")
+        try await exporter.export(photo, settings: EditSettings(), options: ExportOptions(format: .tiff, longSide: 1000), to: url)
+        let file = try await decoder.decode(url).source, preview = try await seen(lamp, EditSettings(), scale: 1000.0 / 1200, peak: 1)
+        #expect(file.size == PixelSize(width: 1000, height: 667) && preview.size == file.size)
+        let difference = (300..<700).map { abs(file.pixel($0, 333).y - preview[$0, 333].y) }.max()!, darkest = (300..<700).map { file.pixel($0, 333).y }.min()!
+        #expect(difference < 0.01 && darkest > 0.095, "\(difference), \(darkest)")
+    }
+
+    @Test func hdrFilesKeepThePrintResolutionToo() async throws {
+        let original = try await hdrPhoto()
+        let photo = DecodedPhoto(source: original.source, format: .heic, metadata: PhotoMetadata([kCGImagePropertyDPIWidth: 300, kCGImagePropertyDPIHeight: 300], pixelSize: original.source.size))
+        for format in [ExportOptions.Format.heic, .jpeg] {
+            let url = folder.appending(path: "print.\(format.fileExtension)")
+            try await exporter.export(photo, settings: EditSettings(), options: ExportOptions(format: format), to: url)
+            #expect((try properties(url)[kCGImagePropertyDPIWidth] as? Double)
+                .map { abs($0 - 300) < 1 } == true, "\(format)")
+            #expect(try gainMap(url))
+            #expect(try await !decoder.decode(url).isCutShort)
+        }
+    }
 }

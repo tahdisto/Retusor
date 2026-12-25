@@ -146,7 +146,7 @@ public actor Renderer {
             finish.finish()
         }
         commands.commit()
-        let textures = images.flatMap { [$0.color, $0.surroundings] }
+        let textures = images.flatMap { [$0.color, $0.surroundings, $0.colorGain] }
         return Task {
             for await error in done { if let error { throw EngineError.failed(error) } }
             withExtendedLifetime(textures) {}

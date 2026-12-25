@@ -34,10 +34,8 @@ struct GradingSection: View {
                     Text("\(title) Saturation")
                 }
             }
-            Text("H \(Int(wheel.hue.rounded()))°  S \(Int(wheel.saturation.rounded()))  L \(Int(wheel.luminance.rounded()))")
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-                .help("Hue, saturation and luminance")
+            Text("H \(Int(wheel.hue.rounded()))°  S \(Int(wheel.saturation.rounded()))")
+                .help("Hue and saturation")
                 .font(.caption2.monospacedDigit())
                 .foregroundStyle(.secondary)
             SliderTrackView(fraction: SliderScale.linear.fraction(of: wheel.luminance, in: luminance.range), colors: [.black, .white], onBegin: model.beginDrag,
@@ -47,6 +45,10 @@ struct GradingSection: View {
                 .accessibilityLabel("\(title) Luminance")
                 .accessibilityValue(Text(wheel.luminance, format: .number.precision(.fractionLength(0))))
                 .accessibilityAdjustableAction { direction in model.change { $0[keyPath: luminance.path] += direction == .increment ? 5 : -5 } }
+            Text("L \(Int(wheel.luminance.rounded()))")
+                .help("Luminance")
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(.secondary)
         }
     }
 }

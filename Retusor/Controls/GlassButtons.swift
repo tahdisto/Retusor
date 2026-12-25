@@ -5,7 +5,7 @@ struct IconLabelStyle: LabelStyle {
     @Environment(\.controlSize) private var size
 
     func makeBody(configuration: Configuration) -> some View {
-        let isSmall = size == .small || size == .mini, box = isSmall ? 12.0 : 16.0
+        let isSmall = size == .small || size == .mini, box = isSmall ? 14.0 : 16.0
         // The system's own style under it keeps the title for VoiceOver.
         Label { configuration.title } icon: { configuration.icon }
             .labelStyle(.iconOnly)

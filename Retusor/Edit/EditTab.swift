@@ -27,9 +27,11 @@ struct EditTab: View {
     @ViewBuilder private func controls(_ section: EditSection) -> some View {
         switch section {
         case .light:
-            SwitchRow(title: "HDR", help: "Lets bright light shine brighter than white, where the screen can. HEIC and JPEG files keep it.",
-                      isOn: Binding(get: { model.isHDR }, set: { model.setHDR($0) }))
-            SettingSliders([\.light.exposure, \.light.contrast, \.light.highlights, \.light.shadows, \.light.whites, \.light.blacks], model: model)
+            VStack(spacing: 4) {
+                SwitchRow(title: "HDR", help: "Lets bright light shine brighter than white, where the screen can. HEIC and JPEG files keep it.",
+                          isOn: Binding(get: { model.isHDR }, set: { model.setHDR($0) }))
+                SettingSliders([\.light.exposure, \.light.contrast, \.light.highlights, \.light.shadows, \.light.whites, \.light.blacks], model: model)
+            }
         case .color: ColorSection(state: state, model: model)
         case .curve: CurveEditor(model: model)
         case .mixer: MixerSection(model: model)

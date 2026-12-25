@@ -31,10 +31,11 @@ public actor PhotoExporter {
                        replacing: Bool = false, progress: @Sendable (Double) -> Void = { _ in }) async throws {
         guard replacing || !exists(url) else { throw ExportError.exists }
         let isHDR = photo.source.isHDR(settings) && options.format.keepsHDR, share = isHDR ? 0.4 : 0.8
-        let picture = try finished(await render(photo.source, settings, peak: 1) { progress($0 * share) }, options)
-        let bright = isHDR ? try finished(await render(photo.source, settings, peak: Self.peak) { progress(share + $0 * share) }, options) : nil
+        let size = options.size(of: renderer.outputSize(settings, source: photo.source))
+        let picture = try finished(await render(photo.source, settings, size: size, peak: 1) { progress($0 * share) }, options)
+        let bright = isHDR ? try finished(await render(photo.source, settings, size: size, peak: Self.peak) { progress(share + $0 * share) }, options) : nil
         try Task.checkCancellation()
-        let size = PixelSize(width: Int(picture.extent.width), height: Int(picture.extent.height)), metadata = Self.metadata(photo.metadata, options, size)
+        let metadata = Self.metadata(photo.metadata, options, size)
         try write(to: url, replacing: replacing) { draft in
             if let bright {
                 try writeHDR(picture.settingProperties(metadata), bright: bright, options, to: draft)
@@ -47,9 +48,10 @@ public actor PhotoExporter {
         progress(1)
     }
 
-    /// The whole picture in linear Rec.2020, alpha not multiplied in.
-    private func render(_ source: SourceImage, _ settings: EditSettings, peak: Double, progress: (Double) -> Void) async throws -> MTLTexture {
-        let size = renderer.outputSize(settings, source: source)
+    /// The whole picture in linear Rec.2020, alpha not multiplied in. A smaller one is drawn small by the engine, as on
+    /// screen, rather than made small afterwards.
+    private func render(_ source: SourceImage, _ settings: EditSettings, size: PixelSize, peak: Double, progress: (Double) -> Void) async throws -> MTLTexture {
+        let scale = min(1, Double(size.longSide) / Double(renderer.outputSize(settings, source: source).longSide))
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: size.width, height: size.height, mipmapped: false)
         descriptor.usage = [.shaderRead]
         descriptor.storageMode = .private
@@ -59,7 +61,8 @@ public actor PhotoExporter {
             try Task.checkCancellation()
             let x = index % columns * Self.tile, y = index / columns * Self.tile
             let width = min(Self.tile, size.width - x), height = min(Self.tile, size.height - y)
-            var request = RenderRequest(settings: settings, region: CGRect(x: x, y: y, width: width, height: height), scale: 1)
+            let region = CGRect(x: Double(x) / scale, y: Double(y) / scale, width: Double(width) / scale, height: Double(height) / scale)
+            var request = RenderRequest(settings: settings, region: region, scale: scale)
             request.caching = .none
             request.peak = peak
             let frame = try await renderer.render(request, source: source)
@@ -76,19 +79,11 @@ public actor PhotoExporter {
         return picture
     }
 
-    /// At its final size, on white where the format has no transparency.
+    /// On white where the format has no transparency.
     private func finished(_ picture: MTLTexture, _ options: ExportOptions) throws -> CIImage {
-        let full = CGRect(x: 0, y: 0, width: picture.width, height: picture.height)
-        let bounds = CGRect(origin: .zero, size: options.size(of: PixelSize(width: picture.width, height: picture.height)).cgSize)
         // Metal counts rows from the top, Core Image from the bottom.
-        guard var image = CIImage(mtlTexture: picture, options: [.colorSpace: Self.linear])?.oriented(.downMirrored).premultiplyingAlpha() else { throw EngineError.allocation }
-        if bounds != full {
-            // Past the edges the picture goes on, or they'd fade out.
-            image = image.clampedToExtent().applyingFilter("CILanczosScaleTransform", parameters: [
-                kCIInputScaleKey: bounds.height / full.height, kCIInputAspectRatioKey: (bounds.width / full.width) / (bounds.height / full.height),
-            ]).cropped(to: bounds)
-        }
-        return options.format.keepsTransparency ? image : image.composited(over: CIImage(color: .white).cropped(to: bounds))
+        guard let image = CIImage(mtlTexture: picture, options: [.colorSpace: Self.linear])?.oriented(.downMirrored).premultiplyingAlpha() else { throw EngineError.allocation }
+        return options.format.keepsTransparency ? image : image.composited(over: CIImage(color: .white).cropped(to: image.extent))
     }
 
     /// In the file's color space and depth.
@@ -124,6 +119,10 @@ public actor PhotoExporter {
         result[kCGImagePropertyExifDictionary] = exif
         var tiff = result[kCGImagePropertyTIFFDictionary] as? [CFString: Any] ?? [:]
         tiff[kCGImagePropertyTIFFOrientation] = 1
+        if let across = metadata.properties[kCGImagePropertyDPIWidth], let down = metadata.properties[kCGImagePropertyDPIHeight] {
+            // Core Image looks for them only here. 2 is for inches.
+            (tiff[kCGImagePropertyTIFFXResolution], tiff[kCGImagePropertyTIFFYResolution], tiff[kCGImagePropertyTIFFResolutionUnit]) = (across, down, 2)
+        }
         for key in [kCGImagePropertyTIFFCompression, kCGImagePropertyTIFFPhotometricInterpretation, kCGImagePropertyTIFFTileWidth, kCGImagePropertyTIFFTileLength] { tiff[key] = nil }
         result[kCGImagePropertyTIFFDictionary] = tiff
 
@@ -186,7 +185,8 @@ public actor PhotoExporter {
     /// The ordinary picture, and a map of how much brighter each part of it is in HDR. An app that knows nothing of the
     /// map shows the picture.
     private func writeHDR(_ image: CIImage, bright: CIImage, _ options: ExportOptions, to url: URL) throws {
-        let settings: [CIImageRepresentationOption: Any] = [.hdrImage: bright, CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): min(1, max(0, options.quality))]
+        // A map for each channel: the ordinary picture has paled bright colors, and one for all couldn't bring them back.
+        let settings: [CIImageRepresentationOption: Any] = [.hdrImage: bright, .hdrGainMapAsRGB: true, CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): min(1, max(0, options.quality))]
         let data = options.format == .heic ? try context.heif10Representation(of: image, colorSpace: options.profile.space, options: settings)
             : context.jpegRepresentation(of: image, colorSpace: options.profile.space, options: settings)
         guard let data else { throw CocoaError(.fileWriteUnknown) }

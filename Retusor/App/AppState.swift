@@ -41,6 +41,8 @@ enum PanelTab: String, CaseIterable, Identifiable {
     @ObservationIgnored private var request = 0
     /// The space bar is down: a drag moves the photo, whatever tool is active.
     var isHandHeld = false
+    /// Something is asked over the window, which waits for it.
+    var hasSheet: Bool { exports || picksFromPhotos }
     var exports = false { didSet { if exports, !oldValue { finishTyping() } } }
     /// As they were for the last file, also after the app was closed.
     var exportOptions = AppState.savedExportOptions {

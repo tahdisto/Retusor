@@ -1,5 +1,13 @@
+import Edits
 import Metal
 import MetalPerformanceShaders
+
+/// How many stops an HDR version adds to an ordinary one, by its brightest channel.
+public struct GainMap {
+    public let gain: MTLTexture
+    /// Nil when it's the same for every channel, as in photos from phones.
+    public let color: MTLTexture?
+}
 
 /// Works out how many stops an HDR version adds to an ordinary one.
 public final class GainMapMaker {
@@ -7,12 +15,13 @@ public final class GainMapMaker {
 
     public init(device: MTLDevice) throws { gpu = try GPU(device: device) }
 
-    /// Both textures are the same size; so is the result, one half float a pixel with room for mipmaps.
-    public func gain(hdr: MTLTexture, sdr: MTLTexture) throws -> MTLTexture {
-        let gain = try SourceImage.makeTexture(gpu.device, .init(width: sdr.width, height: sdr.height), .r16Float)
+    /// Both textures are the same size; so is the result, in half floats with room for mipmaps.
+    public func gain(hdr: MTLTexture, sdr: MTLTexture) throws -> GainMap {
+        let size = PixelSize(width: sdr.width, height: sdr.height)
+        let gain = try SourceImage.makeTexture(gpu.device, size, .r16Float), color = try SourceImage.makeTexture(gpu.device, size, .rgba16Float)
         guard let commands = gpu.queue.makeCommandBuffer(), let encoder = commands.makeComputeCommandEncoder() else { throw EngineError.allocation }
         do {
-            try gpu.run("gain_from_hdr", on: encoder, textures: [hdr, sdr, gain], uniforms: UInt32(0), size: (sdr.width, sdr.height))
+            try gpu.run("gain_from_hdr", on: encoder, textures: [hdr, sdr, gain, color], uniforms: UInt32(0), size: (sdr.width, sdr.height))
         } catch {
             encoder.endEncoding()
             throw error
@@ -21,7 +30,8 @@ public final class GainMapMaker {
         commands.commit()
         commands.waitUntilCompleted()
         if let error = commands.error { throw EngineError.failed(error.localizedDescription) }
-        return gain
+        // How far the channels are apart is in alpha.
+        return try GainMap(gain: gain, color: SourceImage.extremes(color).most.w > 0.15 ? color : nil)
     }
 }
 

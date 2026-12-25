@@ -1,5 +1,4 @@
 import AppKit
-import Carbon.HIToolbox
 import Editor
 import SwiftUI
 
@@ -31,12 +30,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 return event
             }
             guard let window = event.window, window.isMainWindow, window.attachedSheet == nil else { return event }
-            // The menu has ⌘+, which takes Shift on many keyboards. People press the key without it.
-            if event.type == .keyDown, Int(event.keyCode) == kVK_ANSI_Equal, event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,
-               AppState.shared.model.phase == .ready {
-                AppState.shared.zoom(by: 1.5)
-                return nil
-            }
             guard !(window.firstResponder is NSText), let key = CanvasKey(event) else { return event }
             if event.isARepeat, key != .hand { return nil }
             // The space bar also presses a button that has the keyboard.

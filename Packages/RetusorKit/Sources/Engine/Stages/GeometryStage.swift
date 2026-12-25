@@ -16,6 +16,7 @@ struct GeometryStage {
         var exact: UInt32
         var clearsOutside: UInt32
         var hasGain: UInt32
+        var hasColorGain: UInt32
         var aberration: SIMD2<Float>
     }
 
@@ -50,11 +51,12 @@ struct GeometryStage {
                                 partOrigin: SIMD2(Float(part.rect.minX), Float(part.rect.minY)), partSize: SIMD2(Float(part.rect.width), Float(part.rect.height)),
                                 origin: SIMD2(Int32(grid.x), Int32(grid.y)), distortionK: plan.transform.distortionK,
                                 hasAlpha: plan.source.hasAlpha ? 1 : 0, exact: isExact ? 1 : 0, clearsOutside: plan.showsWholeFrame ? 1 : 0,
-                                hasGain: plan.source.gain == nil ? 0 : 1,
+                                hasGain: plan.source.gain == nil ? 0 : 1, hasColorGain: plan.source.colorGain == nil ? 0 : 1,
                                 aberration: SIMD2(aberration.red, aberration.blue))
         let color = try gpu.pool.texture(grid.width, grid.height), surroundings = try gpu.pool.texture(grid.width, grid.height)
-        try gpu.run("geometry_color", on: encoder, textures: [part.texture, local, plan.source.gain ?? local, color.texture, surroundings.texture],
+        let colorGain = plan.source.colorGain == nil ? nil : try gpu.pool.texture(grid.width, grid.height)
+        try gpu.run("geometry_color", on: encoder, textures: [part.texture, local, plan.source.gain ?? local, color.texture, surroundings.texture, plan.source.colorGain, colorGain?.texture],
                     uniforms: uniforms, size: (grid.width, grid.height))
-        return StageImage(color: color, surroundings: surroundings, grid: grid)
+        return StageImage(color: color, surroundings: surroundings, colorGain: colorGain, grid: grid)
     }
 }

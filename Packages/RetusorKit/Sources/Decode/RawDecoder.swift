@@ -79,6 +79,6 @@ struct RawDecoder {
         let lifted = bright.applyingFilter("CIColorMatrix", parameters: [
             "inputRVector": CIVector(x: lift, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: 0, y: lift, z: 0, w: 0), "inputBVector": CIVector(x: 0, y: 0, z: lift, w: 0),
         ])
-        return try maker.gain(hdr: canvas.draw(lifted, size: small(2)), sdr: canvas.draw(plain, size: small(2)))
+        return try maker.gain(hdr: canvas.draw(lifted, size: small(2)), sdr: canvas.draw(plain, size: small(2))).gain
     }
 }
