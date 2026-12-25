@@ -8,14 +8,17 @@ import SwiftUI
 struct SettingSlider: View {
     private let item: SliderItem
     private let model: EditorModel
+    private let range: ClosedRange<Double>
 
-    init(_ path: WritableKeyPath<EditSettings, Double>, model: EditorModel) {
+    /// `range` is for a slider that can't go as far as the setting at the moment.
+    init(_ path: WritableKeyPath<EditSettings, Double>, range: ClosedRange<Double>? = nil, model: EditorModel) {
         item = SliderList[path]
+        self.range = range ?? item.range
         self.model = model
     }
 
     var body: some View {
-        SliderRow(title: item.title, help: item.help, value: model.value(item.path), range: item.range, step: pow(10, -Double(item.decimals)),
+        SliderRow(title: item.title, help: item.help, value: model.value(item.path), range: range, step: pow(10, -Double(item.decimals)),
                   decimals: item.decimals, track: item.track, peek: item.peek, model: model,
                   set: { value in model.change { $0[keyPath: item.path] = value } },
                   reset: { model.change { $0[keyPath: item.path] = item.initial } })

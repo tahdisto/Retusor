@@ -27,8 +27,18 @@ public enum EditSection: String, CaseIterable, Identifiable, Sendable {
         case .detail: settings.detail = .init()
         case .optics: settings.optics = .init()
         case .geometry: settings.geometry = .init()
-        case .film: settings.film = .init()
-        case .halation: settings.halation = .init()
+        case .film:
+            let format = settings.film.format
+            settings.film = .init()
+            // Halation and grain go by the format as well.
+            if settings.halation.isOn || settings.grain.isOn {
+                settings.film.format = format
+            } else if settings.halation.baseThickness == format.baseThickness {
+                settings.halation.baseThickness = settings.film.format.baseThickness
+            }
+        case .halation:
+            settings.halation = .init()
+            settings.halation.baseThickness = settings.film.format.baseThickness
         case .grain: settings.grain = .init()
         }
     }

@@ -72,7 +72,7 @@ struct Emulsion {
         grain = settings.grain.adjusts ? settings.grain : nil
         guard film != nil || halation != nil || grain != nil else { return nil }
         self.film = film
-        paper = film.flatMap { catalog.paper(for: settings.film, film: $0) }
+        paper = film.flatMap { catalog.paper(settings.film.paper, for: $0) }
         self.settings = settings.film
         pixelsPerMicrometer = settings.film.format.pixelsPerMicrometer(longSide: Double(source.longSide)) * scale
     }

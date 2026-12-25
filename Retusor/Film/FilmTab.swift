@@ -68,7 +68,7 @@ private struct FilmSection: View {
                 SwitchRow(title: "Compensate in Print", help: "The print makes up for the exposure, so it's as light as usual and only the film's own response changes.",
                           isOn: Binding(get: { model.value(\.film.compensates) }, set: { value in model.change { $0.film.compensates = value } }))
                     .disabled(isOnLightTable)
-                SettingSlider(\.film.push, model: model)
+                SettingSlider(\.film.push, range: model.pushRange, model: model)
                 if let note = model.filmNote { Text(note).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
                 if model.film?.group != .bw { SettingSlider(\.film.separation, model: model) }
                 Subheading("Print")

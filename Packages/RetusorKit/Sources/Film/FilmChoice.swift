@@ -5,9 +5,7 @@ public extension FilmCatalog {
     func film(for settings: FilmSettings) -> FilmProfile? { settings.isOn ? film(settings.film) : nil }
 
     /// Nil for a slide on a light table. A paper that doesn't go with the film is passed over.
-    func paper(for settings: FilmSettings, film: FilmProfile) -> FilmProfile? {
-        papers(for: film).first { $0.id == settings.paper } ?? defaultPaper(for: film)
-    }
+    func paper(_ id: String?, for film: FilmProfile) -> FilmProfile? { papers(for: film).first { $0.id == id } ?? defaultPaper(for: film) }
 }
 
 public extension FilmFormat {

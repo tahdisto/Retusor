@@ -208,8 +208,12 @@ import Observation
             document = saved
             history = EditHistory(saved.settings)
             bringBackHistory(of: saved.settings)
-            if saved.settings.film.isOn, FilmCatalog.shared.film(for: saved.settings.film) == nil {
-                notice = "This photo is on a film this version of Retușor doesn't have, so it's shown without it. The choice is kept."
+            if saved.settings.film.isOn {
+                if FilmCatalog.shared.film(for: saved.settings.film) == nil {
+                    notice = "This photo is on a film this version of Retușor doesn't have, so it's shown without it. The choice is kept."
+                } else if let paper = saved.settings.film.paper, FilmCatalog.shared.paper(paper) == nil {
+                    notice = "This photo is printed on a paper this version of Retușor doesn't have, so the film's usual one is used. The choice is kept."
+                }
             }
         case .newerFormat:
             isReadOnly = true
@@ -238,6 +242,8 @@ import Observation
         decodedWith = options
         decodedWith.decoderVersion = document.decoder
         decodedWith.hdr = decodeOptions.hdr && options.hdr
+        // Before it was read it might have been a ProRAW. Other RAW files are the same either way.
+        if photo.format != .proRAW { decodedWith.localToneMap = decodeOptions.localToneMap }
         failedOptions = nil
         measure()
     }
@@ -422,6 +428,11 @@ import Observation
             do {
                 let reading = try await reading(options, of: url)
                 guard ticket == self.ticket else { return }
+                guard options == decodeOptions else {
+                    // Something else is wanted by now, and is either on its way or still here.
+                    if reading.format == .proRAW { otherReading = (options, reading) }
+                    return
+                }
                 if let photo, photo.format == .proRAW { otherReading = (decodedWith, photo) }
                 take(reading, decodedWith: options)
                 settingsVersion += 1

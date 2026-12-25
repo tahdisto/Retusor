@@ -109,7 +109,7 @@ private struct ViewItems: View {
         .disabled(model.phase != .ready || state.hasSheet)
         Divider()
         // ⌘1 is for 100%.
-        Picker("Tools", selection: $state.tab) {
+        Picker("Tools", selection: Binding(get: { state.tab }, set: { (state.tab, state.showsPanel) = ($0, true) })) {
             ForEach(Array(PanelTab.allCases.enumerated()), id: \.element) { index, tab in
                 Text(tab.rawValue).tag(tab).keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: [.command, .option])
             }

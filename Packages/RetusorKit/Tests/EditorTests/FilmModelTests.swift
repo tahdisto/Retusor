@@ -65,7 +65,7 @@ import UniformTypeIdentifiers
         model.choose(film: "kodak-gold-200")
         #expect(model.filmNote == nil)
         model.change { $0.film.push = 1 }
-        #expect(model.filmNote == "Nobody measured this film pushed or pulled, so its look is worked out from films that were.")
+        #expect(model.filmNote == "Nobody measured this film at this push, so its look is worked out from films that were.")
         model.choose(film: "kodak-portra-800")
         #expect(model.filmNote == nil)
     }
@@ -166,6 +166,119 @@ import UniformTypeIdentifiers
         await model.settle()
         let film = try await stops(#require(model.photo).source, model.settings), thumbnail = try await stops(source, model.settings)
         #expect(abs(film - before) < 0.6 && abs(film - thumbnail) < 0.3, "\(before) \(film) \(thumbnail)")
+    }
+
+    /// A choice taken back before the file was read for it.
+    @Test(.enabled(if: hasProRAW, "Run scripts/fetch-samples.sh first."), arguments: [0, 40, 120]) func theLastChoiceWinsWhileAProRAWIsRead(milliseconds: Int) async throws {
+        let url = folder.appending(path: "a.dng")
+        try FileManager.default.copyItem(at: Self.proRAW, to: url)
+        await model.open(url, as: .file(url))
+        await model.settle()
+        let before = try #require(model.frame).read()
+        model.choose(film: "kodak-portra-400")
+        try await Task.sleep(for: .milliseconds(milliseconds))
+        model.undo()
+        await model.settle()
+        #expect(model.photo?.source.encoding == .sceneApple)
+        #expect(try #require(model.frame).read().difference(from: before) == 0)
+        model.choose(film: "kodak-portra-400")
+        await model.settle()
+        model.showsOriginal = true
+        try await Task.sleep(for: .milliseconds(milliseconds))
+        model.showsOriginal = false
+        await model.settle()
+        #expect(model.photo?.source.encoding == .sceneNeutral)
+    }
+
+    /// Grain and halation go by the format too, and it's theirs as much as Film's.
+    @Test func hidingOrResettingFilmLeavesTheFormatToGrain() async throws {
+        _ = try await open()
+        model.setOn(.grain, true)
+        model.choose(format: .sheet)
+        await model.settle()
+        let grain = try #require(model.frame).read()
+        model.choose(film: "kodak-portra-400")
+        model.hiddenSections = [.film]
+        await model.settle()
+        #expect(try #require(model.frame).read().difference(from: grain) == 0)
+        model.hiddenSections = []
+        model.reset(.film)
+        #expect(model.settings.film.format == .sheet && !model.settings.film.isOn && model.settings.halation.baseThickness == 190)
+        #expect(!model.changedSections.contains(.halation) && !model.changedSections.contains(.film))
+        // With nothing left that goes by it, it's as at first.
+        model.reset(.grain)
+        model.choose(film: "kodak-portra-400")
+        model.reset(.film)
+        #expect(model.settings.isIdentity)
+        model.choose(format: .sheet)
+        model.change { $0.halation.isOn = true; $0.halation.baseThickness = 60 }
+        model.reset(.halation)
+        #expect(model.settings.halation.baseThickness == 190)
+    }
+
+    @Test func anUnknownPaperShowsANoticeAndIsKept() async throws {
+        let url = try await open()
+        model.change { $0.film.isOn = true; $0.film.paper = "agfa-paper" }
+        await model.flush()
+        await model.open(url, as: .file(url))
+        #expect(model.notice == "This photo is printed on a paper this version of Retușor doesn't have, so the film's usual one is used. The choice is kept.")
+        #expect(model.paper?.id == "kodak-endura-premier" && model.settings.film.paper == "agfa-paper")
+    }
+
+    /// Color films can take two stops, Tri-X three.
+    @Test func colorFilmsArePushedLess() async throws {
+        _ = try await open()
+        model.choose(film: "kodak-tri-x-400")
+        #expect(model.pushRange == -1...3)
+        model.change { $0.film.push = 3 }
+        model.choose(film: "kodak-portra-800")
+        #expect(model.pushRange == -1...2 && model.settings.film.push == 2 && model.filmNote == nil)
+        model.change { $0.film.push = -1 }
+        #expect(model.filmNote != nil)
+    }
+
+    /// Whether it's a ProRAW is only known once it's open.
+    @Test func aPlainRAWOnFilmIsReadOnce() async throws {
+        let url = folder.appending(path: "a.dng")
+        try FixtureFiles.bayerDNG(at: url)
+        await model.open(url, as: .file(url))
+        model.choose(film: "kodak-portra-400")
+        await model.flush()
+        await model.open(url, as: .file(url))
+        await model.settle()
+        let source = model.photo?.source.id
+        model.change { $0.light.exposure = 0.5 }
+        await model.settle()
+        #expect(model.photo?.source.id == source && model.isOnFilm)
+    }
+
+    /// Moving a film's slider changes neither, so views that ask aren't told.
+    @Test func whetherItIsOnFilmIsObservedAlone() async throws {
+        _ = try await open()
+        model.choose(film: "kodak-portra-400")
+        nonisolated(unsafe) var told = 0
+        withObservationTracking { _ = (model.isOnFilm, model.isHDR, model.paper?.id, model.papers.count) } onChange: { told += 1 }
+        for step in 1...5 { model.change { $0.film.exposure = Double(step) / 10; $0.film.magenta = Double(step) } }
+        #expect(told == 0)
+        model.setOn(.film, false)
+        #expect(told == 1)
+    }
+
+    @Test func thumbnailsBelongToTheirPhoto() async throws {
+        _ = try await open()
+        let thumbnails = FilmThumbnails(delay: .milliseconds(1))
+        thumbnails.update(from: model)
+        await thumbnails.settle()
+        let drawn = thumbnails.drawn
+        // Away and back with nothing changed.
+        thumbnails.stop()
+        thumbnails.update(from: model)
+        await thumbnails.settle()
+        #expect(thumbnails.drawn == drawn && thumbnails["kodak-portra-400"] != nil)
+        thumbnails.stop()
+        _ = try await open("b.png")
+        thumbnails.update(from: model)
+        #expect(thumbnails["kodak-portra-400"] == nil)
     }
 
     @Test func thumbnailsFollowTheSliders() async throws {

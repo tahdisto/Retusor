@@ -16,6 +16,8 @@ import Observation
     @ObservationIgnored private(set) var drawn = 0
     @ObservationIgnored private var work: Task<Void, Never>?
     @ObservationIgnored private var shown: Shown?
+    /// The photo the pictures are of. A ProRAW is read again for film and stays the same photo.
+    @ObservationIgnored private var visit: Int?
     @ObservationIgnored private let delay: Duration
     @ObservationIgnored private let context = CIContext(options: [.cacheIntermediates: false])
 
@@ -29,12 +31,11 @@ import Observation
 
     /// To be called whenever the photo or its settings may have changed, while the films are on screen.
     public func update(from model: EditorModel) {
-        guard let source = model.photo?.source else {
-            stop()
-            images = [:]
-            shown = nil
-            return
+        if visit != model.visit {
+            work?.cancel()
+            (images, shown, visit) = ([:], nil, model.visit)
         }
+        guard let source = model.photo?.source else { return }
         var settings = model.settings
         // The film is what differs, and grain and halos are too small to see.
         (settings.halation, settings.grain) = (HalationSettings(), GrainSettings())
@@ -56,14 +57,15 @@ import Observation
                 images[film.id] = picture(frame)
                 drawn += 1
             }
+            if !Task.isCancelled { work = nil }
         }
     }
 
     /// The films are out of sight.
     public func stop() {
+        // Finished, they're good for as long as the photo stays as it is.
         guard let work, !work.isCancelled else { return }
         work.cancel()
-        // They may be half done.
         shown = nil
         self.work = nil
     }

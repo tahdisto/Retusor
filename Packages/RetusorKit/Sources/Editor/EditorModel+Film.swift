@@ -4,19 +4,23 @@ import Film
 /// Film, halation and grain, which are switched on and chosen rather than only moved.
 extension EditorModel {
     /// Whether the photo is shown on a film this version has.
-    public var isOnFilm: Bool { FilmCatalog.shared.film(for: value(\.film)) != nil }
+    public var isOnFilm: Bool { value(\.film.isOn) && film != nil }
 
     /// The chosen one, whether it's on or not.
     public var film: FilmProfile? { FilmCatalog.shared.film(value(\.film.film)) }
     /// What it can be printed on.
     public var papers: [FilmProfile] { film.map(FilmCatalog.shared.papers) ?? [] }
     /// Nil for a slide on a light table.
-    public var paper: FilmProfile? { film.flatMap { FilmCatalog.shared.paper(for: value(\.film), film: $0) } }
+    public var paper: FilmProfile? { film.flatMap { FilmCatalog.shared.paper(value(\.film.paper), for: $0) } }
+
+    /// Stops a film can be pushed or pulled. Color films don't stand as much.
+    public var pushRange: ClosedRange<Double> { Self.pushRange(film) }
+    private static func pushRange(_ film: FilmProfile?) -> ClosedRange<Double> { -1...(film?.group == .bw ? 3 : 2) }
 
     /// Something to know about how the film is worked out.
     public var filmNote: String? {
         guard let film, !film.isMeasured(push: value(\.film.push)) else { return nil }
-        return "Nobody measured this film pushed or pulled, so its look is worked out from films that were."
+        return "Nobody measured this film at this push, so its look is worked out from films that were."
     }
 
     public func choose(film id: String) {
@@ -24,6 +28,7 @@ extension EditorModel {
         change { settings in
             settings.film.isOn = true
             settings.film.film = id
+            settings.film.push = min(settings.film.push, Self.pushRange(film).upperBound)
             if !FilmCatalog.shared.papers(for: film).contains(where: { $0.id == settings.film.paper }) { settings.film.paper = nil }
         }
     }
