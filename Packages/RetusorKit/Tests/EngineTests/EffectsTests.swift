@@ -128,7 +128,7 @@ import simd
         let photo = scenery(PixelSize(width: 500, height: 300))
         let full = try await Shared.renderer.whole(photo, everything)
         var request = RenderRequest(settings: everything, region: CGRect(x: 130, y: 70, width: 100, height: 90), scale: 1)
-        request.caches = false
+        request.caching = .none
         let tile = try await Shared.renderer.render(request, source: photo).read()
         #expect(tile.difference(from: full.cropped(x: 130, y: 70, width: 100, height: 90)) <= 0.002)
     }

@@ -4,6 +4,7 @@ import Engine
 import Foundation
 import ImageIO
 import Metal
+import os
 import UniformTypeIdentifiers
 
 public enum PhotoFormat: Sendable {
@@ -114,6 +115,17 @@ final class DecodeCanvas {
         self.device = device
         context = CIContext(mtlDevice: device, options: [.workingFormat: CIFormat.RGBAh, .workingColorSpace: Self.space, .cacheIntermediates: false])
         gainMaps = try? GainMapMaker(device: device)
+    }
+
+    /// Runs each on a thread of its own and waits for all.
+    func together(_ work: [() throws -> [MTLTexture]]) throws -> [[MTLTexture]] {
+        nonisolated(unsafe) let work = work
+        let results = OSAllocatedUnfairLock(uncheckedState: [Int: Result<[MTLTexture], any Error>]())
+        DispatchQueue.concurrentPerform(iterations: work.count) { index in
+            let result = Result { try work[index]() }
+            results.withLockUnchecked { $0[index] = result }
+        }
+        return try results.withLockUnchecked { all in try work.indices.map { try all[$0]!.get() } }
     }
 
     /// `image` at `size`, its first row at the top.

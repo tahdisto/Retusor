@@ -9,7 +9,7 @@ struct CropTab: View {
     @State private var showsCustomShape = false
 
     private var tool: CropTool { state.crop }
-    private var geometry: GeometrySettings { model.settings.geometry }
+    private var geometry: GeometrySettings { model.value(\.geometry) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -113,7 +113,7 @@ struct CropButtons: View {
     var body: some View {
         HStack {
             Button("Reset") { model.reset(.geometry) }
-                .disabled(!EditSection.geometry.isChanged(in: model.settings) || model.isReadOnly)
+                .disabled(!model.changedSections.contains(.geometry) || model.isReadOnly)
                 .help("The whole photo, not turned and not cropped")
             Spacer()
             Button("Cancel") { state.cancelCrop() }.help("Leave the crop as it was (Esc)")

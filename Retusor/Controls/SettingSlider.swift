@@ -15,7 +15,7 @@ struct SettingSlider: View {
     }
 
     var body: some View {
-        SliderRow(title: item.title, help: item.help, value: model.settings[keyPath: item.path], range: item.range, step: pow(10, -Double(item.decimals)),
+        SliderRow(title: item.title, help: item.help, value: model.value(item.path), range: item.range, step: pow(10, -Double(item.decimals)),
                   decimals: item.decimals, track: item.track, peek: item.peek, model: model,
                   set: { value in model.change { $0[keyPath: item.path] = value } },
                   reset: { model.change { $0[keyPath: item.path] = item.initial } })

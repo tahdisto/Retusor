@@ -92,4 +92,38 @@ import Testing
         let after = try await renderer.whole(photo, settings), fresh = try await Renderer(device: TestGPU.device).whole(photo, settings)
         #expect(after.difference(from: fresh) < 0.001)
     }
+
+    // MARK: Work that needn't be done again
+
+    private func request(_ settings: EditSettings, _ photo: SourceImage, scale: Double) -> RenderRequest {
+        RenderRequest(settings: settings, region: CGRect(origin: .zero, size: renderer.outputSize(settings, source: photo).cgSize), scale: scale)
+    }
+
+    /// The filter's input is the same wherever perspective puts it.
+    @Test func perspectiveDoesNotCleanThePhotoAgain() async throws {
+        let photo = TestImages.source(PixelSize(width: 1600, height: 1200)) { x, y in TestImages.gray(TestImages.noise(x, y)) }
+        var settings = EditSettings()
+        settings.detail.noiseLuminance = 40
+        for vertical in [5.0, 9, 14, 20] {
+            settings.geometry.vertical = vertical
+            let frame = try await renderer.render(request(settings, photo, scale: 0.5), source: photo)
+            #expect(frame.computed.contains(.denoise) == (vertical == 5), "\(vertical)")
+        }
+    }
+
+    /// The histogram's small copy keeps its own results and leaves the screen's alone.
+    @Test func theHistogramsCopyIsCachedApart() async throws {
+        let photo = TestImages.source(PixelSize(width: 800, height: 600)) { x, y in TestImages.gray(TestImages.noise(x, y)) }
+        var settings = EditSettings()
+        settings.light.exposure = 0.5
+        settings.curve.lights = 10
+        _ = try await renderer.render(request(settings, photo, scale: 1), source: photo)
+        var small = request(settings, photo, scale: 0.25)
+        small.caching = .histogram
+        _ = try await renderer.render(small, source: photo)
+        settings.curve.lights = 20
+        small.settings = settings
+        #expect(try await renderer.render(small, source: photo).computed == [.finish])
+        #expect(try await renderer.render(request(settings, photo, scale: 1), source: photo).computed == [.finish])
+    }
 }

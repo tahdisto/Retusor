@@ -13,6 +13,15 @@ public enum Overlay: Hashable, Sendable {
     case sharpenMask
 }
 
+/// Which earlier results a render may start from, and whose place its own take.
+public enum Caching: Sendable {
+    case screen
+    /// The small copy of the whole photo that's counted when only a part is on screen.
+    case histogram
+    /// For work that shouldn't push out what the screen needs, such as export tiles.
+    case none
+}
+
 public struct RenderRequest: Sendable {
     public var settings: EditSettings
     /// Pixels of the finished full-size picture, from its top left.
@@ -24,8 +33,7 @@ public struct RenderRequest: Sendable {
     public var peak = 1.0
     /// Shows everything the crop cuts off, with clear corners. The region is in frame pixels then.
     public var showsWholeFrame = false
-    /// Off for work that shouldn't push out what the screen needs, such as export tiles.
-    public var caches = true
+    public var caching = Caching.screen
 
     public init(settings: EditSettings, region: CGRect, scale: Double, overlay: Overlay? = nil) {
         self.settings = settings

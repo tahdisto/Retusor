@@ -45,14 +45,14 @@ struct EditTab: View {
         Subheading("Vignette")
         SettingSlider(\.effects.vignetteAmount, model: model)
         SettingSliders([\.effects.vignetteMidpoint, \.effects.vignetteRoundness, \.effects.vignetteFeather, \.effects.vignetteHighlights], model: model)
-            .disabled(model.settings.effects.vignetteAmount == 0)
+            .disabled(model.value(\.effects.vignetteAmount) == 0)
     }
 
     @ViewBuilder private var detail: some View {
         Subheading("Sharpening")
         SettingSlider(\.detail.sharpenAmount, model: model)
         SettingSliders([\.detail.sharpenRadius, \.detail.sharpenMasking], model: model)
-            .disabled(!model.settings.detail.adjustsSharpening)
+            .disabled(!model.value(\.detail.adjustsSharpening))
         Subheading("Noise Reduction")
         SettingSliders([\.detail.noiseLuminance, \.detail.noiseColor], model: model)
     }
@@ -95,7 +95,7 @@ private struct SectionView<Controls: View>: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityValue(isOpen ? "Open" : "Closed")
-                if section.isChanged(in: model.settings) {
+                if model.changedSections.contains(section) {
                     Button("Reset \(section.title)", systemImage: "arrow.counterclockwise") { model.reset(section) }
                         .help("Reset \(section.title)")
                     Button(isHidden ? "Show \(section.title)" : "Hide \(section.title)", systemImage: isHidden ? "eye.slash" : "eye") {
@@ -143,7 +143,7 @@ private struct ColorSection: View {
     let model: EditorModel
 
     var body: some View {
-        let scale = WhiteBalanceScale(model.settings.color.whiteBalance, asShot: model.photo?.source.asShot)
+        let scale = WhiteBalanceScale(model.value(\.color.whiteBalance), asShot: model.photo?.source.asShot)
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text("White Balance")
@@ -185,10 +185,10 @@ private struct OpticsSection: View {
             Subheading("Defringe")
             SettingSlider(\.optics.purpleAmount, model: model)
             SettingSliders([\.optics.purpleHueLow, \.optics.purpleHueHigh], model: model)
-                .disabled(model.settings.optics.purpleAmount == 0)
+                .disabled(model.value(\.optics.purpleAmount) == 0)
             SettingSlider(\.optics.greenAmount, model: model)
             SettingSliders([\.optics.greenHueLow, \.optics.greenHueHigh], model: model)
-                .disabled(model.settings.optics.greenAmount == 0)
+                .disabled(model.value(\.optics.greenAmount) == 0)
             if model.photo?.newerDecoder != nil {
                 Button("Download Apple RAW Model") {
                     isDownloading = true
@@ -206,6 +206,6 @@ private struct OpticsSection: View {
     }
 
     private func binding(_ path: WritableKeyPath<OpticsSettings, Bool>) -> Binding<Bool> {
-        Binding(get: { model.settings.optics[keyPath: path] }, set: { value in model.change { $0.optics[keyPath: path] = value } })
+        Binding(get: { model.value(\.optics)[keyPath: path] }, set: { value in model.change { $0.optics[keyPath: path] = value } })
     }
 }

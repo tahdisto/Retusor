@@ -6,7 +6,8 @@ import Metal
 /// Draws a photo with its edits. Each stage's last result is kept, so a slider reruns only what comes after it.
 public actor Renderer {
     let gpu: GPU
-    private var cache = StageCache()
+    /// One for the screen and one for the histogram, so that neither pushes out the other's.
+    private var caches: [Caching: StageCache] = [:]
     private let denoise = DenoiseStage()
     private let geometry = GeometryStage()
     private let stages: [any RenderStage] = [ToneStage(), EffectsStage(), DevelopStage(), FinishStage()]
@@ -24,11 +25,11 @@ public actor Renderer {
     public func render(_ request: RenderRequest, source: SourceImage) async throws -> RenderedFrame {
         let start = ContinuousClock.now
         let plan = try RenderPlan(request, source: source)
-        let result = try draw(plan, caches: request.caches)
+        let result = try draw(plan, caching: request.caching)
         do {
             try await result.work.value
         } catch {
-            cache.removeAll()
+            caches.removeAll()
             locals.removeAll()
             throw error
         }
@@ -41,7 +42,7 @@ public actor Renderer {
     }
 
     /// Hands the GPU every stage that has something new to do. No other render can cut in: there's no `await` here.
-    private func draw(_ plan: RenderPlan, caches: Bool) throws -> (image: StageImage, work: Task<Void, any Error>, computed: [Stage]) {
+    private func draw(_ plan: RenderPlan, caching: Caching) throws -> (image: StageImage, work: Task<Void, any Error>, computed: [Stage]) {
         let active = stages.compactMap { stage in stage.key(plan).map { (stage: stage, key: $0) } }
         // Each stage is given the pixels around its result that it and the ones after it look at.
         var grids = [plan.grid]
@@ -60,8 +61,8 @@ public actor Renderer {
         // The last result that still holds is where the work starts.
         let photo = plan.source.id
         var found: (index: Int, entry: StageCache.Entry)?
-        for index in names.indices.reversed() where caches && found == nil {
-            if let entry = cache.entry(names[index], keys[index], photo: photo) { found = (index, entry) }
+        for index in names.indices.reversed() where found == nil {
+            if let entry = caches[caching]?.entry(names[index], keys[index], photo: photo) { found = (index, entry) }
         }
         if let found, found.index == names.count - 1 { return (found.entry.image, found.entry.work, []) }
 
@@ -95,8 +96,8 @@ public actor Renderer {
         }
         encoder.endEncoding()
         let work = submit(commands, holding: results.map(\.image))
-        if caches {
-            for result in results { cache.store(.init(key: result.key, image: result.image, work: work), result.stage, photo: photo) }
+        if caching != .none {
+            for result in results { caches[caching, default: StageCache()].store(.init(key: result.key, image: result.image, work: work), result.stage, photo: photo) }
         }
         return (results[results.count - 1].image, work, results.map(\.stage))
     }

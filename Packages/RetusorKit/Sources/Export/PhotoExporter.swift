@@ -60,7 +60,7 @@ public actor PhotoExporter {
             let x = index % columns * Self.tile, y = index / columns * Self.tile
             let width = min(Self.tile, size.width - x), height = min(Self.tile, size.height - y)
             var request = RenderRequest(settings: settings, region: CGRect(x: x, y: y, width: width, height: height), scale: 1)
-            request.caches = false
+            request.caching = .none
             request.peak = peak
             let frame = try await renderer.render(request, source: source)
             guard let commands = queue.makeCommandBuffer(), let encoder = commands.makeBlitCommandEncoder() else { throw EngineError.allocation }

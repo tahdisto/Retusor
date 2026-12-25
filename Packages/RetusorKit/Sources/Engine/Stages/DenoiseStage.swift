@@ -66,7 +66,9 @@ struct DenoiseStage {
         let reach = Double((0..<max(0, Self.levels - level)).reduce(0) { $0 + 2 << $1 } + 8)
         let left = Int(max(0, (bounds.minX - reach).rounded(.down))), top = Int(max(0, (bounds.minY - reach).rounded(.down)))
         let right = Int(min(Double(width), (bounds.maxX + reach).rounded(.up))), bottom = Int(min(Double(height), (bounds.maxY + reach).rounded(.up)))
-        let part = GridRect(x: min(left, width - 1), y: min(top, height - 1), width: max(1, right - min(left, width - 1)), height: max(1, bottom - min(top, height - 1)))
+        var part = GridRect(x: min(left, width - 1), y: min(top, height - 1), width: max(1, right - min(left, width - 1)), height: max(1, bottom - min(top, height - 1)))
+        // Most of it is nearly all of it, and all of it stays good however perspective moves the picture.
+        if 2 * part.width * part.height >= width * height { part = GridRect(x: 0, y: 0, width: width, height: height) }
         let key = Key(detail: [detail.noiseLuminance, detail.noiseColor],
                       optics: optics.defringes ? [optics.purpleAmount, optics.purpleHueLow, optics.purpleHueHigh, optics.greenAmount, optics.greenHueLow, optics.greenHueHigh] : [],
                       level: level, grid: part)

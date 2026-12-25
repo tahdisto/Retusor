@@ -17,7 +17,15 @@ final class CanvasView: NSView, CALayerDelegate {
     /// How much of each side the toolbar and the panel lie over.
     var covered = EdgeInsets() { didSet { if covered != oldValue { resized() } } }
     /// Where the crop's frame is, for the pointer's shape.
-    var cropFrame: CGRect?
+    var cropFrame: CGRect? { didSet { if cropFrame != oldValue { window?.invalidateCursorRects(for: self) } } }
+    /// Something is picked or drawn on the photo, which has a pointer of its own.
+    var tool = false { didSet { if tool != oldValue { window?.invalidateCursorRects(for: self) } } }
+    var isHDR = false {
+        didSet {
+            // Not in the middle of SwiftUI's own update: it may change what's drawn.
+            if isHDR != oldValue { Task { followHeadroom() } }
+        }
+    }
     /// Looks at how bright the screen can go, while that matters: it changes with the screen's brightness, a moment after
     /// HDR appears, and nothing tells when.
     private var headroomWatch: Timer?

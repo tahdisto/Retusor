@@ -42,10 +42,9 @@ struct PhotoCanvas: View {
         func updateNSView(_ view: CanvasView, context: Context) {
             view.covered = covered
             view.cropFrame = cropFrame
-            // Not in the middle of SwiftUI's own update: it may change what's drawn.
-            Task { view.followHeadroom() }
+            view.tool = drawsGuides || picksWhite
+            view.isHDR = isHDR
             view.needsDisplay = true
-            view.window?.invalidateCursorRects(for: view)
         }
     }
 }

@@ -60,7 +60,7 @@ private func light(_ color: SIMD4<Float>) -> Float { color.x * 0.2627 + color.y 
         let edits = settings { $0.detail.noiseLuminance = 60; $0.detail.noiseColor = 40; $0.geometry.angle = 4 }
         let full = try await Shared.renderer.whole(noisyStep, edits)
         var request = RenderRequest(settings: edits, region: CGRect(x: 150, y: 100, width: 80, height: 60), scale: 1)
-        request.caches = false
+        request.caching = .none
         let part = try await Shared.renderer.render(request, source: noisyStep)
         #expect(part.computed == [.denoise, .geometry])
         #expect(part.read().difference(from: full.cropped(x: 150, y: 100, width: 80, height: 60)) <= 0.002)

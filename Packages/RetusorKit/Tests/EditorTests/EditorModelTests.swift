@@ -5,6 +5,7 @@ import Engine
 import Export
 import Foundation
 import Library
+import Observation
 import TestSupport
 import Testing
 import UniformTypeIdentifiers
@@ -508,5 +509,55 @@ import UniformTypeIdentifiers
         model.change { $0.light.exposure = 1 }
         model.change { $0.light.exposure = -0.0 }
         #expect(model.settings.light.exposure.sign == .plus && model.settings.isIdentity)
+    }
+
+    // MARK: Speed
+
+    /// The first frame after a pause is often slow and says nothing about the rest.
+    @Test func onlySeveralSlowFramesMakeTheDragCoarse() async throws {
+        let url = try photo("a.png")
+        await model.open(url, as: .file(url))
+        await model.settle()
+        func scales(_ budgets: [Double]) async -> [Double] {
+            model.beginDrag()
+            var scales: [Double] = []
+            for (index, budget) in budgets.enumerated() {
+                model.frameBudget = budget
+                model.change { $0.light.exposure = Double(index + 1) / 10 + $0.light.exposure }
+                await model.settle()
+                scales.append(model.frame?.scale ?? 0)
+            }
+            model.endDrag()
+            await model.settle()
+            return scales
+        }
+        #expect(await scales([-1, 1000, -1, -1, 1000, 1000]) == [1, 1, 1, 1, 1, 1])
+        #expect(await scales([-1, -1, -1, -1, -1]) == [1, 1, 1, 0.5, 0.5])
+        #expect(model.frame?.scale == 1)
+    }
+
+    /// A slider's step redraws the views that show something of it, not the whole window.
+    @Test func viewsAreToldOnlyOfWhatTheyShow() async throws {
+        let url = try photo("a.png")
+        await model.open(url, as: .file(url))
+        model.change { $0.light.exposure = 0.5 }
+        await model.settle()
+        func isTold(_ read: @escaping () -> Void, by change: () -> Void) -> Bool {
+            nonisolated(unsafe) var told = false
+            withObservationTracking(read) { told = true }
+            change()
+            return told
+        }
+        let model = model
+        let step = { model.change { $0.light.exposure += 0.1 } }
+        #expect(isTold({ _ = model.value(\.light.exposure) }, by: step))
+        #expect(!isTold({ _ = model.value(\.light.contrast) }, by: step))
+        #expect(!isTold({ _ = model.value(\.curve) }, by: step) && !isTold({ _ = model.isHDR }, by: step))
+        #expect(!isTold({ _ = (model.canUndo, model.canRedo, model.pictureSize, model.changedSections, model.canReset) }, by: step))
+        #expect(isTold({ _ = model.changedSections }, by: { model.change { $0.curve.lights = 10 } }) && model.changedSections == [.light, .curve])
+        #expect(isTold({ _ = model.pictureSize }, by: { model.change { $0.geometry.quarterTurns = 1 } }) && model.pictureSize == PixelSize(width: 400, height: 600))
+        #expect(isTold({ _ = model.value(\.light) }, by: { model.undo(); model.undo(); model.undo() }) && model.canRedo)
+        model.resetAll()
+        #expect(!model.canReset && model.changedSections.isEmpty)
     }
 }

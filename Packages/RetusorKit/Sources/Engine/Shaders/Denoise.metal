@@ -31,20 +31,27 @@ kernel void denoise_pass(texture2d<float, access::read> source [[texture(0)]], t
     float4 here = source.read(position);
     float light = 0, lightWeight = 0, colorWeight = 0;
     float2 color = 0;
-    float lightScale = u.luminance > 0 ? 1 / (u.luminance * u.luminance) : 0, colorScale = u.chroma > 0 ? 1 / (u.chroma * u.chroma) : 0;
+    // Asked inside the loop too, which on Apple's GPUs makes it several times faster, also when both are on.
+    bool hasLight = u.luminance > 0, hasColor = u.chroma > 0;
+    float lightScale = hasLight ? 1 / (u.luminance * u.luminance) : 0, colorScale = hasColor ? 1 / (u.chroma * u.chroma) : 0;
     for (int y = -2; y <= 2; y++) {
         for (int x = -2; x <= 2; x++) {
             float4 there = source.read(uint2(clamp(int2(position) + int2(x, y) * u.step, int2(0), last)));
             float weight = spline[abs(x)] * spline[abs(y)], away = there.x - here.x;
-            float2 awayColor = there.yz - here.yz;
-            float w = weight * exp(-away * away * lightScale), c = weight * exp(-dot(awayColor, awayColor) * colorScale - away * away / (0.15 * 0.15));
-            light += there.x * w;
-            lightWeight += w;
-            color += there.yz * c;
-            colorWeight += c;
+            if (hasLight) {
+                float w = weight * exp(-away * away * lightScale);
+                light += there.x * w;
+                lightWeight += w;
+            }
+            if (hasColor) {
+                float2 awayColor = there.yz - here.yz;
+                float c = weight * exp(-dot(awayColor, awayColor) * colorScale - away * away / (0.15 * 0.15));
+                color += there.yz * c;
+                colorWeight += c;
+            }
         }
     }
-    target.write(float4(u.luminance > 0 ? light / lightWeight : here.x, u.chroma > 0 ? color / colorWeight : here.yz, here.a), position);
+    target.write(float4(hasLight ? light / lightWeight : here.x, hasColor ? color / colorWeight : here.yz, here.a), position);
 }
 
 static float3 opened(float3 value) {

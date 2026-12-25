@@ -9,7 +9,7 @@ struct CurveEditor: View {
     @State private var drag: CurveDrag?
     @State private var selected: Int?
 
-    private var curve: CurveSettings { model.settings.curve }
+    private var curve: CurveSettings { model.value(\.curve) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {

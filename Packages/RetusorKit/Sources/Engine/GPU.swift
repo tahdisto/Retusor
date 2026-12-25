@@ -82,8 +82,8 @@ final class TexturePool: @unchecked Sendable {
     private struct Shape: Hashable { var width, height: Int; var format: MTLPixelFormat }
     private let device: MTLDevice
     private let free = OSAllocatedUnfairLock(uncheckedState: [(shape: Shape, texture: MTLTexture)]())
-    /// Enough for two frames of every stage, after which the oldest go.
-    private static let limit = 12
+    /// Enough for two frames of every stage on screen and in the histogram's copy, after which the oldest go.
+    private static let limit = 24
 
     init(device: MTLDevice) { self.device = device }
 

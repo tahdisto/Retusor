@@ -18,7 +18,7 @@ struct GradingSection: View {
 
     private func wheel(_ title: String, _ path: WritableKeyPath<GradingSettings, GradeWheel>) -> some View {
         let group: WritableKeyPath<EditSettings, GradingSettings> = \.grading
-        let wheel = model.settings.grading[keyPath: path], luminance = SliderList[group.appending(path: path).appending(path: \.luminance)]
+        let wheel = model.value(\.grading)[keyPath: path], luminance = SliderList[group.appending(path: path).appending(path: \.luminance)]
         return VStack(spacing: 4) {
             Text(title).font(.caption)
             ColorWheel(hue: wheel.hue, saturation: wheel.saturation, onBegin: model.beginDrag, onChange: { hue, saturation in

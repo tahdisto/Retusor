@@ -44,7 +44,7 @@ private struct EditItems: View {
             .keyboardShortcut("z", modifiers: [.command, .shift])
         Divider()
         Button("Reset All Edits", systemImage: "arrow.counterclockwise") { model.resetAll() }
-            .disabled(model.phase != .ready || model.isReadOnly || model.settings.isIdentity)
+            .disabled(!model.canReset)
     }
 
     /// While a number is being typed, undo is about the typing.

@@ -52,14 +52,24 @@ import Observation
     /// Sections left out of the picture on the canvas. Files are written with them.
     public var hiddenSections: Set<EditSection> = [] { didSet { if hiddenSections != oldValue { settingsVersion += 1; refresh() } } }
 
+    /// All of them. A view that reads this is drawn again at every step of any slider: `value(_:)` is for views.
     public var settings: EditSettings { history.current }
-    public var canUndo: Bool { history.canUndo && !isReadOnly }
-    public var canRedo: Bool { history.canRedo && !isReadOnly }
+    public private(set) var canUndo = false
+    public private(set) var canRedo = false
+    /// Whether there are any edits to take back.
+    public private(set) var canReset = false
+    public private(set) var changedSections: Set<EditSection> = []
+    /// The size of what the canvas shows, in pixels.
+    public private(set) var pictureSize = PixelSize(width: 0, height: 0)
 
     /// Frames drawn since launch, for tests.
     @ObservationIgnored private(set) var renders = 0
 
-    private var history = EditHistory(EditSettings())
+    private var history = EditHistory(EditSettings()) { didSet { publish() } }
+    /// The parts of the settings that views show.
+    @ObservationIgnored private var watched: [PartialKeyPath<EditSettings>: any WatchedPart] = [:]
+    /// The same as `settings`, to be read without observing them all.
+    @ObservationIgnored private var published = EditSettings()
     @ObservationIgnored private let renderer: Renderer
     @ObservationIgnored private let decoder: PhotoDecoder
     @ObservationIgnored private let store: EditStore
@@ -92,7 +102,10 @@ import Observation
     @ObservationIgnored private var autosave: Task<Void, Never>?
     @ObservationIgnored private var saving: Task<Void, Never>?
 
-    private static let frameBudget = 16.0
+    /// In milliseconds.
+    @ObservationIgnored var frameBudget = 16.0
+    /// Frames of this drag in a row that took longer.
+    @ObservationIgnored private var slowFrames = 0
     private static let autosaveDelay = Duration.milliseconds(500)
 
     public init(renderer: Renderer, decoder: PhotoDecoder, store: EditStore, exporter: PhotoExporter, folders: FolderAccess) {
@@ -127,16 +140,18 @@ import Observation
         }
         guard ticket == self.ticket else { return }
         self.stamp = stamp
-        let preview = try? await decoder.preview(url, maxPixel: 2048)
-        guard ticket == self.ticket else { return }
-        self.preview = preview
         do {
             let edits = try await store.load(id, stamp: stamp), location = await store.location(of: id)
             guard ticket == self.ticket else { return }
             take(edits)
             saveLocation = location
-            let options = decodeOptions
-            let photo = try await decoder.decode(url, options: options)
+            // Not one after the other: there's more than one core.
+            let options = decodeOptions, decoder = decoder
+            async let decoded = decoder.decode(url, options: options)
+            let preview = try? await decoder.preview(url, maxPixel: 2048)
+            guard ticket == self.ticket else { return }
+            self.preview = preview
+            let photo = try await decoded
             guard ticket == self.ticket else { return }
             take(photo, decodedWith: options)
             if photo.isCutShort, notice == nil { notice = "This photo's file was cut short, so a part of the picture is missing. Copy the file again if you can." }
@@ -162,6 +177,8 @@ import Observation
         peek = nil
         settingsVersion += 1
         phase = .empty
+        publish()
+        measure()
     }
 
     private func take(_ edits: LoadedEdits) {
@@ -182,6 +199,7 @@ import Observation
             notice = "The saved edits belong to another photo that had this name, so this one is shown without them. They're kept as \(backup.lastPathComponent)."
         }
         settingsVersion += 1
+        publish()
     }
 
     private func take(_ photo: DecodedPhoto, decodedWith options: DecodeOptions) {
@@ -190,6 +208,7 @@ import Observation
         document.decoder = photo.decoderVersion ?? document.decoder
         decodedWith = options
         decodedWith.decoderVersion = document.decoder
+        measure()
     }
 
     /// The folder to ask the person for, so that edits can be kept beside the photo. Nil when they can be already, or
@@ -221,6 +240,31 @@ import Observation
         }
     }
 
+    // MARK: For the views
+
+    /// A part of the settings, observed on its own: a slider's step tells only the views that show something of it.
+    public func value<Value: Equatable>(_ path: KeyPath<EditSettings, Value>) -> Value {
+        if let part = watched[path] as? Watched<Value> { return part.value }
+        let part = Watched(path, in: published)
+        watched[path] = part
+        return part.value
+    }
+
+    private func publish() {
+        let settings = history.current
+        published = settings
+        for part in watched.values { part.update(from: settings) }
+        set(\.canUndo, history.canUndo && !isReadOnly)
+        set(\.canRedo, history.canRedo && !isReadOnly)
+        set(\.canReset, !settings.isIdentity && !isReadOnly)
+        set(\.changedSections, Set(EditSection.allCases.filter { $0.isChanged(in: settings) }))
+    }
+
+    /// Setting the same value again would still draw the views.
+    private func set<Value: Equatable>(_ path: ReferenceWritableKeyPath<EditorModel, Value>, _ value: Value) {
+        if self[keyPath: path] != value { self[keyPath: path] = value }
+    }
+
     // MARK: Changing
 
     public func change(_ body: (inout EditSettings) -> Void) {
@@ -238,6 +282,7 @@ import Observation
         isDragLeftOver = false
         guard phase == .ready, !isReadOnly else { return }
         isDragging = true
+        slowFrames = 0
         history.begin()
     }
 
@@ -245,6 +290,7 @@ import Observation
         isDragLeftOver = false
         guard isDragging else { return }
         isDragging = false
+        slowFrames = 0
         history.end()
         if drafts {
             drafts = false
@@ -268,7 +314,7 @@ import Observation
     }
 
     /// Whether bright light may be brighter than white.
-    public var isHDR: Bool { photo?.source.isHDR(settings) ?? false }
+    public var isHDR: Bool { photo?.source.isHDR(value(\.hdr)) ?? false }
 
     public func setHDR(_ isOn: Bool) {
         guard let source = photo?.source else { return }
@@ -346,11 +392,9 @@ import Observation
 
     // MARK: Drawing
 
-    /// The size of what the canvas shows, in pixels.
-    public var pictureSize: PixelSize {
-        guard let photo else { return PixelSize(width: 0, height: 0) }
-        let transform = transform(photo.source, shownSettings)
-        return showsWholeFrame ? transform.frame : transform.outputSize
+    private func measure() {
+        let transform = photo.map { transform($0.source, shownSettings) }
+        set(\.pictureSize, transform.map { showsWholeFrame ? $0.frame : $0.outputSize } ?? PixelSize(width: 0, height: 0))
     }
 
     /// The finished picture's, also while the whole frame is shown.
@@ -377,6 +421,7 @@ import Observation
 
     /// Draws again, once: changes that come while a frame is on its way wait and go into the next one together.
     private func refresh() {
+        measure()
         needsRender = true
         guard rendering == nil else { return }
         rendering = Task {
@@ -401,14 +446,16 @@ import Observation
             guard source.id == photo?.source.id else { return }
             self.frame = frame
             framePictureSize = picture
-            if isDragging, !isDraft, frame.milliseconds > Self.frameBudget { drafts = true }
+            // The first frame after a pause is often slow, and the rest aren't.
+            if isDragging, !isDraft { slowFrames = frame.milliseconds > frameBudget ? slowFrames + 1 : 0 }
+            if slowFrames >= 3 { drafts = true }
             guard histogramVersion != version || histogram == nil else { return }
             // Of the whole picture, whatever part is on screen, and without what's painted over it.
             var counted = frame
             if overlay != nil || showsWholeFrame || layout.region.size != picture.cgSize {
                 let size = renderer.outputSize(request.settings, source: source)
                 var small = RenderRequest(settings: request.settings, region: CGRect(origin: .zero, size: size.cgSize), scale: min(1, 1024 / Double(size.longSide)))
-                small.caches = false
+                small.caching = .histogram
                 small.peak = displayPeak
                 counted = try await renderer.render(small, source: source)
             }
@@ -522,5 +569,24 @@ import Observation
         case EngineError.allocation: "There isn't enough memory for this. Close other apps and try again."
         default: error.localizedDescription
         }
+    }
+}
+
+@MainActor private protocol WatchedPart: AnyObject {
+    func update(from settings: EditSettings)
+}
+
+@MainActor @Observable private final class Watched<Value: Equatable>: WatchedPart {
+    private(set) var value: Value
+    @ObservationIgnored private let path: KeyPath<EditSettings, Value>
+
+    init(_ path: KeyPath<EditSettings, Value>, in settings: EditSettings) {
+        self.path = path
+        value = settings[keyPath: path]
+    }
+
+    func update(from settings: EditSettings) {
+        let new = settings[keyPath: path]
+        if new != value { value = new }
     }
 }
