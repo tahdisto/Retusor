@@ -3,10 +3,10 @@ import Foundation
 
 /// Where along the track a value sits, and which value a point on the track stands for.
 public enum SliderGeometry {
-    public static let knobSize = CGSize(width: 10, height: 18)
+    public static let knobSize = CGSize(width: 20, height: 14)
     /// The track's thickness: a color track is a little thicker, so its colors read.
-    public static let plainTrack: CGFloat = 3
-    public static let colorTrack: CGFloat = 4
+    public static let plainTrack: CGFloat = 4
+    public static let colorTrack: CGFloat = 5
 
     /// The fraction whose knob is centered at `x` on a track `width` wide: the knob's center travels from half a knob
     /// in from one end to half a knob in from the other.

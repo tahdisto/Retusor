@@ -90,9 +90,9 @@ private struct SectionView<Controls: View>: View {
                     .help(isHidden ? "Show what \(section.title) does" : "Look at the photo without \(section.title). Exported files keep it.")
                 }
             }
-            .labelStyle(.iconOnly)
-            .buttonStyle(.borderless)
-            .frame(height: 22)
+            .iconButtons()
+            .controlSize(.small)
+            .frame(height: 24)
             if isOpen { controls }
         }
         .padding(.horizontal, 14)
@@ -135,10 +135,10 @@ private struct ColorSection: View {
                 Text("White Balance")
                 Spacer()
                 Button("Auto") { Task { await model.autoWhiteBalance() } }
+                    .buttonStyle(.glass)
+                    .buttonBorderShape(.capsule)
                     .help("Finds the light by what's nearly gray in the photo.")
-                Toggle("Pick Gray", systemImage: "eyedropper", isOn: $state.picksWhite)
-                    .labelStyle(.iconOnly)
-                    .toggleStyle(.button)
+                GlassToggle(title: "Pick Gray", systemImage: "eyedropper", isOn: $state.picksWhite)
                     .help("Click something in the photo that should be gray.")
             }
             .font(.callout)

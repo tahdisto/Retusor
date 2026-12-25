@@ -15,9 +15,9 @@ struct CropTab: View {
         VStack(alignment: .leading, spacing: 18) {
             group("Aspect Ratio") {
                 HStack {
-                    shapes
+                    shapes.menuStyle(.button).buttonStyle(.glass).buttonBorderShape(.capsule).fixedSize()
                     Button("Swap Sides", systemImage: "rectangle.portrait.rotate") { tool.swapSides() }
-                        .labelStyle(.iconOnly).help("Make a wide crop tall, or a tall one wide")
+                        .iconButtons().help("Make a wide crop tall, or a tall one wide")
                 }
             }
             group("Rotate and Flip") {
@@ -27,16 +27,15 @@ struct CropTab: View {
                     Button("Flip Horizontally", systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right") { tool.flip(horizontally: true) }.help("Mirror left to right")
                     Button("Flip Vertically", systemImage: "arrow.up.and.down.righttriangle.up.righttriangle.down") { tool.flip(horizontally: false) }.help("Mirror top to bottom")
                 }
-                .labelStyle(.iconOnly)
+                .iconButtons()
                 SettingSlider(\.geometry.angle, model: model)
             }
             group("Perspective") {
                 SettingSliders([\.geometry.vertical, \.geometry.horizontal], model: model)
                 HStack {
-                    Toggle("Draw Guides", systemImage: "line.diagonal", isOn: Bindable(tool).drawsGuides)
-                        .toggleStyle(.button)
+                    GlassToggle(title: "Draw Guides", systemImage: "line.diagonal", showsTitle: true, isOn: Bindable(tool).drawsGuides)
                         .help("Draw lines along things that should stand upright or lie level, and the photo is straightened by them.")
-                    if !geometry.guides.isEmpty { Button("Remove Guides") { tool.removeGuides() } }
+                    if !geometry.guides.isEmpty { Button("Remove Guides") { tool.removeGuides() }.buttonStyle(.glass).buttonBorderShape(.capsule) }
                 }
                 if tool.drawsGuides {
                     let left = GeometrySettings.maximumGuides - geometry.guides.count
@@ -120,6 +119,9 @@ struct CropButtons: View {
             Button("Cancel") { state.cancelCrop() }.help("Leave the crop as it was (Esc)")
             Button("Done") { state.tab = .edit }.buttonStyle(.glassProminent).help("Go back to editing (Return)")
         }
+        .buttonStyle(.glass)
+        .buttonBorderShape(.capsule)
+        .controlSize(.large)
         .padding(14)
     }
 }

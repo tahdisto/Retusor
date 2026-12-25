@@ -2,9 +2,8 @@ import AppKit
 import Editor
 import SwiftUI
 
-/// The app's slider: a slim track and a narrow upright knob that marks the value like a fader, rather than the
-/// system's wide glass knob, which hides a color track's colors under it. A press on the track puts the knob under the
-/// pointer and drags from there; a press on the knob drags it from where it is.
+/// The app's slider, which looks as the system's does and can have a track of colors. A press on the track puts the knob
+/// under the pointer and drags from there; a press on the knob drags it from where it is.
 struct SliderTrackView: View {
     let fraction: Double
     /// Where the bar starts, for a value that goes both ways from its default. Nil for one that starts at the end.
@@ -22,21 +21,17 @@ struct SliderTrackView: View {
     @State private var resetting = false
     @State private var lastKnobPress: Date?
 
-    /// Solid while it rests; held, it turns to Liquid Glass and grows a little, as the system's knob does, so the
-    /// track shows through it. A soft shadow, not an outline, keeps it apart from a light track.
+    /// Solid while it rests; held, it swells into a drop of Liquid Glass, as the system's knob does, and the track shows
+    /// through it.
     private var knob: some View {
-        let shape = RoundedRectangle(cornerRadius: SliderGeometry.knobSize.width / 2, style: .continuous)
-        return Group {
-            if grab != nil {
-                shape.fill(.clear).glassEffect(.clear, in: shape)
-            } else {
-                shape.fill(Color(white: 0.92))
-                    .shadow(color: .black.opacity(0.35), radius: 1, y: 0.5)
-            }
-        }
-        .frame(width: SliderGeometry.knobSize.width, height: SliderGeometry.knobSize.height)
-        .scaleEffect(grab != nil ? 1.25 : 1)
-        .animation(.easeOut(duration: 0.15), value: grab != nil)
+        let isHeld = grab != nil
+        return Capsule()
+            .fill(.white.opacity(isHeld ? 0.06 : 1))
+            .shadow(color: .black.opacity(isHeld ? 0 : 0.3), radius: 1.5, y: 0.5)
+            .frame(width: SliderGeometry.knobSize.width, height: SliderGeometry.knobSize.height)
+            .glassEffect(isHeld ? .clear.interactive() : .identity, in: .capsule)
+            .scaleEffect(isHeld ? 1.5 : 1)
+            .animation(.spring(duration: 0.28, bounce: 0.35), value: isHeld)
     }
 
     var body: some View {

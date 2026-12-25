@@ -61,8 +61,12 @@ struct ExportSheet: View {
                 .keyboardShortcut(.cancelAction)
                 Button("Export…") { write() }
                     .keyboardShortcut(.defaultAction)
+                    .buttonStyle(.glassProminent)
                     .disabled(writing != nil)
             }
+            .buttonStyle(.glass)
+            .buttonBorderShape(.capsule)
+            .controlSize(.large)
             .padding(EdgeInsets(top: 4, leading: 20, bottom: 20, trailing: 20))
         }
         .frame(width: 440)

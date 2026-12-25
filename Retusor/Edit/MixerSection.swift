@@ -24,6 +24,7 @@ struct MixerSection: View {
         Picker("Mixer", selection: $page) { ForEach(Page.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
             .pickerStyle(.segmented)
             .labelsHidden()
+            .buttonSizing(.flexible)
             .controlSize(.small)
         SettingSliders(page.paths, model: model)
     }

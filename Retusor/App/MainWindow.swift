@@ -80,12 +80,13 @@ struct MainWindow: View {
         ToolbarSpacer(.fixed, placement: .primaryAction)
         ToolbarItem(placement: .primaryAction) {
             Button("Export", systemImage: "square.and.arrow.up") { state.exports = true }
-                .buttonStyle(.glassProminent)
+                // The toolbar draws it as glass of its own size; asked for glass here, it comes out in another.
+                .buttonStyle(.borderedProminent)
                 .disabled(model.phase != .ready).help("Save the finished photo to a file (⇧⌘E)")
         }
         ToolbarSpacer(.fixed, placement: .primaryAction)
         ToolbarItem(placement: .primaryAction) {
-            Toggle("Panel", systemImage: "sidebar.right", isOn: showsPanel)
+            Button(state.showsPanel ? "Hide Panel" : "Show Panel", systemImage: "sidebar.right") { state.showsPanel.toggle() }
                 .disabled(model.phase != .ready).help("Show or hide the panel (⌥⌘I)")
         }
     }
@@ -111,6 +112,7 @@ struct SidePanel: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
+                .controlSize(.large)
                 if state.tab == .edit { HistogramView(model: model) }
             }
             .padding(EdgeInsets(top: 10, leading: 14, bottom: 10, trailing: 14))

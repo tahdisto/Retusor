@@ -16,6 +16,7 @@ struct CurveEditor: View {
             Picker("Curve", selection: $page) { ForEach(CurvePage.allCases) { Text($0.rawValue).tag($0) } }
                 .labelsHidden()
                 .pickerStyle(.segmented)
+                .buttonSizing(.flexible)
                 .controlSize(.small)
                 .onChange(of: page) { selected = nil }
             graph

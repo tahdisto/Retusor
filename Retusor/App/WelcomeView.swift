@@ -16,9 +16,11 @@ struct WelcomeView: View {
                 .frame(maxWidth: 420)
             HStack {
                 Button("Open…") { state.openPanel() }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.glassProminent)
                 Button("Open from Photos…") { state.picksFromPhotos = true }
             }
+            .buttonStyle(.glass)
+            .buttonBorderShape(.capsule)
             .controlSize(.large)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
