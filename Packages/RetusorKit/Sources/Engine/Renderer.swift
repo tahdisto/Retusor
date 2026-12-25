@@ -10,7 +10,7 @@ public actor Renderer {
     private var caches: [Caching: StageCache] = [:]
     private let denoise = DenoiseStage()
     private let geometry = GeometryStage()
-    private let stages: [any RenderStage] = [ToneStage(), EffectsStage(), DevelopStage(), FinishStage()]
+    private let stages: [any RenderStage] = [LookStage(), FinishStage()]
     /// Each photo's surroundings, made once.
     private var locals: [(photo: UUID, texture: PooledTexture)] = []
     private var aberrations: [(photo: UUID, value: ChromaticAberration)] = []
@@ -146,7 +146,7 @@ public actor Renderer {
             finish.finish()
         }
         commands.commit()
-        let textures = images.flatMap { [$0.color, $0.surroundings, $0.moved] }
+        let textures = images.flatMap { [$0.color, $0.surroundings] }
         return Task {
             for await error in done { if let error { throw EngineError.failed(error) } }
             withExtendedLifetime(textures) {}

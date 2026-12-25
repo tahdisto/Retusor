@@ -5,8 +5,6 @@ struct StageImage {
     let color: PooledTexture
     /// What each pixel's surroundings are like, on the same grid. Nil once no stage needs it.
     var surroundings: PooledTexture?
-    /// How many stops the tone sliders moved each pixel, black ones included. Only for removing haze.
-    var moved: PooledTexture?
     let grid: GridRect
 }
 

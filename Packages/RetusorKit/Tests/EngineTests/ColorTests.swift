@@ -88,7 +88,7 @@ private extension SIMD3<Float> { func map(_ change: (Float) -> Float) -> Self { 
         edits.grading.shadows.saturation = 40
         #expect(try await computed(edits) == [.finish])
         edits.light.exposure = 0.7
-        #expect(try await computed(edits) == [.tone, .develop, .finish])
+        #expect(try await computed(edits) == [.look, .finish])
         // A wheel's hue with no saturation changes nothing.
         edits.grading.midtones.hue = 200
         #expect(try await computed(edits).contains(.geometry) == false)

@@ -4,7 +4,7 @@ import Metal
 
 /// The steps from the decoded photo to the finished picture, in order.
 public enum Stage: Int, CaseIterable, Sendable {
-    case denoise, geometry, tone, effects, develop, finish
+    case denoise, geometry, look, finish
 }
 
 /// Something drawn over the picture to help with editing. Never exported.
