@@ -7,15 +7,12 @@ struct MainWindow: View {
     @Bindable var state: AppState
     let model: EditorModel
     @State private var isTargeted = false
-    /// From one photo to the next the panel stays. Before the first it waits: a photo that fails at once would leave it
-    /// open, as the system loses a change made in the middle of its animation.
-    @State private var staysOpen = false
 
-    /// The panel as it is now: hidden, whatever the person chose, while there's nothing to edit or only the photo is
-    /// shown. The system reports that as the person's choice too.
+    /// The panel as it is now. The system also reports it as closed when that was the app's doing, so what it says is taken
+    /// as the person's choice only while the panel has a place.
     private var showsPanel: Binding<Bool> {
-        let hasPlace = !state.photoOnly && (model.phase == .ready || (model.phase == .loading && staysOpen))
-        return Binding(get: { state.showsPanel && hasPlace }, set: { if hasPlace { state.showsPanel = $0 } })
+        let isShown = state.showsPanel && state.hasPanel
+        return Binding(get: { isShown }, set: { if state.hasPanel, $0 != state.showsPanel { state.showsPanel = $0 } })
     }
 
     var body: some View {
@@ -33,8 +30,11 @@ struct MainWindow: View {
                 SidePanel(state: state, model: model)
                     .inspectorColumnWidth(min: 290, ideal: 312, max: 420)
             }
+            // A change that comes while the last one is still moving is lost, and then reported as the person's.
+            .transaction(value: showsPanel.wrappedValue) { $0.disablesAnimations = true }
+            .transaction(value: state.photoOnly) { $0.disablesAnimations = true }
             .onChange(of: model.phase) { _, phase in
-                if phase != .loading { staysOpen = phase == .ready }
+                if phase != .loading { state.staysOpen = phase == .ready }
                 // There's no photo to show alone, and the toolbar is needed.
                 if case .failed = phase { state.photoOnly = false }
             }

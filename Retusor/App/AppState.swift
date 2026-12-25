@@ -36,8 +36,14 @@ enum PanelTab: String, CaseIterable, Identifiable {
     let thumbnails = FilmThumbnails()
     /// The next click on the photo picks what should be gray.
     var picksWhite = false
+    /// What the person chose. Whether there's a place for it is `hasPanel`.
     var showsPanel = true
     var photoOnly = false
+    /// From one photo to the next the panel stays. Before the first it waits: a photo that fails at once would leave it
+    /// open.
+    var staysOpen = false
+    /// Whether there's something to edit, and more than only the photo is shown.
+    var hasPanel: Bool { !photoOnly && (model.phase == .ready || (model.phase == .loading && staysOpen)) }
     var picksFromPhotos = false
     /// A photo picked from Photos is on its way, maybe from iCloud.
     private(set) var isCopying = false
