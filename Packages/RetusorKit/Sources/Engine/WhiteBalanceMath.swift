@@ -8,7 +8,7 @@ public enum WhiteBalanceMath {
     /// What a finished picture is taken to be lit by, as nothing in it says.
     static let assumed = WhitePoint(temperature: 6500, tint: 0)
     /// The ends of the relative sliders, in mireds and in the tint of a Kelvin white point.
-    private static let relativeReach = (mireds: 60.0, tint: 60.0)
+    static let relativeReach = (mireds: 60.0, tint: 60.0)
     private static let tintPerDuv = 3000.0
 
     // MARK: Black body

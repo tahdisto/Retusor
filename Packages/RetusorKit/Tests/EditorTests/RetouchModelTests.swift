@@ -280,4 +280,21 @@ func spottedPhoto(at url: URL) {
         let healed = WhiteBalanceScale(model.settings.color.whiteBalance, asShot: nil), rest = WhiteBalanceScale(ofTheRest, asShot: nil), bluish = WhiteBalanceScale(ofTheSpot, asShot: nil)
         #expect(abs(healed.temperature - rest.temperature) < 0.1 * abs(bluish.temperature - rest.temperature))
     }
+
+    @Test func copiedStrokesAreWorkedOutAnew() async throws {
+        _ = await open()
+        paint(spot)
+        await model.settle()
+        let copy = try #require(model.copy([.light, .retouch]))
+        _ = await open("b.png")
+        model.change { $0.light.contrast = 30 }
+        model.hiddenSections = [.light]
+        model.apply(copy)
+        #expect(model.settings.light.contrast == 0 && model.settings.retouch.strokes.count == 1 && model.hiddenSections.isEmpty)
+        await model.settle()
+        #expect(shown < 0.1)
+        #expect(await retoucher.counts.searched == 2)
+        model.undo()
+        #expect(model.settings.light.contrast == 30 && model.settings.retouch.strokes.isEmpty)
+    }
 }

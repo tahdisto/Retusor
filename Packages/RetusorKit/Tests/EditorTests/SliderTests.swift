@@ -97,6 +97,9 @@ import Testing
         #expect(raw.isKelvin && raw.temperature == 4800 && raw.tint == 12 && raw.temperatureRange == WhiteBalance.kelvinRange)
         #expect(raw.with(temperature: 5600) == .kelvin(temperature: 5600, tint: 12) && raw.with(tint: -5) == .kelvin(temperature: 4800, tint: -5))
         #expect(WhiteBalanceScale(.kelvin(temperature: 3000, tint: 7), asShot: WhitePoint(temperature: 4800, tint: 12)).temperature == 3000)
+        // A shift, pasted from a HEIC, is shown as the kelvins it comes to.
+        let light = WhitePoint(temperature: 5200, tint: 6), pasted = WhiteBalanceScale(WhiteBalanceMath.shift(.kelvin(temperature: 6200, tint: 10), asShot: light), asShot: light)
+        #expect(pasted.isKelvin && abs(pasted.temperature - 6200) < 1 && abs(pasted.tint - 10) < 0.1)
         let other = WhiteBalanceScale(.original, asShot: nil)
         #expect(!other.isKelvin && other.temperature == 0 && other.tint == 0 && other.temperatureRange == -100...100 && other.tintRange == -100...100)
         #expect(other.with(temperature: 20) == .relative(temperature: 20, tint: 0))

@@ -13,7 +13,8 @@ public struct WhiteBalanceScale: Equatable, Sendable {
         switch balance {
         case .kelvin(let temperature, let tint) where isKelvin: (self.temperature, self.tint) = (temperature, tint)
         case .relative(let temperature, let tint) where !isKelvin: (self.temperature, self.tint) = (temperature, tint)
-        default: (temperature, tint) = (asShot?.temperature ?? 0, asShot?.tint ?? 0)
+        // Pasted from a photo that didn't know its light.
+        default: if let asShot { let white = WhiteBalanceMath.white(balance, asShot: asShot); (temperature, tint) = (white.temperature, white.tint) } else { (temperature, tint) = (0, 0) }
         }
     }
 

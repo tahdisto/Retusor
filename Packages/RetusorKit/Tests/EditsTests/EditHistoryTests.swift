@@ -58,4 +58,20 @@ import Testing
         #expect(step5)
         #expect(history.current.light.exposure == 1)
     }
+
+    /// Settings that were reached elsewhere: a step back or forward if that leads there, and otherwise a new one.
+    @Test func goingSomewhereTakesTheShortWay() {
+        var a = EditSettings(), b = EditSettings(), c = EditSettings()
+        (a.light.exposure, b.light.exposure, c.light.exposure) = (1, 2, 3)
+        var history = EditHistory(a)
+        history.update(b)
+        history.go(to: a)
+        #expect(history.current == a && !history.canUndo && history.canRedo)
+        history.go(to: b)
+        #expect(history.current == b && history.canUndo && !history.canRedo)
+        history.go(to: c)
+        #expect(history.current == c)
+        history.undo()
+        #expect(history.current == b)
+    }
 }

@@ -537,6 +537,20 @@ import Retouch
         hiddenSections.formIntersection(changedSections)
     }
 
+    /// What the open photo's edits are with these in their place.
+    public func settings(with copy: EditCopy) -> EditSettings? { photo.map { copy.applied(to: settings, isRaw: $0.source.asShot != nil, size: $0.source.size) } }
+
+    public func apply(_ copy: EditCopy) {
+        guard let new = settings(with: copy) else { return }
+        // Hidden, it would look as if nothing had happened.
+        hiddenSections = []
+        change { $0 = new }
+    }
+
+    public func copy(_ groups: Set<EditGroup>) -> EditCopy? {
+        photo.map { photo in EditCopy(settings, groups: groups, shift: photo.source.asShot.map { WhiteBalanceMath.shift(settings.color.whiteBalance, asShot: $0) }, size: photo.source.size) }
+    }
+
     /// Steps made before belong to other edits.
     func forgetHistory(of id: PhotoID) { histories = histories.filter { $0.key.id != id } }
 

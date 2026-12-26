@@ -42,6 +42,12 @@ public struct EditHistory: Sendable {
         return true
     }
 
+    /// To settings that were reached elsewhere: a step back or forward if that leads there, and otherwise a new one.
+    public mutating func go(to settings: EditSettings) {
+        end()
+        if past.last == settings { undo() } else if future.last == settings { redo() } else { update(settings) }
+    }
+
     /// Where a stroke is copied from has been found. That's no step of its own, and is known in every step that has the stroke.
     public mutating func note(_ sources: RetouchSources, of stroke: RetouchStroke) {
         func noted(_ settings: inout EditSettings) {
