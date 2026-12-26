@@ -1,11 +1,43 @@
 import Foundation
 
+/// A folder kept in the sidebar.
+public struct SavedFolder: Identifiable, Hashable, Sendable {
+    public enum State: Hashable, Sendable {
+        case ready
+        /// Its disk isn't connected.
+        case offline(volume: String)
+        /// Deleted, in the Trash, or moved to where nothing leads.
+        case missing
+        /// It may be there, but the system doesn't let the app see it anymore.
+        case needsAccess
+    }
+
+    public let id: UUID
+    /// Where it is, or where it was last seen.
+    public let url: URL
+    public let state: State
+    public var name: String { url.lastPathComponent }
+}
+
 /// Folders the person opened to the app. The sandbox forgets them when the app quits; bookmarks don't.
 public actor FolderAccess {
     private struct Saved: Codable {
         var bookmarks: [String: Data] = [:]
         var asked: Set<String> = []
+        /// The sidebar's. Optional, or a list from before there was a sidebar couldn't be read and would be lost.
+        var folders: [Folder]?
+
+        struct Folder: Codable {
+            var id: UUID
+            var bookmark: Data
+            var path: String
+            /// What the file system knows it by, to tell it from another one that has its name now.
+            var number: UInt64?
+        }
     }
+
+    /// Without the last, looking at a folder could mount its disk.
+    private static let quietly: URL.BookmarkResolutionOptions = [.withSecurityScope, .withoutUI, .withoutMounting]
 
     private let storage: URL
     private var saved: Saved
@@ -26,16 +58,16 @@ public actor FolderAccess {
     /// Whether the folder, or one it's inside, was opened to the app before; if so it can be used from now on.
     public func open(_ folder: URL) -> Bool {
         let wanted = path(folder)
-        for (place, bookmark) in saved.bookmarks where wanted == place || wanted.hasPrefix(place == "/" ? place : place + "/") {
+        for (place, bookmark) in saved.bookmarks where Self.path(wanted, isIn: place) {
             if opened[place] != nil { return true }
             var isStale = false
-            guard let url = try? URL(resolvingBookmarkData: bookmark, options: .withSecurityScope, bookmarkDataIsStale: &isStale),
+            guard let url = try? URL(resolvingBookmarkData: bookmark, options: Self.quietly, bookmarkDataIsStale: &isStale),
                   path(url) == place, url.startAccessingSecurityScopedResource() else { continue }
             opened[place] = url
             if isStale { try? remember(url) }
             return true
         }
-        return false
+        return savedFolders().contains { $0.state == .ready && Self.path(wanted, isIn: path($0.url)) }
     }
 
     /// True once for a folder, and never for one the app may use.
@@ -44,6 +76,82 @@ public actor FolderAccess {
         try? write()
         return true
     }
+
+    // MARK: The sidebar
+
+    /// Call with a folder the person has just chosen. One that's there already stays as it is.
+    @discardableResult public func add(_ folder: URL) throws -> UUID {
+        let place = path(folder)
+        if let known = savedFolders().first(where: { $0.state == .ready && path($0.url) == place }) { return known.id }
+        let entry = try entry(UUID(), folder)
+        saved.folders = (saved.folders ?? []) + [entry]
+        try write()
+        return entry.id
+    }
+
+    /// In the order they were added. Looks at the disk, and follows folders that were moved.
+    public func savedFolders() -> [SavedFolder] {
+        var isChanged = false
+        let all = (saved.folders ?? []).enumerated().map { index, folder in
+            let (url, state, isStale) = resolve(folder)
+            guard let url, state == .ready else { return SavedFolder(id: folder.id, url: URL(filePath: folder.path, directoryHint: .isDirectory), state: state) }
+            let place = path(url)
+            if opened[place] == nil, url.startAccessingSecurityScopedResource() { opened[place] = url }
+            if isStale || place != folder.path, let renewed = try? entry(folder.id, url) {
+                saved.folders?[index] = renewed
+                isChanged = true
+            }
+            return SavedFolder(id: folder.id, url: URL(filePath: place, directoryHint: .isDirectory), state: .ready)
+        }
+        if isChanged { try? write() }
+        return all
+    }
+
+    /// Call with the folder the person has chosen in place of one that couldn't be found.
+    public func locate(_ id: UUID, at folder: URL) throws {
+        guard let index = saved.folders?.firstIndex(where: { $0.id == id }) else { return }
+        saved.folders?[index] = try entry(id, folder)
+        try write()
+    }
+
+    /// The app may use it until it quits: the photo that's open may be in it.
+    public func forget(_ id: UUID) throws {
+        saved.folders?.removeAll { $0.id == id }
+        try write()
+    }
+
+    private func entry(_ id: UUID, _ folder: URL) throws -> Saved.Folder {
+        Saved.Folder(id: id, bookmark: try folder.bookmarkData(options: .withSecurityScope), path: path(folder), number: number(folder))
+    }
+
+    private func resolve(_ folder: Saved.Folder) -> (url: URL?, state: SavedFolder.State, isStale: Bool) {
+        var isStale = false
+        do {
+            let url = try URL(resolvingBookmarkData: folder.bookmark, options: Self.quietly, relativeTo: nil, bookmarkDataIsStale: &isStale)
+            // The bookmark goes by the path first, so it may lead to another folder of the same name.
+            let isAnother = folder.number.flatMap { known in number(url).map { $0 != known } } ?? false
+            return isAnother || url.pathComponents.contains { $0 == ".Trash" || $0 == ".Trashes" } ? (nil, .missing, false) : (url, .ready, isStale)
+        } catch CocoaError.fileNoSuchFile {
+            let values = URL.resourceValues(forKeys: [.volumeNameKey, .volumeUUIDStringKey], fromBookmarkData: folder.bookmark)
+            let mounted = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: [.volumeUUIDStringKey], options: []) ?? []
+            guard let volume = values?.volumeUUIDString, !mounted.contains(where: { (try? $0.resourceValues(forKeys: [.volumeUUIDStringKey]))?.volumeUUIDString == volume }) else {
+                return (nil, .missing, false)
+            }
+            return (nil, .offline(volume: values?.volumeName ?? "its disk"), false)
+        } catch {
+            return (nil, .needsAccess, false)
+        }
+    }
+
+    /// Nil where the file system makes up new ones each time a disk is connected.
+    private func number(_ folder: URL) -> UInt64? {
+        let values = try? URL(filePath: path(folder)).resourceValues(forKeys: [.fileIdentifierKey, .volumeSupportsPersistentIDsKey])
+        return values?.volumeSupportsPersistentIDs == true ? values?.fileIdentifier : nil
+    }
+
+    // MARK: Paths
+
+    private static func path(_ path: String, isIn folder: String) -> Bool { path == folder || path.hasPrefix(folder == "/" ? folder : folder + "/") }
 
     private func path(_ folder: URL) -> String {
         let path = folder.standardizedFileURL.path(percentEncoded: false)

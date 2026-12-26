@@ -53,4 +53,80 @@ import Testing
         try await access.remember(photos)
         #expect(await FolderAccess(storage: storage).open(photos))
     }
+
+    // MARK: The sidebar's folders
+
+    private func folder(_ name: String) -> URL { root.appending(path: name, directoryHint: .isDirectory) }
+
+    @Test func anOlderListStillLoads() async throws {
+        struct Older: Codable { var bookmarks: [String: Data]; var asked: Set<String> }
+        let photos = folder("Photos")
+        try FileManager.default.createDirectory(at: storage.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let older = Older(bookmarks: [photos.standardizedFileURL.path: try photos.bookmarkData(options: .withSecurityScope)], asked: [folder("Photos2").standardizedFileURL.path])
+        try PropertyListEncoder().encode(older).write(to: storage)
+        let access = FolderAccess(storage: storage)
+        #expect(await access.open(photos))
+        #expect(await !access.shouldAsk(for: folder("Photos2")))
+        #expect(await access.savedFolders().isEmpty)
+    }
+
+    @Test func foldersAreThereAfterARestart() async throws {
+        let access = FolderAccess(storage: storage), second = try await access.add(folder("Photos2")), first = try await access.add(folder("Photos"))
+        let again = FolderAccess(storage: storage), saved = await again.savedFolders()
+        #expect(saved.map(\.id) == [second, first] && saved.map(\.name) == ["Photos2", "Photos"] && saved.allSatisfy { $0.state == .ready })
+        // What's in them may be used, and isn't asked for.
+        #expect(await again.open(folder("Photos/2026")))
+        try await again.forget(second)
+        #expect(await FolderAccess(storage: storage).savedFolders().map(\.id) == [first])
+    }
+
+    @Test func foldersOpenedOnlyForEditsStayOutOfTheSidebar() async throws {
+        let access = FolderAccess(storage: storage)
+        try await access.remember(folder("Photos"))
+        #expect(await access.savedFolders().isEmpty)
+    }
+
+    @Test func aRenamedFolderIsFollowed() async throws {
+        let access = FolderAccess(storage: storage), id = try await access.add(folder("Photos"))
+        try FileManager.default.moveItem(at: folder("Photos"), to: folder("Trip"))
+        for access in [access, FolderAccess(storage: storage)] {
+            let saved = try #require(await access.savedFolders().first)
+            #expect(saved.id == id && saved.name == "Trip" && saved.state == .ready)
+            #expect(await access.open(folder("Trip/2026")))
+        }
+    }
+
+    @Test func aDeletedFolderIsMissing() async throws {
+        let access = FolderAccess(storage: storage), id = try await access.add(folder("Photos"))
+        try FileManager.default.removeItem(at: folder("Photos"))
+        #expect(await access.savedFolders().map(\.state) == [.missing])
+        #expect(await access.savedFolders().map(\.name) == ["Photos"])
+        try await access.locate(id, at: folder("Photos2"))
+        let saved = await FolderAccess(storage: storage).savedFolders()
+        #expect(saved.map(\.id) == [id] && saved.map(\.name) == ["Photos2"] && saved.map(\.state) == [.ready])
+    }
+
+    @Test func aBrokenBookmarkNeedsAccess() async throws {
+        _ = try await FolderAccess(storage: storage).add(folder("Photos"))
+        var list = try #require(try PropertyListSerialization.propertyList(from: Data(contentsOf: storage), format: nil) as? [String: Any])
+        var folders = try #require(list["folders"] as? [[String: Any]])
+        folders[0]["bookmark"] = Data("no bookmark".utf8)
+        list["folders"] = folders
+        try PropertyListSerialization.data(fromPropertyList: list, format: .binary, options: 0).write(to: storage)
+        #expect(await FolderAccess(storage: storage).savedFolders().map(\.state) == [.needsAccess])
+    }
+
+    @Test func anotherFolderOfThatNameIsNotIt() async throws {
+        let access = FolderAccess(storage: storage)
+        _ = try await access.add(folder("Photos"))
+        try FileManager.default.moveItem(at: folder("Photos"), to: folder("Trip"))
+        try FileManager.default.createDirectory(at: folder("Photos"), withIntermediateDirectories: true)
+        #expect(await access.savedFolders().map(\.state) == [.missing])
+    }
+
+    @Test func addingTwiceKeepsOne() async throws {
+        let access = FolderAccess(storage: storage), id = try await access.add(folder("Photos"))
+        #expect(try await access.add(folder("Photos")) == id)
+        #expect(await access.savedFolders().count == 1)
+    }
 }
