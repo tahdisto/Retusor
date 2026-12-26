@@ -1,0 +1,42 @@
+import Foundation
+import Library
+import Testing
+@testable import Editor
+
+@Suite struct TransferWordsTests {
+    private func ids(_ range: Range<Int>) -> [PhotoID] { range.map { .file(URL(filePath: "/\($0).heic")) } }
+
+    @Test func whatWasPasted() {
+        var outcome = EditTransfer.Outcome(changed: ids(0..<117))
+        #expect(TransferWords.pasted(outcome) == "Edits pasted onto 117 photos.")
+        for (id, reason) in zip(ids(200..<203), [EditTransfer.Reason.viewOnly, .viewOnly, .unanswered]) { outcome.left[id] = reason }
+        #expect(TransferWords.pasted(outcome) == "Edits pasted onto 117 photos. 3 were left as they were: 2 can only be viewed, 1 was also edited elsewhere.")
+        outcome.withoutStrokes = ids(0..<3)
+        outcome.shownLater = ids(0..<1)
+        #expect(TransferWords.pasted(outcome).hasSuffix("elsewhere. Retouching was left out on 3 photos of another shape. 1 photo shows the new edits once it's opened."))
+        #expect(TransferWords.pasted(.init(changed: ids(0..<1), damaged: ids(0..<1))) == "Edits pasted onto 1 photo. The old edits of 1 photo were damaged and are kept as a .bak file.")
+        #expect(TransferWords.pasted(.init(changed: ids(0..<2)), preset: "Summer") == "“Summer” applied to 2 photos.")
+    }
+
+    @Test func whatWasNot() {
+        #expect(TransferWords.pasted(.init()) == "The edits are the same there already.")
+        #expect(TransferWords.pasted(.init(left: [ids(0..<1)[0]: .gone])) == "Nothing was changed. 1 photo was left as it was: 1 isn't there anymore.")
+        let all: [PhotoID: EditTransfer.Reason] = Dictionary(uniqueKeysWithValues: zip(ids(0..<3), [.offline, .failed("The disk is full."), .failed("The disk is full.")]))
+        #expect(TransferWords.pasted(.init(left: all)) == "Nothing was changed. 3 were left as they were: 1 is in iCloud and can't be reached now, 2 couldn't be saved. The disk is full.")
+    }
+
+    @Test func whatWasTakenBack() {
+        #expect(TransferWords.takenBack(.init(changed: ids(0..<120))) == "Edits taken back on 120 photos.")
+        #expect(TransferWords.takenBack(.init(changed: ids(0..<120), keptSome: ids(0..<2))) == "Edits taken back on 120 photos. What was changed since on 2 of them stays.")
+        #expect(TransferWords.takenBack(.init(keptSome: ids(0..<1))) == "There was nothing left to take back.")
+        #expect(TransferWords.takenBack(.init()) == "There was nothing left to take back.")
+        #expect(TransferWords.takenBack(.init(changed: ids(0..<3)), isAgain: true) == "Edits pasted onto 3 photos.")
+    }
+
+    @Test func whatWasCopied() {
+        #expect(TransferWords.copied(.copied, name: "IMG_0012.HEIC") == "Edits of IMG_0012.HEIC copied.")
+        #expect(TransferWords.copied(.copied, name: nil) == "Edits copied.")
+        #expect(TransferWords.copied(.nothing, name: "a") == "This photo has no edits to copy.")
+        #expect(TransferWords.copied(.onlyCropOrRetouching, name: "a") == "Only the crop or the retouching was changed here. Press ⇧⌘C to copy those.")
+    }
+}

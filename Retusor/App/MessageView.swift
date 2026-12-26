@@ -1,0 +1,48 @@
+import Editor
+import SwiftUI
+
+/// What was just done, for a few seconds. How far it has come, if it takes a while.
+struct MessageView: View {
+    @Bindable var state: AppState
+    @State private var isHovered = false
+    @State private var isSlow = false
+
+    var body: some View {
+        Group {
+            if let progress = state.transfer.progress, isSlow {
+                ProgressView(value: progress) { Text("Changing photos").font(.callout) }.frame(width: 200).padding(12).glassEffect(in: .rect(cornerRadius: 16))
+            } else if let message = state.message {
+                HStack(spacing: 12) {
+                    Text(message.text).fixedSize(horizontal: false, vertical: true)
+                    if message.canUndo, state.mode == .grid, state.transfer.undoTitle(in: state.browser.source) != nil {
+                        Button("Undo") { state.undoInGrid() }.buttonStyle(.glass).buttonBorderShape(.capsule).controlSize(.small)
+                    }
+                }
+                .font(.callout)
+                .padding(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
+                .glassEffect(in: .rect(cornerRadius: 18))
+                .onHover { isHovered = $0 }
+                // The brush ends here.
+                .pointerStyle(.default)
+                .task(id: Lasting(message: message.id, isHovered: isHovered)) {
+                    guard !isHovered else { return }
+                    try? await Task.sleep(for: .seconds(6))
+                    if !Task.isCancelled, state.message?.id == message.id { state.message = nil }
+                }
+                .onAppear { AccessibilityNotification.Announcement(message.text).post() }
+                .id(message.id)
+                .onDisappear { isHovered = false }
+            }
+        }
+        .frame(maxWidth: 560)
+        .padding(EdgeInsets(top: 0, leading: 12, bottom: state.mode == .grid ? 16 : state.hasNeighbors && state.showsFilmstrip && !state.photoOnly ? 144 : 64, trailing: 12))
+        .task(id: state.transfer.progress != nil) {
+            isSlow = false
+            guard state.transfer.progress != nil else { return }
+            try? await Task.sleep(for: .milliseconds(300))
+            if !Task.isCancelled { isSlow = true }
+        }
+    }
+
+    private struct Lasting: Hashable { var message: UUID, isHovered: Bool }
+}

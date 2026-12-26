@@ -41,6 +41,7 @@ struct MainWindow: View {
             return true
         }
         .sheet(isPresented: $state.exports) { ExportSheet(state: state, model: model) }
+        .sheet(item: $state.copies) { CopySheet(state: state, request: $0) }
         .sheet(isPresented: $state.picksFromPhotos) {
             PhotosPicker { photo in
                 state.picksFromPhotos = false
@@ -59,7 +60,7 @@ struct MainWindow: View {
                 .safeAreaBar(edge: .bottom, spacing: 0) { if state.mode == .photo, state.showsFilmstrip, !state.photoOnly, state.hasNeighbors { Filmstrip(state: state, browser: state.browser) } }
                 .allowsHitTesting(state.mode == .photo)
                 .accessibilityHidden(state.mode != .photo)
-            PhotoGrid(style: .grid, browser: state.browser, loader: state.loader, isShown: state.mode == .grid, selection: state.browser.selection, current: state.browser.current) { state.open($0) }
+            PhotoGrid(style: .grid, browser: state.browser, loader: state.loader, isShown: state.mode == .grid, selection: state.browser.selection, current: state.browser.current, edits: state) { state.open($0) }
                 .ignoresSafeArea(edges: .vertical)
                 .allowsHitTesting(state.mode == .grid)
                 .accessibilityHidden(state.mode != .grid)
@@ -67,6 +68,7 @@ struct MainWindow: View {
             if state.mode == .photo, case .failed(let reason) = model.phase { FailedPhoto(state: state, reason: reason) }
         }
         .overlay(alignment: .top) { NoticeBanner(state: state, model: model) }
+        .overlay(alignment: .bottom) { MessageView(state: state) }
         .overlay(alignment: .bottomTrailing) {
             if let progress = model.saveProgress {
                 HStack(spacing: 10) {

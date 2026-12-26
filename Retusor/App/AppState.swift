@@ -23,6 +23,8 @@ enum CenterMode { case grid, photo }
     let model: EditorModel
     let crop: CropTool
     let retouch: RetouchTool
+    /// Edits on their way from photo to photo.
+    let transfer: EditTransfer
     let browser: PhotoBrowser
     let loader: ThumbnailLoader
     private let edited: EditedThumbnails
@@ -69,7 +71,9 @@ enum CenterMode { case grid, photo }
     /// The one a command about a photo is for.
     var shownPhoto: PhotoID? { mode == .photo ? model.openID : browser.current }
     /// Something is asked over the window, which waits for it.
-    var hasSheet: Bool { exports || picksFromPhotos || isAsking }
+    var hasSheet: Bool { exports || picksFromPhotos || copies != nil || isAsking }
+    var copies: CopyRequest?
+    var message: Message?
     /// A question about the open photo waits for its answer.
     private var isAsking = false
     /// Thumbnails wait for that. Behind the grid it may take as long as it likes.
@@ -99,6 +103,7 @@ enum CenterMode { case grid, photo }
                                 library: library, copies: copies)
             crop = CropTool(model: model)
             retouch = RetouchTool(model: model)
+            transfer = EditTransfer(model: model)
             retouch.brush = Self.savedBrush
             retouch.keep = { UserDefaults.standard.set(try? JSONEncoder().encode($0), forKey: Self.brushKey) }
             browser = PhotoBrowser(folders: folders, lister: FolderLister(cache: URL.cachesDirectory.appending(path: "Headers", directoryHint: .isDirectory)), store: store,
@@ -113,7 +118,11 @@ enum CenterMode { case grid, photo }
             thumbnails.trim()
             // The last run's.
             try? files.removeItem(at: copies)
-            browser.folderMoved = { [model] old, new in Task { await model.folderMoved(from: old, to: new) } }
+            browser.folderMoved = { [model, transfer] old, new in
+                transfer.folderMoved(from: old, to: new)
+                Task { await model.folderMoved(from: old, to: new) }
+            }
+            transfer.isPhotoShown = { [weak self] in self?.mode == .photo }
         } catch {
             let alert = NSAlert()
             alert.messageText = "Retușor can't start on this Mac."

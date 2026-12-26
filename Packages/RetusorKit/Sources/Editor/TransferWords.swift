@@ -1,0 +1,60 @@
+import Foundation
+
+/// What's said after edits were copied, pasted onto many photos, or taken back.
+public enum TransferWords {
+    public static let nothingCopied = "No edits copied yet. Select an edited photo and press ⌘C."
+    public static let viewOnly = "This photo can only be viewed, so its edits stay as they are."
+    public static let otherShape = "Retouching was left out, as this photo has another shape."
+
+    public static func copied(_ result: EditTransfer.Copying, name: String?) -> String {
+        switch result {
+        case .copied: name.map { "Edits of \($0) copied." } ?? "Edits copied."
+        case .nothing: "This photo has no edits to copy."
+        case .onlyCropOrRetouching: "Only the crop or the retouching was changed here. Press ⇧⌘C to copy those."
+        }
+    }
+
+    public static func pasted(_ outcome: EditTransfer.Outcome, preset: String? = nil) -> String {
+        var words: [String] = []
+        if !outcome.changed.isEmpty {
+            words.append(preset.map { "“\($0)” applied to \(photos(outcome.changed.count))." } ?? "Edits pasted onto \(photos(outcome.changed.count)).")
+        } else {
+            words.append(outcome.left.isEmpty ? "The edits are the same there already." : "Nothing was changed.")
+        }
+        words += left(outcome)
+        if !outcome.withoutStrokes.isEmpty { words.append("Retouching was left out on \(photos(outcome.withoutStrokes.count)) of another shape.") }
+        if !outcome.shownLater.isEmpty { words.append("\(photos(outcome.shownLater.count)) \(outcome.shownLater.count == 1 ? "shows the new edits once it's opened" : "show the new edits once they're opened").") }
+        if !outcome.damaged.isEmpty { words.append("The old edits of \(photos(outcome.damaged.count)) were damaged and are kept as \(outcome.damaged.count == 1 ? "a .bak file" : ".bak files").") }
+        return words.joined(separator: " ")
+    }
+
+    /// `isAgain`: done once more after it was taken back.
+    public static func takenBack(_ outcome: EditTransfer.Outcome, isAgain: Bool = false) -> String {
+        if isAgain { return pasted(outcome) }
+        guard !outcome.changed.isEmpty else { return (["There was nothing left to take back."] + left(outcome)).joined(separator: " ") }
+        var words = ["Edits taken back on \(photos(outcome.changed.count))."] + left(outcome)
+        if !outcome.keptSome.isEmpty { words.append("What was changed since on \(outcome.keptSome.count.formatted()) of them stays.") }
+        return words.joined(separator: " ")
+    }
+
+    private static func photos(_ count: Int) -> String { count == 1 ? "1 photo" : "\(count.formatted()) photos" }
+
+    private static func left(_ outcome: EditTransfer.Outcome) -> [String] {
+        guard !outcome.left.isEmpty else { return [] }
+        var counts = (viewOnly: 0, unanswered: 0, gone: 0, offline: 0, failed: 0), why: String?
+        for reason in outcome.left.values {
+            switch reason {
+            case .viewOnly: counts.viewOnly += 1
+            case .unanswered: counts.unanswered += 1
+            case .gone: counts.gone += 1
+            case .offline: counts.offline += 1
+            case .failed(let words): (counts.failed, why) = (counts.failed + 1, words)
+            }
+        }
+        let parts = [(counts.viewOnly, "can only be viewed", "can only be viewed"), (counts.unanswered, "was also edited elsewhere", "were also edited elsewhere"), (counts.gone, "isn't there anymore", "aren't there anymore"),
+                     (counts.offline, "is in iCloud and can't be reached now", "are in iCloud and can't be reached now"), (counts.failed, "couldn't be saved", "couldn't be saved")]
+            .filter { $0.0 > 0 }.map { "\($0.0.formatted()) \($0.0 == 1 ? $0.1 : $0.2)" }
+        let count = outcome.left.count
+        return ["\(count == 1 ? "1 photo was left as it was" : "\(count.formatted()) were left as they were"): \(parts.joined(separator: ", "))."] + [why].compactMap(\.self)
+    }
+}

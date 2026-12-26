@@ -9,7 +9,11 @@ struct AppCommands: Commands {
         CommandGroup(replacing: .appInfo) { Button("About Retușor", systemImage: "info.circle") { About.show() } }
         CommandGroup(replacing: .newItem) { FileItems(state: state, model: model) }
         CommandGroup(replacing: .undoRedo) { EditItems(state: state, model: model) }
+        // Copy and Paste themselves are the system's, and reach the app's delegate when they aren't about text.
         CommandGroup(after: .pasteboard) {
+            Button("Copy Edits…") { state.askWhatToCopy() }
+                .keyboardShortcut("c", modifiers: [.command, .shift])
+                .disabled(!state.canCopyEdits)
             Button("Deselect All") { NSApp.sendAction(#selector(NSCollectionView.deselectAll(_:)), to: nil, from: nil) }
                 .keyboardShortcut("a", modifiers: [.command, .shift])
         }
@@ -50,14 +54,21 @@ private struct EditItems: View {
 
     var body: some View {
         // Never disabled: they also undo typing, which the model knows nothing about.
-        Button("Undo", systemImage: "arrow.uturn.backward") { if !typing(#selector(UndoManager.undo)), state.canEdit { model.undo() } }
+        Button(title("Undo", state.transfer.undoTitle(in: state.browser.source)), systemImage: "arrow.uturn.backward") {
+            if !typing(#selector(UndoManager.undo)) { if state.canEdit { model.undo() } else if isInGrid { state.undoInGrid() } }
+        }
             .keyboardShortcut("z")
-        Button("Redo", systemImage: "arrow.uturn.forward") { if !typing(#selector(UndoManager.redo)), state.canEdit { model.redo() } }
+        Button(title("Redo", state.transfer.redoTitle(in: state.browser.source)), systemImage: "arrow.uturn.forward") {
+            if !typing(#selector(UndoManager.redo)) { if state.canEdit { model.redo() } else if isInGrid { state.redoInGrid() } }
+        }
             .keyboardShortcut("z", modifiers: [.command, .shift])
         Divider()
         Button("Reset All Edits", systemImage: "arrow.counterclockwise") { model.resetAll() }
             .disabled(!model.canReset || !state.canEdit)
     }
+
+    private var isInGrid: Bool { state.mode == .grid && !state.hasSheet }
+    private func title(_ word: String, _ step: String?) -> String { if isInGrid, let step { "\(word) \(step)" } else { word } }
 
     /// While a number is being typed, undo is about the typing.
     private func typing(_ action: Selector) -> Bool {

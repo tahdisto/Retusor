@@ -7,7 +7,7 @@ struct Filmstrip: View {
     let browser: PhotoBrowser
 
     var body: some View {
-        PhotoGrid(style: .strip, browser: browser, loader: state.loader, isShown: true, selection: browser.selection, current: state.model.openID) { state.open($0) }
+        PhotoGrid(style: .strip, browser: browser, loader: state.loader, isShown: true, selection: browser.selection, current: state.model.openID, edits: state) { state.open($0) }
             .frame(height: 72)
             .clipShape(.rect(cornerRadius: 16))
             .glassEffect(.regular, in: .rect(cornerRadius: 16))

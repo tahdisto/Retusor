@@ -15,6 +15,8 @@ struct PhotoGrid: NSViewRepresentable {
     // Read here, so that SwiftUI updates the view when they change.
     let selection: IndexSet
     let current: PhotoID?
+    /// For what the menu does with edits.
+    let edits: AppState
     let open: (PhotoItem) -> Void
 
     func makeCoordinator() -> GridKeeper { GridKeeper(style: style, browser: browser, loader: loader) }
@@ -30,6 +32,7 @@ struct PhotoGrid: NSViewRepresentable {
 
     func updateNSView(_ view: NSView, context: Context) {
         context.coordinator.open = open
+        context.coordinator.edits = edits
         context.coordinator.update(isShown: isShown, selection: selection, current: current)
     }
 }
@@ -38,6 +41,7 @@ struct PhotoGrid: NSViewRepresentable {
 final class GridKeeper: NSObject, NSCollectionViewDataSource, NSCollectionViewDelegate {
     let scroll: NSScrollView
     var open: ((PhotoItem) -> Void)?
+    weak var edits: AppState?
 
     private let style: PhotoGrid.Style
     private let browser: PhotoBrowser
@@ -260,11 +264,19 @@ final class GridKeeper: NSObject, NSCollectionViewDataSource, NSCollectionViewDe
             open.representedObject = item
             menu.addItem(open)
         }
+        // For the photo that was clicked, and Paste for all that are selected. In the filmstrip it isn't opened for that.
+        let targets = style == .grid ? collection.selectionIndexPaths.map(\.item).sorted().filter { $0 < list.count }.map { list[$0] } : [item]
+        let copy = NSMenuItem(title: "Copy Edits", action: #selector(copyEdits), keyEquivalent: ""), paste = NSMenuItem(title: "Paste Edits", action: edits?.transfer.copied == nil ? nil : #selector(pasteEdits), keyEquivalent: "")
+        (copy.representedObject, paste.representedObject) = (item, targets)
+        if !menu.items.isEmpty { menu.addItem(.separator()) }
+        menu.addItem(copy)
+        menu.addItem(paste)
         // What's in Apple Photos isn't Finder's.
         if case .file(let clicked) = item.id {
             let selected = style == .grid ? collection.selectionIndexPaths.compactMap { path in if path.item < list.count, case .file(let url) = list[path.item].id { url } else { nil } } : [clicked]
             let show = NSMenuItem(title: "Show in Finder", action: #selector(showInFinder), keyEquivalent: "")
             show.representedObject = selected
+            menu.addItem(.separator())
             menu.addItem(show)
         }
         for entry in menu.items { entry.target = self }
@@ -272,6 +284,8 @@ final class GridKeeper: NSObject, NSCollectionViewDataSource, NSCollectionViewDe
     }
 
     @objc private func openFromMenu(_ sender: NSMenuItem) { if let item = sender.representedObject as? PhotoItem { open?(item) } }
+    @objc private func copyEdits(_ sender: NSMenuItem) { if let item = sender.representedObject as? PhotoItem { edits?.copyEdits(of: item) } }
+    @objc private func pasteEdits(_ sender: NSMenuItem) { if let items = sender.representedObject as? [PhotoItem] { edits?.pasteEdits(onto: items) } }
     @objc private func showInFinder(_ sender: NSMenuItem) { if let urls = sender.representedObject as? [URL] { NSWorkspace.shared.activateFileViewerSelecting(urls) } }
 }
 

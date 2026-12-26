@@ -66,6 +66,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let url = urls.first { AppState.shared.open(url) }
     }
 
+    // MARK: Copy and Paste
+
+    /// Only what nobody before took comes here. In a text field, also one of the system's, they're about the text.
+    @objc func copy(_ sender: Any?) { AppState.shared.copyEdits() }
+    @objc func paste(_ sender: Any?) { AppState.shared.pasteEdits() }
+
+    @objc func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(copy(_:)): AppState.shared.canCopyEdits
+        case #selector(paste(_:)): AppState.shared.canPasteEdits
+        default: true
+        }
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -77,6 +91,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Saves, and asks what to do if that doesn't work.
     private func mayQuit() async -> Bool {
         let model = AppState.shared.model
+        await AppState.shared.transfer.finish()
         // It can be cancelled in the window, which stays until then.
         await model.finishSaving()
         while await !model.flush() {

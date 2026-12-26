@@ -29,6 +29,12 @@ import Observation
         public var withoutStrokes: [PhotoID] = []
         /// Their old edits made no sense, and were set aside for the new ones.
         public var damaged: [PhotoID] = []
+        /// The library's picture has our earlier edits in it, and there's no other until the photo is opened.
+        public var shownLater: [PhotoID] = []
+
+        public init(changed: [PhotoID] = [], left: [PhotoID: Reason] = [:], keptSome: [PhotoID] = [], withoutStrokes: [PhotoID] = [], damaged: [PhotoID] = [], shownLater: [PhotoID] = []) {
+            (self.changed, self.left, self.keptSome, self.withoutStrokes, self.damaged, self.shownLater) = (changed, left, keptSome, withoutStrokes, damaged, shownLater)
+        }
     }
 
     public enum Copying: Sendable {
@@ -71,22 +77,22 @@ import Observation
 
     public func copy(_ edits: EditCopy) { copied = edits }
 
-    /// From a photo that may not be open. What was copied before stays if there's nothing to copy.
-    public func copy(from item: PhotoItem, _ groups: Set<EditGroup>) async -> Copying {
-        if model.openID == item.id, model.phase == .ready { return take(model.copy(groups), of: model.settings) }
+    /// From a photo that may not be open. What was copied before stays if there's nothing to copy. `isChosen`: the person has
+    /// picked these groups, so ones with nothing in them are meant too.
+    public func copy(from item: PhotoItem, _ groups: Set<EditGroup>, isChosen: Bool = false) async -> Copying {
+        if model.openID == item.id, model.phase == .ready { return take(model.copy(groups), of: model.settings, isChosen) }
         guard let settings = await settings(of: item) else { return .nothing }
         var size = item.size, light: WhitePoint?
         if case .file(let url) = item.id, !item.marks.contains(.inCloud) {
             if size == nil { size = await model.decoder.size(of: url) }
             if item.marks.contains(.raw), case .kelvin = settings.color.whiteBalance { light = await model.decoder.asShot(of: url) }
         }
-        return take(EditCopy(settings, groups: groups, shift: light.map { WhiteBalanceMath.shift(settings.color.whiteBalance, asShot: $0) }, size: size), of: settings)
+        return take(EditCopy(settings, groups: groups, shift: light.map { WhiteBalanceMath.shift(settings.color.whiteBalance, asShot: $0) }, size: size), of: settings, isChosen)
     }
 
-    private func take(_ copy: EditCopy?, of settings: EditSettings) -> Copying {
+    private func take(_ copy: EditCopy?, of settings: EditSettings, _ isChosen: Bool) -> Copying {
         guard let copy else { return .nothing }
-        if copy.isEmpty {
-            // Asked for them by name, it's meant.
+        if copy.isEmpty, !isChosen {
             let changed = settings.differences(from: EditSettings())
             return !changed.isEmpty && changed.isSubset(of: [.crop, .retouch]) ? .onlyCropOrRetouching : .nothing
         }
@@ -94,7 +100,9 @@ import Observation
         return .copied
     }
 
-    private func settings(of item: PhotoItem) async -> EditSettings? {
+    /// The edits of a photo, open or not. Nil without any.
+    public func settings(of item: PhotoItem) async -> EditSettings? {
+        if model.openID == item.id, model.phase == .ready { return model.settings }
         guard !model.store.isInCloud(item.id) else { return nil }
         let here = await model.store.peek(item.id)
         guard case .photos(let id) = item.id else { return here?.settings }
@@ -234,6 +242,7 @@ import Observation
                     case .success(let done):
                         sizes[item.id] = done.size
                         if done.isDamaged { outcome.damaged.append(item.id) }
+                        if done.isShownLater, done.change != nil { outcome.shownLater.append(item.id) }
                         if let change = done.change {
                             changes.append(change)
                             model.wentElsewhere(item.id, base: change.base, from: change.before, to: change.after)
@@ -251,7 +260,7 @@ import Observation
     }
 
     private struct Left: Error { var reason: Reason }
-    private struct Done: Sendable { var change: Change?, settings = EditSettings(), size: PixelSize?, isDamaged = false }
+    private struct Done: Sendable { var change: Change?, settings = EditSettings(), size: PixelSize?, isDamaged = false, isShownLater = false }
 
     /// By the same rules as when it's opened.
     private nonisolated static func one(_ item: PhotoItem, _ again: Change?, _ store: EditStore, _ library: (any PhotoLibrary)?, _ decoder: PhotoDecoder, _ body: @escaping Body) async throws -> Done {
@@ -287,7 +296,7 @@ import Observation
                 case .ask: throw Left(reason: .unanswered)
                 }
                 // The library tells the size of the finished picture, not of what's under our edits.
-                if library.edits != .none, library.photo.mark.format == StoredEdits.format { done.size = nil }
+                if library.edits != .none, library.photo.mark.format == StoredEdits.format { (done.size, done.isShownLater) = (nil, true) }
             } else {
                 switch found {
                 case .none, .anotherPhoto: document = EditDocument()

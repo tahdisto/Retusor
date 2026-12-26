@@ -139,6 +139,7 @@ import UniformTypeIdentifiers
         library.editElsewhere("asks", picture: picture)
         let outcome = await transfer.apply(film, title: "Paste Edits", to: [plain, ours, foreign, asks, newer, gone], in: .recents)
         #expect(outcome.left == [asks.id: .unanswered, newer.id: .viewOnly, gone.id: .gone])
+        #expect(outcome.shownLater == [ours.id])
         #expect(await store.peek(asks.id)?.settings == unsaved.settings)
         #expect(!library.calls.contains { $0.hasPrefix("open") || $0 == "save" })
         // Opened, each goes on from what was pasted, on the right pixels, and nothing is asked.
