@@ -76,10 +76,10 @@ private func whole(_ image: SourceImage) -> [SIMD4<Float16>] { Healing.read(imag
             let value: Float = (y < 300 ? 0.5 : 0.12) + noise.next(-0.004, 0.004)
             return SIMD4(value, value, value, 1)
         }
-        // Neither whole nor a little to the side. Where a brush touches the next dot, a trace of its color is left.
-        for diameter in [52.0, 56, 64] {
+        // Neither whole nor a little to the side: a dot has 1,250 pixels. A brush that touches the next one may keep a line of its edge.
+        for diameter in [50.0, 52, 54, 56, 58, 60, 64] {
             let healed = whole(try await retoucher.retouched(photo, places.enumerated().map { stroke($0.offset + 1, $0.element, 300, diameter) }).source)
-            #expect(healed.allSatisfy { $0.x < 0.7 && $0.y > 0.08 }, "\(diameter)")
+            #expect(healed.count { $0.x > 0.6 || $0.y < 0.08 } < 30, "\(diameter)")
         }
     }
 

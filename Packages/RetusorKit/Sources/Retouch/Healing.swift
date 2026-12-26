@@ -195,21 +195,25 @@ enum Healing {
         /// decoded: a stroke before this one may have restored a part of it.
         private func discount(_ level: Membrane.Level, _ distance: Plane<Int32>, _ box: PixelBox) {
             func tone(_ p: Int, _ of: Plane<SIMD4<Float16>>) -> SIMD4<Float> { HealTone.encode(SIMD4<Float>(of.at[place(p % box.width + box.x0, p / box.width + box.y0)])) }
-            var content = SIMD4<Float>.zero, around = SIMD4<Float>.zero, inside: Float = 0, outside: Float = 0
-            for p in 0..<distance.count {
-                if distance.at[p] == 0 {
-                    content += tone(p, decoded)
-                    inside += 1
-                } else if level.role[p] == Membrane.known {
-                    around += tone(p, canvas)
-                    outside += 1
-                }
+            var around = SIMD4<Float>.zero, outside: Float = 0
+            for p in 0..<distance.count where distance.at[p] != 0 && level.role[p] == Membrane.known {
+                around += tone(p, canvas)
+                outside += 1
             }
-            guard inside > 0, outside > 0 else { return }
-            content /= inside
+            guard outside > 0 else { return }
             around /= outside
+            // By the pixels that stand out: a brush much larger than the thing covers more of what's around it.
+            var content = SIMD4<Float>.zero, inside: Float = 0
+            for p in 0..<distance.count where distance.at[p] == 0 {
+                let value = tone(p, decoded), share = Membrane.square(value - around)
+                content += value * share
+                inside += share
+            }
+            guard inside > 0 else { return }
+            content /= inside
+            // Not a little of it either: where there's nothing else, that adds up from size to size.
             let near = 0.25 * Membrane.square(content - around)
-            for p in 0..<distance.count where level.role[p] == Membrane.known && Membrane.square(tone(p, canvas) - content) < near { level.trust[p] *= 0.05 }
+            for p in 0..<distance.count where level.role[p] == Membrane.known && Membrane.square(tone(p, canvas) - content) < near { level.trust[p] = 0 }
         }
 
         /// To a piece's own unhealed pixels: 3 for a step to the side, 4 for one to a corner.
