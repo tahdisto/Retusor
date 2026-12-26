@@ -36,6 +36,8 @@ public enum BrowserSource: Hashable, Sendable {
             current = (added.first ?? selection.first).flatMap { $0 < list.count ? list[$0].id : nil }
         }
     }
+    /// Goes up when folders may have come or gone somewhere in the tree.
+    public private(set) var treeVersion = 0
     /// The photo that's open, or the one selected last.
     public private(set) var current: PhotoID?
     /// The current photo is at another path now, as its folder was renamed.
@@ -159,6 +161,7 @@ public enum BrowserSource: Hashable, Sendable {
 
     /// For when something may have changed without a word: the app was in the background, or a disk came or went.
     public func refresh() async {
+        treeVersion += 1
         await followFolders()
         await relist()
     }
@@ -263,6 +266,7 @@ public enum BrowserSource: Hashable, Sendable {
     }
 
     private func look(at changes: Set<FolderWatcher.Change>) async {
+        treeVersion += 1
         if changes.contains(where: { if case .root = $0 { true } else { false } }) {
             await followFolders()
             return await relist()

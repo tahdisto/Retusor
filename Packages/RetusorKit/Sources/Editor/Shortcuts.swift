@@ -10,6 +10,8 @@ public enum CanvasKey: Sendable {
     /// Held: drags the photo whatever tool is active.
     case hand
     case finish, cancel
+    /// The photo beside this one.
+    case previous, next
 
     public init?(_ event: NSEvent) {
         // A key let go of is the one that was pressed, whatever is held with it by now.
@@ -18,6 +20,11 @@ public enum CanvasKey: Sendable {
         if Int(event.keyCode) == kVK_ANSI_Backslash {
             self = .original
             return
+        }
+        switch Int(event.keyCode) {
+        case kVK_LeftArrow: self = .previous; return
+        case kVK_RightArrow: self = .next; return
+        default: break
         }
         let isLatin = typed.unicodeScalars.allSatisfy(\.isASCII)
         switch isLatin ? typed : Self.latinCharacter(for: event.keyCode) ?? typed {

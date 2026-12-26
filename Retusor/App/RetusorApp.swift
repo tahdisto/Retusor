@@ -22,6 +22,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Appearance.saved.apply()
+        for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification] {
+            NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(disksChanged), name: name, object: nil)
+        }
         // The canvas's keys work wherever the focus is, except while typing.
         keys = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { event in
             // Let go of over a sheet or a text field, they'd stay held.
@@ -31,12 +34,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             guard let window = event.window, window.isMainWindow, window.attachedSheet == nil else { return event }
             guard !(window.firstResponder is NSText), let key = CanvasKey(event) else { return event }
-            if event.isARepeat, key != .hand { return nil }
+            // The grid has keys of its own.
+            guard AppState.shared.mode == .photo else { return event }
+            // Held since before the photo was opened with it, the space bar isn't the hand.
+            if event.isARepeat, key != .hand || !AppState.shared.isHandHeld, key != .previous, key != .next { return nil }
             // The space bar also presses a button that has the keyboard.
             if key == .hand, event.type == .keyDown, window.firstResponder !== window, !(window.firstResponder is CanvasView) { return event }
             return AppState.shared.press(key, isDown: event.type == .keyDown) ? nil : event
         }
     }
+
+    @objc private func disksChanged() { Task { await AppState.shared.browser.refresh() } }
+
+    /// Not everything that happens to files elsewhere is told.
+    func applicationDidBecomeActive(_ notification: Notification) { Task { await AppState.shared.browser.refresh() } }
 
     func applicationDidResignActive(_ notification: Notification) {
         // Its key-up goes to another app.

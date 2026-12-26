@@ -9,6 +9,10 @@ struct AppCommands: Commands {
         CommandGroup(replacing: .appInfo) { Button("About Retușor", systemImage: "info.circle") { About.show() } }
         CommandGroup(replacing: .newItem) { FileItems(state: state, model: model) }
         CommandGroup(replacing: .undoRedo) { EditItems(state: state, model: model) }
+        CommandGroup(after: .pasteboard) {
+            Button("Deselect All") { NSApp.sendAction(#selector(NSCollectionView.deselectAll(_:)), to: nil, from: nil) }
+                .keyboardShortcut("a", modifiers: [.command, .shift])
+        }
         CommandGroup(before: .toolbar) { ViewItems(state: state, model: model) }
         CommandMenu("Image") { ImageItems(state: state, model: model) }
         // The system's own items there have nothing to open.
@@ -27,9 +31,13 @@ private struct FileItems: View {
         Button("Open from Photos…", systemImage: "photo.on.rectangle") { state.picksFromPhotos = true }
             .keyboardShortcut("o", modifiers: [.command, .shift])
         Divider()
+        Button("Add Folder…", systemImage: "folder.badge.plus") { state.addFolderPanel() }
+        Button("Show in Finder", systemImage: "finder") { if case .file(let url) = state.shownPhoto { NSWorkspace.shared.activateFileViewerSelecting([url]) } }
+            .disabled({ if case .file = state.shownPhoto { false } else { true } }())
+        Divider()
         Button("Export…", systemImage: "square.and.arrow.up") { state.exports = true }
             .keyboardShortcut("e", modifiers: [.command, .shift])
-            .disabled(model.phase != .ready || state.hasSheet)
+            .disabled(!state.canEdit)
     }
 }
 
@@ -39,13 +47,13 @@ private struct EditItems: View {
 
     var body: some View {
         // Never disabled: they also undo typing, which the model knows nothing about.
-        Button("Undo", systemImage: "arrow.uturn.backward") { if !typing(#selector(UndoManager.undo)), !state.hasSheet { model.undo() } }
+        Button("Undo", systemImage: "arrow.uturn.backward") { if !typing(#selector(UndoManager.undo)), state.canEdit { model.undo() } }
             .keyboardShortcut("z")
-        Button("Redo", systemImage: "arrow.uturn.forward") { if !typing(#selector(UndoManager.redo)), !state.hasSheet { model.redo() } }
+        Button("Redo", systemImage: "arrow.uturn.forward") { if !typing(#selector(UndoManager.redo)), state.canEdit { model.redo() } }
             .keyboardShortcut("z", modifiers: [.command, .shift])
         Divider()
         Button("Reset All Edits", systemImage: "arrow.counterclockwise") { model.resetAll() }
-            .disabled(!model.canReset || state.hasSheet)
+            .disabled(!model.canReset || !state.canEdit)
     }
 
     /// While a number is being typed, undo is about the typing.
@@ -81,7 +89,7 @@ private struct ImageItems: View {
             Button("Flip Horizontally", systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right") { state.crop.flip(horizontally: true) }
             Button("Flip Vertically", systemImage: "arrow.up.and.down.righttriangle.up.righttriangle.down") { state.crop.flip(horizontally: false) }
         }
-        .disabled(model.phase != .ready || model.isReadOnly || state.hasSheet)
+        .disabled(!state.canEdit || model.isReadOnly)
     }
 }
 
@@ -106,7 +114,7 @@ private struct ViewItems: View {
             Toggle("Photo Only", systemImage: "photo", isOn: $state.photoOnly)
                 .keyboardShortcut("f", modifiers: [])
         }
-        .disabled(model.phase != .ready || state.hasSheet)
+        .disabled(!state.canEdit)
         Divider()
         // ⌘1 is for 100%.
         Picker("Tools", selection: Binding(get: { state.tab }, set: { (state.tab, state.showsPanel) = ($0, true) })) {
@@ -116,10 +124,19 @@ private struct ViewItems: View {
         }
         .pickerStyle(.inline)
         .labelsHidden()
-        .disabled(model.phase != .ready || state.hasSheet)
+        .disabled(!state.canEdit)
         Button(state.showsPanel ? "Hide Panel" : "Show Panel", systemImage: "sidebar.right") { state.showsPanel.toggle() }
             .keyboardShortcut("i", modifiers: [.command, .option])
-            .disabled(model.phase != .ready || state.photoOnly)
+            .disabled(!state.canEdit || state.photoOnly)
+        Button(state.showsSidebar ? "Hide Sidebar" : "Show Sidebar", systemImage: "sidebar.left") { state.showsSidebar.toggle() }
+            .keyboardShortcut("s", modifiers: [.command, .control])
+            .disabled(state.photoOnly)
+        Divider()
+        // Esc does it too. Told to a menu, that key would be taken from everything else.
+        Button("Back to Grid", systemImage: "square.grid.2x2") { state.goBack() }
+            .disabled(state.mode != .photo || state.hasSheet)
+        SortPicker(browser: state.browser)
+            .disabled(state.mode != .grid)
         Divider()
     }
 }

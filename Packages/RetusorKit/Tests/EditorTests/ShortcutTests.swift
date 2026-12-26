@@ -23,6 +23,14 @@ import Testing
         #expect(try pressed("q", code: 12) == nil)
     }
 
+    /// By the key, as it types nothing on any layout. Such keys always come with the function flag.
+    @Test func arrowsStep() throws {
+        #expect(try pressed("\u{F702}", code: 123, [.function, .numericPad]) == .previous)
+        #expect(try pressed("\u{F703}", code: 124, [.function, .numericPad]) == .next)
+        #expect(try pressed("\u{F702}", code: 123, [.function, .numericPad, .command]) == nil)
+        #expect(try pressed("\u{F700}", code: 126, [.function, .numericPad]) == nil)
+    }
+
     /// Caps Lock is on by accident; the others belong to menus.
     @Test func modifiersMakeItAnotherKey() throws {
         #expect(try pressed("f", code: 3, .command) == nil)

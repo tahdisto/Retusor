@@ -1,0 +1,270 @@
+import AppKit
+import Editor
+import Library
+import SwiftUI
+
+/// The photos of a folder, or in a row under the photo that's open.
+struct PhotoGrid: NSViewRepresentable {
+    enum Style { case grid, strip }
+
+    let style: Style
+    let browser: PhotoBrowser
+    let loader: ThumbnailLoader
+    /// Hidden rather than gone, so that it's where it was when one comes back to it.
+    let isShown: Bool
+    // Read here, so that SwiftUI updates the view when they change.
+    let selection: IndexSet
+    let current: PhotoID?
+    let open: (PhotoItem) -> Void
+
+    func makeCoordinator() -> GridKeeper { GridKeeper(style: style, browser: browser, loader: loader) }
+
+    func makeNSView(context: Context) -> NSView {
+        // A view that hides itself inside another: SwiftUI has its own idea of whether its views are hidden.
+        let box = NSView()
+        context.coordinator.scroll.frame = box.bounds
+        context.coordinator.scroll.autoresizingMask = [.width, .height]
+        box.addSubview(context.coordinator.scroll)
+        return box
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        context.coordinator.open = open
+        context.coordinator.update(isShown: isShown, selection: selection, current: current)
+    }
+}
+
+/// Keeps a collection view the same as the browser's list.
+final class GridKeeper: NSObject, NSCollectionViewDataSource, NSCollectionViewDelegate {
+    let scroll = NSScrollView()
+    var open: ((PhotoItem) -> Void)?
+
+    private let style: PhotoGrid.Style
+    private let browser: PhotoBrowser
+    private let loader: ThumbnailLoader
+    private let collection = PhotoCollectionView()
+    /// What's on screen. The browser's own is ahead of it until its update has come.
+    private var list: any PhotoList = ItemList([])
+    private var source: BrowserSource?
+    private var following: Task<Void, Never>?
+    private var isShown = false
+    private var isSyncing = false
+    /// No photos have been shown yet.
+    private var isFirst = true
+
+    init(style: PhotoGrid.Style, browser: PhotoBrowser, loader: ThumbnailLoader) {
+        (self.style, self.browser, self.loader) = (style, browser, loader)
+        super.init()
+        collection.keeper = self
+        collection.collectionViewLayout = style == .grid ? Self.gridLayout() : Self.stripLayout()
+        collection.register(PhotoCell.self, forItemWithIdentifier: PhotoCell.id)
+        collection.dataSource = self
+        collection.delegate = self
+        collection.isSelectable = true
+        collection.allowsMultipleSelection = style == .grid
+        collection.allowsEmptySelection = true
+        collection.backgroundColors = [.clear]
+        collection.setAccessibilityLabel(style == .grid ? "Photos" : "Filmstrip")
+        scroll.documentView = collection
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = style == .grid
+        scroll.hasHorizontalScroller = false
+        scroll.isHidden = true
+        following = Task { [weak self, updates = browser.updates()] in
+            for await update in updates { self?.apply(update) }
+        }
+        for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(windowChanged), name: name, object: nil)
+        }
+    }
+
+    deinit { following?.cancel() }
+
+    private static func gridLayout() -> NSCollectionViewLayout {
+        NSCollectionViewCompositionalLayout { _, environment in
+            // At least a point: before the window has a size there's no width, and cells without one never fill a row.
+            let width = max(1, environment.container.effectiveContentSize.width - 16), columns = max(1, Int(width / 164)), side = max(1, width / Double(columns))
+            let item = NSCollectionLayoutItem(layoutSize: .init(widthDimension: .absolute(side), heightDimension: .absolute(side)))
+            let group = NSCollectionLayoutGroup.horizontal(layoutSize: .init(widthDimension: .absolute(width), heightDimension: .absolute(side)), subitem: item, count: columns)
+            let section = NSCollectionLayoutSection(group: group)
+            section.contentInsets = .init(top: 8, leading: 8, bottom: 8, trailing: 8)
+            return section
+        }
+    }
+
+    private static func stripLayout() -> NSCollectionViewLayout {
+        let item = NSCollectionLayoutItem(layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .fractionalHeight(1)))
+        let section = NSCollectionLayoutSection(group: .horizontal(layoutSize: .init(widthDimension: .absolute(84), heightDimension: .fractionalHeight(1)), subitems: [item]))
+        let configuration = NSCollectionViewCompositionalLayoutConfiguration()
+        configuration.scrollDirection = .horizontal
+        return NSCollectionViewCompositionalLayout(section: section, configuration: configuration)
+    }
+
+    // MARK: Following the browser
+
+    func update(isShown: Bool, selection: IndexSet, current: PhotoID?) {
+        let appears = isShown && !self.isShown
+        self.isShown = isShown
+        scroll.isHidden = !isShown
+        select(selection, current)
+        guard appears else { return }
+        // Not in the middle of SwiftUI's own layout. The width may be another one now.
+        Task {
+            guard self.isShown else { return }
+            collection.layoutSubtreeIfNeeded()
+            reveal(current)
+            takeKeyboard()
+        }
+    }
+
+    private func takeKeyboard() {
+        guard style == .grid, isShown, let window = collection.window, !(window.firstResponder is NSText) else { return }
+        window.makeFirstResponder(collection)
+    }
+
+    private func apply(_ update: ListUpdate) {
+        let isAnother = source != browser.source, before = list
+        source = browser.source
+        isSyncing = true
+        if let steps = update.steps, !isAnother {
+            func paths(_ places: IndexSet) -> Set<IndexPath> { Set(places.map { IndexPath(item: $0, section: 0) }) }
+            if !steps.removed.isEmpty || !steps.inserted.isEmpty {
+                collection.performBatchUpdates {
+                    list = update.list
+                    collection.deleteItems(at: paths(steps.removed))
+                    collection.insertItems(at: paths(steps.inserted))
+                }
+            }
+            list = update.list
+            for path in paths(steps.changed) { (collection.item(at: path) as? PhotoCell).map { show(path.item, in: $0) } }
+        } else {
+            list = update.list
+            collection.reloadData()
+            if isAnother, style == .grid { collection.scroll(NSPoint(x: 0, y: -scroll.contentInsets.top)) } else if before.count > 0 { reveal(browser.current) }
+        }
+        isSyncing = false
+        select(browser.selection, browser.current)
+        // At launch the system gives it to the sidebar. Later it's there because the person is going through the folders.
+        if isFirst, list.count > 0 {
+            isFirst = false
+            takeKeyboard()
+        }
+        collection.setAccessibilityValue("\(list.count) photos")
+    }
+
+    private func select(_ selection: IndexSet, _ current: PhotoID?) {
+        let wanted: IndexSet = style == .grid ? selection : current.flatMap { list.index(of: $0) }.map { [$0] } ?? []
+        // Its update is still on the way.
+        guard (wanted.max() ?? -1) < list.count else { return }
+        let paths = Set(wanted.map { IndexPath(item: $0, section: 0) })
+        guard collection.selectionIndexPaths != paths else { return }
+        isSyncing = true
+        collection.selectionIndexPaths = paths
+        isSyncing = false
+        if style == .strip { reveal(current) }
+    }
+
+    private func reveal(_ id: PhotoID?) {
+        guard let id, let index = list.index(of: id), index < collection.numberOfItems(inSection: 0) else { return }
+        let path = IndexPath(item: index, section: 0)
+        if style == .grid {
+            // Not at all if the whole of it can be seen, below the toolbar.
+            guard let place = collection.collectionViewLayout?.layoutAttributesForItem(at: path)?.frame.insetBy(dx: 0, dy: -8) else { return }
+            let top = scroll.contentInsets.top, seen = scroll.contentView.bounds.insetBy(dx: 0, dy: top / 2).offsetBy(dx: 0, dy: top / 2)
+            guard !(seen.minY...max(seen.minY, seen.maxY) ~= place.minY && seen.maxY >= place.maxY) else { return }
+            let isNear = seen.intersects(place), room = max(-top, collection.frame.height - scroll.contentView.bounds.height)
+            let wanted = !isNear ? place.midY - seen.height / 2 : place.minY < seen.minY ? place.minY : place.maxY - seen.height
+            scroll.contentView.scroll(to: NSPoint(x: scroll.contentView.bounds.minX, y: min(max(wanted - top, -top), room)))
+            scroll.reflectScrolledClipView(scroll.contentView)
+        } else {
+            collection.scrollToItems(at: [path], scrollPosition: .centeredHorizontally)
+        }
+    }
+
+    @objc private func windowChanged() { for case let cell as PhotoCell in collection.visibleItems() { (cell.view as? PhotoCellView)?.colorBorder() } }
+
+    // MARK: Cells
+
+    func numberOfSections(in collectionView: NSCollectionView) -> Int { 1 }
+    func collectionView(_ collectionView: NSCollectionView, numberOfItemsInSection section: Int) -> Int { list.count }
+
+    func collectionView(_ collectionView: NSCollectionView, itemForRepresentedObjectAt path: IndexPath) -> NSCollectionViewItem {
+        let cell = collectionView.makeItem(withIdentifier: PhotoCell.id, for: path) as! PhotoCell
+        show(path.item, in: cell)
+        return cell
+    }
+
+    func collectionView(_ collectionView: NSCollectionView, didEndDisplaying item: NSCollectionViewItem, forRepresentedObjectAt path: IndexPath) { (item as? PhotoCell)?.letGo() }
+
+    private func show(_ index: Int, in cell: PhotoCell) {
+        let item = list[index]
+        cell.show(item, from: loader, showsMarks: style == .grid) { [weak self] in self?.open?(item) }
+    }
+
+    // MARK: The person's choice
+
+    func collectionView(_ collectionView: NSCollectionView, didSelectItemsAt paths: Set<IndexPath>) { chosen() }
+    func collectionView(_ collectionView: NSCollectionView, didDeselectItemsAt paths: Set<IndexPath>) { chosen() }
+
+    private func chosen() {
+        guard !isSyncing else { return }
+        if style == .grid {
+            browser.selection = IndexSet(collection.selectionIndexPaths.map(\.item))
+        } else if let index = collection.selectionIndexPaths.first?.item, index < list.count {
+            open?(list[index])
+        }
+    }
+
+    fileprivate func openChosen() {
+        guard let index = browser.current.flatMap({ list.index(of: $0) }) ?? collection.selectionIndexPaths.map(\.item).min(), index < list.count else { return }
+        open?(list[index])
+    }
+
+    /// With nothing selected the system's own arrows do nothing.
+    fileprivate func chooseFirst() -> Bool {
+        guard collection.selectionIndexPaths.isEmpty, let first = collection.indexPathsForVisibleItems().min() else { return false }
+        collection.selectItems(at: [first], scrollPosition: [])
+        chosen()
+        return true
+    }
+
+    fileprivate func menu(at place: NSPoint) -> NSMenu? {
+        guard let path = collection.indexPathForItem(at: place), path.item < list.count else { return nil }
+        if !collection.selectionIndexPaths.contains(path) {
+            collection.selectionIndexPaths = [path]
+            chosen()
+        }
+        let menu = NSMenu()
+        if style == .grid { menu.addItem(withTitle: "Open", action: #selector(openFromMenu), keyEquivalent: "").target = self }
+        menu.addItem(withTitle: "Show in Finder", action: #selector(showInFinder), keyEquivalent: "").target = self
+        return menu
+    }
+
+    @objc private func openFromMenu() { openChosen() }
+    @objc private func showInFinder() {
+        let urls = collection.selectionIndexPaths.compactMap { path in if path.item < list.count, case .file(let url) = list[path.item].id { url } else { nil } }
+        NSWorkspace.shared.activateFileViewerSelecting(urls)
+    }
+}
+
+private final class PhotoCollectionView: NSCollectionView {
+    weak var keeper: GridKeeper?
+
+    override func keyDown(with event: NSEvent) {
+        switch event.keyCode {
+        case 36, 49, 76:
+            // Held down, it would go on in the photo.
+            if !event.isARepeat, allowsMultipleSelection { keeper?.openChosen() }
+        case 123...126:
+            if keeper?.chooseFirst() != true { super.keyDown(with: event) }
+        default: super.keyDown(with: event)
+        }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        super.mouseDown(with: event)
+        if event.clickCount == 2, allowsMultipleSelection, indexPathForItem(at: convert(event.locationInWindow, from: nil)) != nil { keeper?.openChosen() }
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? { keeper?.menu(at: convert(event.locationInWindow, from: nil)) }
+}

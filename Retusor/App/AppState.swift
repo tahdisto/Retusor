@@ -12,12 +12,19 @@ enum PanelTab: String, CaseIterable, Identifiable {
     var id: Self { self }
 }
 
+/// What the middle of the window shows.
+enum CenterMode { case grid, photo }
+
 /// The window's own state, and what menus, keys and dropped files do to the photo.
 @Observable final class AppState {
     static let shared = AppState()
 
     let model: EditorModel
     let crop: CropTool
+    let browser: PhotoBrowser
+    let loader: ThumbnailLoader
+    private(set) var mode = CenterMode.grid
+    var showsSidebar = true
     var tab = PanelTab.edit {
         didSet {
             guard tab != oldValue else { return }
@@ -43,7 +50,7 @@ enum PanelTab: String, CaseIterable, Identifiable {
     /// open.
     var staysOpen = false
     /// Whether there's something to edit, and more than only the photo is shown.
-    var hasPanel: Bool { !photoOnly && (model.phase == .ready || (model.phase == .loading && staysOpen)) }
+    var hasPanel: Bool { mode == .photo && !photoOnly && (model.phase == .ready || (model.phase == .loading && staysOpen)) }
     var picksFromPhotos = false
     /// A photo picked from Photos is on its way, maybe from iCloud.
     private(set) var isCopying = false
@@ -51,6 +58,11 @@ enum PanelTab: String, CaseIterable, Identifiable {
     @ObservationIgnored private var request = 0
     /// The space bar is down: a drag moves the photo, whatever tool is active.
     var isHandHeld = false
+    /// Whether commands may change the photo: it's on screen, and nothing is asked over it. In the grid the last one stays
+    /// open, unseen.
+    var canEdit: Bool { mode == .photo && model.phase == .ready && !hasSheet }
+    /// The one a command about a photo is for.
+    var shownPhoto: PhotoID? { mode == .photo ? model.openID : browser.current }
     /// Something is asked over the window, which waits for it.
     var hasSheet: Bool { exports || picksFromPhotos }
     var exports = false { didSet { if exports, !oldValue { finishTyping() } } }
@@ -71,15 +83,76 @@ enum PanelTab: String, CaseIterable, Identifiable {
             guard let device = MTLCreateSystemDefaultDevice() else { throw CocoaError(.featureUnsupported) }
             try files.createDirectory(at: support, withIntermediateDirectories: true)
             let renderer = try Renderer(device: device)
-            model = EditorModel(renderer: renderer, decoder: PhotoDecoder(device: device), store: EditStore(appData: support.appending(path: "Edits", directoryHint: .isDirectory)),
-                                exporter: PhotoExporter(renderer: renderer, device: device), folders: FolderAccess(storage: support.appending(path: "Folders.plist")))
+            let store = EditStore(appData: support.appending(path: "Edits", directoryHint: .isDirectory)), folders = FolderAccess(storage: support.appending(path: "Folders.plist"))
+            let thumbnails = ThumbnailCache(folder: URL.cachesDirectory.appending(path: "Thumbnails", directoryHint: .isDirectory))
+            model = EditorModel(renderer: renderer, decoder: PhotoDecoder(device: device), store: store, exporter: PhotoExporter(renderer: renderer, device: device), folders: folders)
             crop = CropTool(model: model)
+            browser = PhotoBrowser(folders: folders, lister: FolderLister(cache: URL.cachesDirectory.appending(path: "Headers", directoryHint: .isDirectory)), store: store,
+                                   storage: support.appending(path: "Browser.json"))
+            loader = ThumbnailLoader(cache: thumbnails, store: store)
+            thumbnails.trim()
+            browser.photoMoved = { [model] _, place in Task { await model.moved(to: place) } }
         } catch {
             let alert = NSAlert()
             alert.messageText = "Retușor can't start on this Mac."
             alert.informativeText = error.localizedDescription
             alert.runModal()
             exit(1)
+        }
+    }
+
+    // MARK: Browsing
+
+    func show(_ source: BrowserSource) {
+        Task {
+            if mode == .photo { await leavePhoto() }
+            await browser.show(source)
+        }
+    }
+
+    /// From the grid or the filmstrip.
+    func open(_ item: PhotoItem) {
+        guard case .file(let url) = item.id else { return }
+        browser.select(item.id)
+        if model.openID == item.id, model.phase == .ready {
+            mode = .photo
+        } else {
+            openPhoto(url)
+        }
+    }
+
+    /// To the grid. The photo stays open behind it.
+    func goBack() { Task { await leavePhoto() } }
+
+    private func leavePhoto() async {
+        finishTyping()
+        leaveTools()
+        photoOnly = false
+        isHandHeld = false
+        mode = .grid
+        await model.flush()
+        if let id = model.openID { await browser.editsChanged(id) }
+    }
+
+    func addFolderPanel() { chooseFolder("Choose a folder with photos.", "Add") { [browser] in await browser.addFolder($0) } }
+
+    func locatePanel(_ folder: SavedFolder) {
+        chooseFolder("Choose where “\(folder.name)” is now.", folder.state == .needsAccess ? "Allow" : "Choose", at: folder.url) { [browser] in await browser.locateFolder(folder.id, at: $0) }
+    }
+
+    func remove(_ folder: SavedFolder) { Task { await browser.removeFolder(folder.id) } }
+
+    private func chooseFolder(_ message: String, _ prompt: String, at place: URL? = nil, _ then: @escaping (URL) async -> Void) {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.directoryURL = place
+        panel.message = message
+        panel.prompt = prompt
+        Task {
+            guard await panel.begin() == .OK, let url = panel.url else { return }
+            if mode == .photo { await leavePhoto() }
+            await then(url)
         }
     }
 
@@ -94,17 +167,38 @@ enum PanelTab: String, CaseIterable, Identifiable {
         }
     }
 
+    /// A photo from Finder, a drop or the Open window, or a folder.
     func open(_ url: URL) {
+        if (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true {
+            Task {
+                if mode == .photo { await leavePhoto() }
+                await browser.addFolder(url)
+            }
+        } else {
+            openPhoto(url)
+        }
+    }
+
+    private func openPhoto(_ url: URL) {
         finishTyping()
         request += 1
         isCopying = false
+        mode = .photo
         Task {
             title = url.lastPathComponent
             NSDocumentController.shared.noteNewRecentDocumentURL(url)
             leaveTools()
             await model.open(url, as: .file(url))
             await askForFolder()
+            await showNeighbors(of: url)
         }
+    }
+
+    /// The other photos in the folder, if it's open to the app.
+    private func showNeighbors(of url: URL) async {
+        let folder = url.deletingLastPathComponent(), id = PhotoID.file(url)
+        if browser.list.index(of: id) == nil, await model.mayUse(folder) { await browser.show(.folder(folder)) }
+        if model.openID == id { browser.select(id) }
     }
 
     /// `item` is what the system's photo picker handed over.
@@ -120,6 +214,7 @@ enum PanelTab: String, CaseIterable, Identifiable {
                 isCopying = false
                 leaveTools()
                 title = item.name
+                mode = .photo
                 await model.open(copy, as: .photos(item.identifier))
             } catch {
                 guard request == self.request else { return }
@@ -182,7 +277,13 @@ enum PanelTab: String, CaseIterable, Identifiable {
             if key == .original { model.showsOriginal = false } else { isHandHeld = false }
             return true
         }
-        guard model.phase == .ready else { return false }
+        guard mode == .photo, !hasSheet else { return false }
+        // Also while a photo is opening, or if it can't be.
+        guard model.phase == .ready else {
+            guard key == .cancel else { return false }
+            if isDown { goBack() }
+            return true
+        }
         switch key {
         case .original:
             model.showsOriginal = isDown
@@ -194,18 +295,21 @@ enum PanelTab: String, CaseIterable, Identifiable {
             guard tab == .crop else { return false }
             if isDown { leaveCrop() }
         case .cancel:
-            guard picksWhite || tab == .crop || photoOnly else { return false }
             if isDown {
                 if picksWhite {
                     picksWhite = false
                 } else if tab == .crop {
                     if crop.drawsGuides { crop.drawsGuides = false } else { cancelCrop() }
-                } else {
+                } else if photoOnly {
                     photoOnly = false
+                } else {
+                    goBack()
                 }
             }
         case .hand:
             isHandHeld = isDown
+        case .previous, .next:
+            return false
         }
         return true
     }

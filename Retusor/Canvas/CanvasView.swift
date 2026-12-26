@@ -20,6 +20,14 @@ final class CanvasView: NSView, CALayerDelegate {
     var cropFrame: CGRect? { didSet { if cropFrame != oldValue { window?.invalidateCursorRects(for: self) } } }
     /// Something is picked or drawn on the photo, which has a pointer of its own.
     var tool = false { didSet { if tool != oldValue { window?.invalidateCursorRects(for: self) } } }
+    /// False while the grid is in its place: the canvas is then only a background.
+    var isShown = true {
+        didSet {
+            guard isShown != oldValue else { return }
+            if isShown { window?.makeFirstResponder(self) }
+            Task { followHeadroom() }
+        }
+    }
     var isHDR = false {
         didSet {
             // Not in the middle of SwiftUI's own update: it may change what's drawn.
@@ -87,7 +95,7 @@ final class CanvasView: NSView, CALayerDelegate {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        window?.makeFirstResponder(self)
+        if isShown { window?.makeFirstResponder(self) }
         resized()
         followHeadroom()
     }
@@ -111,7 +119,7 @@ final class CanvasView: NSView, CALayerDelegate {
 
     /// Asks the screen for as much brightness above white as the photo has, and tells the engine how much there is.
     func followHeadroom() {
-        let isHDR = model.isShownInHDR && window != nil
+        let isHDR = model.isShownInHDR && window != nil && isShown
         metal.preferredDynamicRange = isHDR ? .high : .standard
         metal.contentsHeadroom = isHDR ? min(Self.mostHeadroom, max(2, Double(model.photo?.source.headroom ?? 1))) : 1
         if isHDR, headroomWatch == nil {
@@ -138,7 +146,7 @@ final class CanvasView: NSView, CALayerDelegate {
         CATransaction.setDisableActions(true)
         previewLayer.frame = CGRect(x: covered.leading, y: covered.top, width: max(0, bounds.width - covered.leading - covered.trailing),
                                     height: max(0, bounds.height - covered.top - covered.bottom))
-        previewLayer.isHidden = model.frame != nil || model.preview == nil
+        previewLayer.isHidden = !isShown || model.frame != nil || model.preview == nil
         previewLayer.contents = previewLayer.isHidden ? nil : model.preview
         CATransaction.commit()
         guard let pipeline, metal.drawableSize.width > 0, let commands = queue?.makeCommandBuffer(), let drawable = metal.nextDrawable() else { return }
@@ -155,7 +163,7 @@ final class CanvasView: NSView, CALayerDelegate {
         pass.colorAttachments[0].storeAction = .store
         pass.colorAttachments[0].clearColor = MTLClearColor(red: Double(background.x), green: Double(background.y), blue: Double(background.z), alpha: 1)
         guard let encoder = commands.makeRenderCommandEncoder(descriptor: pass) else { return }
-        if let frame = model.frame {
+        if isShown, let frame = model.frame {
             let canvas = PixelSize(width: drawable.texture.width, height: drawable.texture.height), output = model.framePictureSize
             let place = model.viewport.place(frame.region, canvas: canvas, output: output), size = canvas.cgSize
             var edges = SIMD4<Float>(Float(place.minX / size.width * 2 - 1), Float(1 - place.minY / size.height * 2),

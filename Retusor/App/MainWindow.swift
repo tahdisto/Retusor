@@ -15,92 +15,139 @@ struct MainWindow: View {
         return Binding(get: { isShown }, set: { if state.hasPanel, $0 != state.showsPanel { state.showsPanel = $0 } })
     }
 
-    var body: some View {
-        center
-            .overlay(alignment: .top) { NoticeBanner(model: model) }
-            .overlay {
-                // The welcome screen says it in its own words.
-                if model.phase == .loading || (model.phase == .ready && state.isCopying) {
-                    ProgressView().controlSize(.small).padding(10).glassEffect(in: .circle)
-                        .accessibilityLabel(state.isCopying ? "Copying from Photos" : "Opening")
-                }
-            }
-            .frame(minWidth: 560, maxWidth: .infinity, minHeight: 600, maxHeight: .infinity)
-            .inspector(isPresented: showsPanel) {
-                SidePanel(state: state, model: model)
-                    .inspectorColumnWidth(min: 290, ideal: 312, max: 420)
-            }
-            // A change that comes while the last one is still moving is lost, and then reported as the person's.
-            .transaction(value: showsPanel.wrappedValue) { $0.disablesAnimations = true }
-            .transaction(value: state.photoOnly) { $0.disablesAnimations = true }
-            .onChange(of: model.phase) { _, phase in
-                if phase != .loading { state.staysOpen = phase == .ready }
-                // There's no photo to show alone, and the toolbar is needed.
-                if case .failed = phase { state.photoOnly = false }
-            }
-            .navigationTitle(model.phase == .empty ? "" : state.title)
-            .navigationSubtitle(subtitle)
-            .toolbar { if !state.photoOnly { toolbar } }
-            .toolbarVisibility(state.photoOnly ? .hidden : .visible, for: .windowToolbar)
-            .sheet(isPresented: $state.exports) { ExportSheet(state: state, model: model) }
-            .overlay { if isTargeted { Rectangle().strokeBorder(Color.accentColor, lineWidth: 3).allowsHitTesting(false) } }
-            .onDrop(of: [.fileURL], isTargeted: $isTargeted) { providers in
-                guard let provider = providers.first else { return false }
-                _ = provider.loadObject(ofClass: URL.self) { url, _ in
-                    if let url { Task { @MainActor in state.open(url) } }
-                }
-                return true
-            }
-            .sheet(isPresented: $state.picksFromPhotos) {
-                PhotosPicker { photo in
-                    state.picksFromPhotos = false
-                    if let photo { state.open(photo) }
-                }
-                .frame(width: 900, height: 620)
-            }
+    private var showsSidebar: Binding<NavigationSplitViewVisibility> {
+        let isShown = state.showsSidebar && !state.photoOnly
+        return Binding(get: { isShown ? .all : .detailOnly }, set: { if !state.photoOnly, ($0 != .detailOnly) != state.showsSidebar { state.showsSidebar = $0 != .detailOnly } })
     }
 
-    /// How large the photo is, and where its edits go when that isn't beside it.
+    var body: some View {
+        NavigationSplitView(columnVisibility: showsSidebar) {
+            Sidebar(state: state, browser: state.browser)
+                // Left there, it would keep the toolbar in place.
+                .toolbar(removing: state.photoOnly ? .sidebarToggle : nil)
+                .navigationSplitViewColumnWidth(min: 180, ideal: 220, max: 320)
+        } detail: {
+            detail
+        }
+        .transaction(value: state.photoOnly) { $0.disablesAnimations = true }
+        .overlay { if isTargeted { Rectangle().strokeBorder(Color.accentColor, lineWidth: 3).allowsHitTesting(false) } }
+        .onDrop(of: [.fileURL], isTargeted: $isTargeted) { providers in
+            guard let provider = providers.first else { return false }
+            _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                if let url { Task { @MainActor in state.open(url) } }
+            }
+            return true
+        }
+        .sheet(isPresented: $state.exports) { ExportSheet(state: state, model: model) }
+        .sheet(isPresented: $state.picksFromPhotos) {
+            PhotosPicker { photo in
+                state.picksFromPhotos = false
+                if let photo { state.open(photo) }
+            }
+            .frame(width: 900, height: 620)
+        }
+        .task { await state.browser.start() }
+    }
+
+    private var detail: some View {
+        // Both stay, so that each is as it was when one comes back to it.
+        ZStack {
+            PhotoCanvas(state: state, model: model)
+                .overlay(alignment: .bottom) { if state.mode == .photo, model.phase == .ready, !state.photoOnly, state.tab != .crop { ZoomControl(state: state, model: model) } }
+                .allowsHitTesting(state.mode == .photo)
+                .accessibilityHidden(state.mode != .photo)
+            PhotoGrid(style: .grid, browser: state.browser, loader: state.loader, isShown: state.mode == .grid, selection: state.browser.selection, current: state.browser.current) { state.open($0) }
+                .ignoresSafeArea(edges: .vertical)
+                .allowsHitTesting(state.mode == .grid)
+                .accessibilityHidden(state.mode != .grid)
+            if state.mode == .grid, state.browser.state != .photos { EmptyState(state: state, browser: state.browser) }
+            if state.mode == .photo, case .failed(let reason) = model.phase { FailedPhoto(state: state, reason: reason) }
+        }
+        .overlay(alignment: .top) { NoticeBanner(model: model) }
+        .overlay {
+            if state.isCopying || (state.mode == .photo && model.phase == .loading) {
+                ProgressView().controlSize(.small).padding(10).glassEffect(in: .circle)
+                    .accessibilityLabel(state.isCopying ? "Copying from Photos" : "Opening")
+            }
+        }
+        .frame(minWidth: 560, maxWidth: .infinity, minHeight: 600, maxHeight: .infinity)
+        .navigationTitle(title)
+        .navigationSubtitle(subtitle)
+        .toolbar { if !state.photoOnly { toolbar } }
+        .toolbarVisibility(state.photoOnly ? .hidden : .visible, for: .windowToolbar)
+        .inspector(isPresented: showsPanel) {
+            SidePanel(state: state, model: model)
+                .inspectorColumnWidth(min: 290, ideal: 312, max: 420)
+        }
+        // A change that comes while the last one is still moving is lost, and then reported as the person's.
+        .transaction(value: showsPanel.wrappedValue) { $0.disablesAnimations = true }
+        .onChange(of: model.phase) { _, phase in
+            if phase != .loading { state.staysOpen = phase == .ready }
+            state.loader.isOpeningPhoto = phase == .loading
+            // There's no photo to show alone, and the toolbar is needed.
+            if case .failed = phase { state.photoOnly = false }
+        }
+    }
+
+    private var title: String {
+        if state.mode == .photo { return state.title }
+        return if case .folder(let url) = state.browser.source { url.lastPathComponent } else { "Retușor" }
+    }
+
+    /// How large the photo is, and where its edits go when that isn't beside it. Of a folder, how many photos there are.
     private var subtitle: String {
+        guard state.mode == .photo else {
+            let count = state.browser.list.count, selected = state.browser.selection.count
+            guard state.browser.state == .photos else { return "" }
+            return selected > 1 ? "\(selected.formatted()) of \(count.formatted()) selected" : count == 1 ? "1 photo" : "\(count.formatted()) photos"
+        }
         guard model.phase == .ready else { return "" }
         let size = model.pictureSize
         return ["\(size.width) × \(size.height)", model.isReadOnly ? "View only" : model.saveLocation == .appData ? "Edits stored in Retușor" : nil]
             .compactMap(\.self).joined(separator: " · ")
     }
 
-    @ViewBuilder private var center: some View {
-        switch model.phase {
-        case .empty:
-            WelcomeView(state: state)
-        case .failed(let reason):
-            WelcomeView(state: state, problem: reason)
-        case .loading, .ready:
-            PhotoCanvas(state: state, model: model)
-                .overlay(alignment: .bottom) { if model.phase == .ready, !state.photoOnly, state.tab != .crop { ZoomControl(state: state, model: model) } }
+    @ToolbarContentBuilder private var toolbar: some ToolbarContent {
+        if state.mode == .grid {
+            ToolbarItem(placement: .primaryAction) {
+                Menu("Sort", systemImage: "arrow.up.arrow.down") { SortPicker(browser: state.browser) }
+                    .disabled(state.browser.state != .photos).help("Choose the order of the photos")
+            }
+        } else {
+            ToolbarItem(placement: .navigation) {
+                Button("Back", systemImage: "chevron.left") { state.goBack() }
+                    .help("Back to all photos (Esc)")
+            }
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button("Undo", systemImage: "arrow.uturn.backward") { model.undo() }
+                    .disabled(!model.canUndo).help("Undo (⌘Z)")
+                Button("Redo", systemImage: "arrow.uturn.forward") { model.redo() }
+                    .disabled(!model.canRedo).help("Redo (⇧⌘Z)")
+                Button(state.showsPanel ? "Hide Panel" : "Show Panel", systemImage: "sidebar.right") { state.showsPanel.toggle() }
+                    .disabled(model.phase != .ready).help("Show or hide the panel (⌥⌘I)")
+            }
+            ToolbarSpacer(.fixed, placement: .primaryAction)
+            // The one that matters most, at the very end.
+            ToolbarItem(placement: .primaryAction) {
+                Button("Export", systemImage: "square.and.arrow.up") { state.exports = true }
+                    // The toolbar draws it as glass of its own size; asked for glass here, it comes out in another.
+                    .buttonStyle(.borderedProminent)
+                    .disabled(model.phase != .ready).help("Save the finished photo to a file (⇧⌘E)")
+            }
         }
     }
+}
 
-    @ToolbarContentBuilder private var toolbar: some ToolbarContent {
-        ToolbarItem(placement: .navigation) {
-            Button("Open", systemImage: "folder") { state.openPanel() }
-                .help("Open a photo (⌘O)")
+/// In the toolbar and in the View menu.
+struct SortPicker: View {
+    @Bindable var browser: PhotoBrowser
+
+    var body: some View {
+        Picker("Sort By", selection: $browser.sort) {
+            Text("Capture Date").tag(PhotoSort.taken)
+            Text("Name").tag(PhotoSort.name)
         }
-        ToolbarItemGroup(placement: .primaryAction) {
-            Button("Undo", systemImage: "arrow.uturn.backward") { model.undo() }
-                .disabled(!model.canUndo).help("Undo (⌘Z)")
-            Button("Redo", systemImage: "arrow.uturn.forward") { model.redo() }
-                .disabled(!model.canRedo).help("Redo (⇧⌘Z)")
-            Button(state.showsPanel ? "Hide Panel" : "Show Panel", systemImage: "sidebar.right") { state.showsPanel.toggle() }
-                .disabled(model.phase != .ready).help("Show or hide the panel (⌥⌘I)")
-        }
-        ToolbarSpacer(.fixed, placement: .primaryAction)
-        // The one that matters most, at the very end.
-        ToolbarItem(placement: .primaryAction) {
-            Button("Export", systemImage: "square.and.arrow.up") { state.exports = true }
-                // The toolbar draws it as glass of its own size; asked for glass here, it comes out in another.
-                .buttonStyle(.borderedProminent)
-                .disabled(model.phase != .ready).help("Save the finished photo to a file (⇧⌘E)")
-        }
+        .pickerStyle(.inline)
     }
 }
 

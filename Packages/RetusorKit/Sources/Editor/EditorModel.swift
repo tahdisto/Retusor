@@ -33,6 +33,8 @@ import Observation
     public private(set) var url: URL?
     /// Goes up with every photo that's opened.
     public private(set) var visit = 0
+    /// The photo that's open or being opened.
+    public var openID: PhotoID? { id }
     /// Not from the Photos library, whose photos are opened from a copy.
     public var isFromFile: Bool { if case .file = id { true } else { false } }
 
@@ -255,6 +257,9 @@ import Observation
         let folder = url.deletingLastPathComponent()
         return await folders.shouldAsk(for: folder) ? folder : nil
     }
+
+    /// Whether the folder was opened to the app, by itself or with one it's in.
+    public func mayUse(_ folder: URL) async -> Bool { await folders.open(folder) }
 
     /// Call with the folder the person has chosen.
     public func folderWasOpened(_ folder: URL) async {

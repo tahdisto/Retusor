@@ -10,12 +10,12 @@ struct PhotoCanvas: View {
     var body: some View {
         GeometryReader { room in
             // Read here, so that SwiftUI updates the canvas when any of it changes.
-            Canvas(state: state, model: model, frame: model.frame, viewport: model.viewport,
+            Canvas(state: state, model: model, isShown: state.mode == .photo, frame: model.frame, viewport: model.viewport,
                    hasPreview: model.preview != nil && model.frame == nil, picksWhite: state.picksWhite, isHandHeld: state.isHandHeld, cropFrame: state.tab == .crop ? state.crop.frame : nil,
                    drawsGuides: state.crop.drawsGuides, isHDR: model.isShownInHDR, covered: covered(room.safeAreaInsets))
                 .ignoresSafeArea()
         }
-        .overlay { if state.tab == .crop, model.phase == .ready { CropOverlay(tool: state.crop).ignoresSafeArea() } }
+        .overlay { if state.mode == .photo, state.tab == .crop, model.phase == .ready { CropOverlay(tool: state.crop).ignoresSafeArea() } }
     }
 
     /// The crop's handles need room around the photo.
@@ -30,6 +30,7 @@ struct PhotoCanvas: View {
     private struct Canvas: NSViewRepresentable {
         let state: AppState
         let model: EditorModel
+        let isShown: Bool
         let frame: RenderedFrame?
         let viewport: Viewport
         let hasPreview: Bool
@@ -44,6 +45,7 @@ struct PhotoCanvas: View {
         func makeNSView(context: Context) -> CanvasView { CanvasView(state: state, model: model) }
         func updateNSView(_ view: CanvasView, context: Context) {
             view.covered = covered
+            view.isShown = isShown
             view.cropFrame = cropFrame
             view.tool = drawsGuides || picksWhite
             view.isHandHeld = isHandHeld

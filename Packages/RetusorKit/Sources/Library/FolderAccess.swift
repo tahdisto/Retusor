@@ -134,15 +134,24 @@ public actor FolderAccess {
             let isAnother = folder.number.flatMap { known in number(url).map { $0 != known } } ?? false
             return isAnother || url.pathComponents.contains { $0 == ".Trash" || $0 == ".Trashes" } ? (nil, .missing, false) : (url, .ready, isStale)
         } catch CocoaError.fileNoSuchFile {
-            let values = URL.resourceValues(forKeys: [.volumeNameKey, .volumeUUIDStringKey], fromBookmarkData: folder.bookmark)
-            let mounted = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: [.volumeUUIDStringKey], options: []) ?? []
-            guard let volume = values?.volumeUUIDString, !mounted.contains(where: { (try? $0.resourceValues(forKeys: [.volumeUUIDStringKey]))?.volumeUUIDString == volume }) else {
-                return (nil, .missing, false)
-            }
-            return (nil, .offline(volume: values?.volumeName ?? "its disk"), false)
+            return (nil, whyGone(folder.bookmark), false)
         } catch {
+            // The sandbox says the same of a folder that's gone and of one it won't open. Without asking for access, the
+            // difference shows.
+            do {
+                _ = try URL(resolvingBookmarkData: folder.bookmark, options: [.withoutUI, .withoutMounting], relativeTo: nil, bookmarkDataIsStale: &isStale)
+            } catch CocoaError.fileNoSuchFile {
+                return (nil, whyGone(folder.bookmark), false)
+            } catch {}
             return (nil, .needsAccess, false)
         }
+    }
+
+    private func whyGone(_ bookmark: Data) -> SavedFolder.State {
+        let values = URL.resourceValues(forKeys: [.volumeNameKey, .volumeUUIDStringKey], fromBookmarkData: bookmark)
+        let mounted = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: [.volumeUUIDStringKey], options: []) ?? []
+        guard let volume = values?.volumeUUIDString, !mounted.contains(where: { (try? $0.resourceValues(forKeys: [.volumeUUIDStringKey]))?.volumeUUIDString == volume }) else { return .missing }
+        return .offline(volume: values?.volumeName ?? "its disk")
     }
 
     /// Nil where the file system makes up new ones each time a disk is connected.
