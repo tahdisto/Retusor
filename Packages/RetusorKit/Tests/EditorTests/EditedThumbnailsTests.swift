@@ -1,0 +1,95 @@
+import CoreGraphics
+import Decode
+import Edits
+import Engine
+import Export
+import Foundation
+import ImageIO
+import Library
+import Testing
+import TestSupport
+@testable import Editor
+
+@Suite struct EditedThumbnailsTests {
+    private let folder: URL
+    private let thumbnails: EditedThumbnails
+    private let decoder = PhotoDecoder(device: TestGPU.device)
+    private let renderer: Renderer
+
+    init() throws {
+        folder = try FixtureFiles.folder()
+        renderer = try Renderer(device: TestGPU.device)
+        thumbnails = EditedThumbnails(renderer: renderer, decoder: decoder)
+    }
+
+    private func document(_ change: (inout EditSettings) -> Void) -> EditDocument {
+        var document = EditDocument(seed: 5)
+        change(&document.settings)
+        return document
+    }
+
+    private func photo() throws -> URL {
+        let url = folder.appending(path: "a.heic")
+        try FixtureFiles.gainMapPhoto(at: url, type: .heic)
+        return url
+    }
+
+    /// The mean of each channel, 0 to 255, over a part given as shares of the sides.
+    private func mean(_ picture: ThumbnailPicture, _ part: CGRect = CGRect(x: 0, y: 0, width: 1, height: 1)) -> SIMD3<Double> {
+        let surface = picture.surface
+        surface.lock(options: .readOnly, seed: nil)
+        defer { surface.unlock(options: .readOnly, seed: nil) }
+        let bytes = surface.baseAddress.assumingMemoryBound(to: UInt8.self), width = Double(surface.width), height = Double(surface.height)
+        var sum = SIMD3<Double>(), count = 0.0
+        for y in Int(part.minY * height)..<Int(part.maxY * height) {
+            for x in Int(part.minX * width)..<Int(part.maxX * width) {
+                let at = y * surface.bytesPerRow + x * 4
+                sum += SIMD3(Double(bytes[at + 2]), Double(bytes[at + 1]), Double(bytes[at]))
+                count += 1
+            }
+        }
+        return sum / count
+    }
+
+    @Test func editsShowInTheThumbnail() async throws {
+        let url = try photo(), left = CGRect(x: 0.1, y: 0.1, width: 0.3, height: 0.8)
+        let plain = try #require(await thumbnails.picture(url, document { _ in })), dark = try #require(await thumbnails.picture(url, document { $0.light.exposure = -1 }))
+        #expect(plain.size == PixelSize(width: 512, height: 256) && !plain.isDraft)
+        #expect(mean(dark, left).y < mean(plain, left).y - 30)
+        let cropped = try #require(await thumbnails.picture(url, document { $0.geometry.crop = CGRect(x: 0, y: 0, width: 0.25, height: 1) }))
+        #expect(cropped.size.width < cropped.size.height)
+        let red = folder.appending(path: "red.png")
+        try FixtureFiles.flat(at: red, type: .png, size: PixelSize(width: 600, height: 400), color: CGColor(red: 0.8, green: 0.2, blue: 0.2, alpha: 1), space: CGColorSpace.sRGB)
+        let gray = mean(try #require(await thumbnails.picture(red, document { $0.film.isOn = true; $0.film.film = "kodak-tri-x-400" })))
+        #expect(abs(gray.x - gray.y) < 2 && abs(gray.y - gray.z) < 2)
+    }
+
+    @Test func itMatchesTheExport() async throws {
+        let url = try photo(), document = document { $0.light.contrast = 30; $0.film.isOn = true }, out = folder.appending(path: "out.png")
+        let picture = try #require(await thumbnails.picture(url, document))
+        try await PhotoExporter(renderer: renderer, device: TestGPU.device).export(try await decoder.decode(url), settings: document.settings,
+            options: ExportOptions(format: .png, longSide: 512), to: out, seed: document.seed)
+        let file = try #require(ThumbnailReader.decoded(out))
+        #expect(file.size == picture.size)
+        for part in [CGRect(x: 0, y: 0, width: 0.4, height: 1), CGRect(x: 0.6, y: 0, width: 0.4, height: 1)] {
+            let difference = mean(file, part) - mean(picture, part)
+            #expect(max(abs(difference.x), abs(difference.y), abs(difference.z)) <= 2, "\(difference)")
+        }
+    }
+
+    @Test func proRawOnFilmIsReadForFilm() {
+        var settings = EditSettings()
+        #expect(DecodeOptions.needed(for: settings, decoder: "9", format: .proRAW) == DecodeOptions(decoderVersion: "9"))
+        settings.hdr = true
+        #expect(DecodeOptions.needed(for: settings, decoder: nil, format: .proRAW).hdr && !DecodeOptions.needed(for: settings, decoder: nil, format: .raw).hdr)
+        settings.film.isOn = true
+        let onFilm = DecodeOptions.needed(for: settings, decoder: nil, format: .proRAW)
+        #expect(!onFilm.localToneMap && !onFilm.hdr && DecodeOptions.needed(for: settings, decoder: nil, format: .raw).localToneMap)
+    }
+
+    @Test func aFileThatCannotBeReadGivesNone() async throws {
+        let url = folder.appending(path: "bad.heic")
+        try Data("no photo".utf8).write(to: url)
+        #expect(await thumbnails.picture(url, document { $0.light.exposure = 1 }) == nil)
+    }
+}

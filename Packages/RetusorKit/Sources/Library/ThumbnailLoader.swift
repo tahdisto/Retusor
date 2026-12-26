@@ -36,6 +36,8 @@ import os
         override func isEqual(_ object: Any?) -> Bool { (object as? Key)?.id == id }
     }
 
+    /// Called with every photo whose thumbnail has to be looked at again.
+    private var watchers: [UUID: @MainActor (PhotoID) -> Void] = [:]
     /// Draws a photo with its edits. Nil if there are none that can be read.
     public var edited: (@Sendable (PhotoItem) async -> ThumbnailPicture?)?
     /// Holds back what would slow down a photo that's being opened.
@@ -91,8 +93,24 @@ import os
     /// After a photo's edits have changed, with what it looks like now.
     public func replace(_ item: PhotoItem, with picture: ThumbnailPicture) async {
         keep(picture, item)
+        for watcher in watchers.values { watcher(item.id) }
         cache.write(picture, ThumbnailCache.key(item, edits: item.marks.contains(.edited) ? await store.version(item.id) : nil))
     }
+
+    /// After a photo's edits have changed, when what it looks like has to be found out.
+    public func forget(_ id: PhotoID) {
+        memory.removeObject(forKey: Key(id))
+        for watcher in watchers.values { watcher(id) }
+    }
+
+    /// `changed` is called until `stopWatching` with what this returns.
+    public func watch(_ changed: @escaping @MainActor (PhotoID) -> Void) -> UUID {
+        let id = UUID()
+        watchers[id] = changed
+        return id
+    }
+
+    public func stopWatching(_ id: UUID) { watchers[id] = nil }
 
     // MARK: Steps
 

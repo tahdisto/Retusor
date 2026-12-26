@@ -117,6 +117,8 @@ import Observation
     @ObservationIgnored private var histogramVersion = -1
 
     @ObservationIgnored private var isDirty = false
+    /// Its picture isn't what it was when the photo was opened, or when that was last asked.
+    @ObservationIgnored private var isPictureChanged = false
     @ObservationIgnored private var saveFailed = false
     @ObservationIgnored private var autosave: Task<Void, Never>?
     @ObservationIgnored private var saving: Task<Void, Never>?
@@ -210,7 +212,7 @@ import Observation
         isDragLeftOver = isDragLeftOver || isDragging
         isLeaving = false
         visit += 1
-        (isReadOnly, isDirty, isDragging, drafts) = (false, false, false, false)
+        (isReadOnly, isDirty, isDragging, drafts, isPictureChanged) = (false, false, false, false, false)
         (original, stamp) = (nil, nil)
         otherReading = nil
         (thumbnail, fileWatcher, isFileGone) = (nil, nil, false)
@@ -321,6 +323,8 @@ import Observation
         watchFile()
     }
 
+    private static let goneNotice = "The photo isn't at its place anymore. You can still export it, and its edits are kept in Retușor."
+
     private func watchFile() {
         guard case .file(let url) = id else { return }
         fileWatcher = FileWatcher(url) { [weak self] in
@@ -340,11 +344,21 @@ import Observation
             guard !isFileGone else { return }
             isFileGone = true
             saveLocation = .appData
-            notice = "The photo isn't at its place anymore. You can still export it, and its edits are kept in Retușor."
+            notice = Self.goneNotice
             return
         }
-        // It's the same file, or it was never known which one it is.
-        guard isFileGone || original?.isEqual(there) == false else { return }
+        guard original?.isEqual(there) == false else {
+            guard isFileGone else { return }
+            // The same one, back with its disk. What was edited meanwhile goes beside it.
+            isFileGone = false
+            failedOptions = nil
+            if notice == Self.goneNotice { notice = nil }
+            watchFile()
+            await flush()
+            guard id == self.id, let location = try? await store.moveBesidePhoto(id) else { return }
+            if id == self.id { saveLocation = location }
+            return
+        }
         await open(url, as: id)
     }
 
@@ -455,8 +469,19 @@ import Observation
         change { $0.color.whiteBalance = WhiteBalanceMath.neutralizing(color, source: photo.source) }
     }
 
+    /// What a thumbnail has to be made of, if edits have changed since the last time.
+    public func changedPicture() -> (id: PhotoID, photo: DecodedPhoto?, document: EditDocument)? {
+        guard isPictureChanged, let id else { return nil }
+        isPictureChanged = false
+        var document = document
+        document.settings = settings
+        // What's on screen may be without the film.
+        return (id, decodeOptions(showing: settings) == decodedWith ? photo : nil, document)
+    }
+
     private func edited() {
         isDirty = true
+        isPictureChanged = true
         autosave?.cancel()
         autosave = Task {
             try? await Task.sleep(for: Self.autosaveDelay)
@@ -480,11 +505,7 @@ import Observation
     private var decodeOptions: DecodeOptions { decodeOptions(showing: shownSettings) }
 
     private func decodeOptions(showing shown: EditSettings) -> DecodeOptions {
-        // Film has a curve of its own, and is exposed by the light that was there.
-        let isOnFilm = FilmCatalog.shared.film(for: shown.film) != nil && photo?.format ?? .proRAW == .proRAW
-        return DecodeOptions(decoderVersion: document.decoder, lensProfile: settings.optics.lensProfile, localToneMap: !isOnFilm,
-                      // Other RAW files have all of their light anyway.
-                      hdr: settings.hdr == true && !isOnFilm && photo?.format ?? .proRAW == .proRAW)
+        .needed(for: settings, showing: shown, decoder: document.decoder, format: photo?.format)
     }
 
     /// For a choice the RAW decoder makes. The photo stays on screen as it is until it's done.

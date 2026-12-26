@@ -23,6 +23,7 @@ enum CenterMode { case grid, photo }
     let crop: CropTool
     let browser: PhotoBrowser
     let loader: ThumbnailLoader
+    private let edited: EditedThumbnails
     private(set) var mode = CenterMode.grid
     var showsSidebar = true
     var showsFilmstrip = true
@@ -95,6 +96,11 @@ enum CenterMode { case grid, photo }
             browser = PhotoBrowser(folders: folders, lister: FolderLister(cache: URL.cachesDirectory.appending(path: "Headers", directoryHint: .isDirectory)), store: store,
                                    storage: support.appending(path: "Browser.json"))
             loader = ThumbnailLoader(cache: thumbnails, store: store)
+            edited = EditedThumbnails(renderer: try Renderer(device: device), decoder: PhotoDecoder(device: device))
+            loader.edited = { [edited] item in
+                guard case .file(let url) = item.id, let document = await store.peek(item.id) else { return nil }
+                return await edited.picture(url, document)
+            }
             thumbnails.trim()
             browser.photoMoved = { [model] _, place in Task { await model.moved(to: place) } }
         } catch {
@@ -149,8 +155,20 @@ enum CenterMode { case grid, photo }
         photoOnly = false
         isHandHeld = false
         mode = .grid
+        let left = model.changedPicture()
         await model.flush()
-        if let id = model.openID { await browser.editsChanged(id) }
+        if let left { await showEdits(left) }
+    }
+
+    /// In the grid and the filmstrip, of a photo that was just edited.
+    private func showEdits(_ left: (id: PhotoID, photo: DecodedPhoto?, document: EditDocument)) async {
+        await browser.editsChanged(left.id)
+        guard let item = browser.list.index(of: left.id).map({ browser.list[$0] }) else { return }
+        if let photo = left.photo, let picture = await edited.picture(photo, left.document) {
+            await loader.replace(item, with: picture)
+        } else {
+            loader.forget(item.id)
+        }
     }
 
     func addFolderPanel() { chooseFolder("Choose a folder with photos.", "Add") { [browser] in await browser.addFolder($0) } }
@@ -204,11 +222,11 @@ enum CenterMode { case grid, photo }
         isCopying = false
         mode = .photo
         Task {
-            let earlier = model.openID
+            let left = model.changedPicture()
             title = url.lastPathComponent
             leaveTools()
             await model.open(url, as: .file(url), first: first, after: pause)
-            if let earlier { await browser.editsChanged(earlier) }
+            if let left { Task { await showEdits(left) } }
             // Passed by for another one.
             guard model.openID == .file(url) else { return }
             // Going through a folder would leave nothing else in that menu.

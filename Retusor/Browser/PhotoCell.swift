@@ -26,6 +26,15 @@ final class PhotoCell: NSCollectionViewItem {
         request = loader.load(item) { [weak self] picture in self?.picture.picture = picture }
     }
 
+    /// The same photo looks different now.
+    func refresh(from loader: ThumbnailLoader) {
+        guard let item = photo else { return }
+        request?.cancel()
+        if let kept = loader.picture(item) { picture.picture = kept }
+        guard loader.picture(item)?.isDraft ?? true else { return }
+        request = loader.load(item) { [weak self] picture in self?.picture.picture = picture }
+    }
+
     /// Off the screen.
     func letGo() {
         request?.cancel()
@@ -36,40 +45,46 @@ final class PhotoCell: NSCollectionViewItem {
     override var isSelected: Bool { didSet { picture.isSelected = isSelected } }
 }
 
+/// Only layers, and nothing drawn while scrolling: a cell comes on screen many times a second.
 final class PhotoCellView: NSView {
-    private let image = CALayer(), border = CALayer(), marks = NSTextField(labelWithString: "")
+    private let image = CALayer(), border = CALayer(), marks = CALayer()
+    private var item: PhotoItem?
     private var open: (() -> Void)?
 
     var picture: ThumbnailPicture? {
         didSet {
             image.contents = picture?.surface
             image.backgroundColor = picture == nil ? NSColor.quaternarySystemFill.cgColor : nil
-            needsLayout = true
+            if picture?.size != oldValue?.size { needsLayout = true }
         }
     }
-    var showsMarks = true { didSet { marks.isHidden = !showsMarks } }
-    var isSelected = false { didSet { colorBorder() } }
+    var showsMarks = true
+    var isSelected = false { didSet { if isSelected != oldValue { colorBorder() } } }
 
     init() {
         super.init(frame: .zero)
         wantsLayer = true
+        layerContentsRedrawPolicy = .never
         image.contentsGravity = .resizeAspect
         image.minificationFilter = .trilinear
         image.preferredDynamicRange = .standard
         border.borderWidth = 3
         border.cornerRadius = 4
         border.isHidden = true
-        let still: [String: any CAAction] = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull(), "backgroundColor": NSNull(), "borderColor": NSNull()]
-        (image.actions, border.actions) = (still, still)
-        layer?.addSublayer(border)
-        layer?.addSublayer(image)
-        addSubview(marks)
-        marks.setAccessibilityElement(false)
+        marks.contentsGravity = .bottomLeft
+        let still: [String: any CAAction] = Dictionary(uniqueKeysWithValues: ["contents", "bounds", "position", "hidden", "backgroundColor", "borderColor", "contentsScale"].map { ($0, NSNull()) })
+        for part in [border, image, marks] {
+            part.actions = still
+            layer?.addSublayer(part)
+        }
         setAccessibilityElement(true)
         setAccessibilityRole(.image)
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() {}
 
     override func layout() {
         super.layout()
@@ -82,13 +97,7 @@ final class PhotoCellView: NSView {
         }
         image.frame = place
         border.frame = place.insetBy(dx: -5, dy: -5)
-        let size = marks.fittingSize
-        marks.frame = CGRect(x: place.minX + 5, y: place.minY + 4, width: min(size.width, place.width - 10), height: size.height)
-    }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        colorBorder()
+        marks.frame = CGRect(x: place.minX + 4, y: place.minY + 3, width: max(0, place.width - 8), height: 20)
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -96,34 +105,81 @@ final class PhotoCellView: NSView {
         colorBorder()
     }
 
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        if let item { showMarks(item) }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        colorBorder()
+    }
+
     /// Also when the window becomes active or stops being it.
     func colorBorder() {
         border.isHidden = !isSelected
+        guard isSelected else { return }
         effectiveAppearance.performAsCurrentDrawingAppearance {
             border.borderColor = (window?.isKeyWindow == true ? NSColor.controlAccentColor : NSColor.unemphasizedSelectedContentBackgroundColor).cgColor
         }
     }
 
     func describe(_ item: PhotoItem, open: @escaping () -> Void) {
-        self.open = open
-        marks.attributedStringValue = Self.marks(item.marks)
-        needsLayout = true
-        var words = [item.name, item.taken?.formatted(date: .long, time: .omitted)].compactMap(\.self)
-        for (mark, word) in [(PhotoMarks.edited, "edited"), (.live, "Live Photo"), (.raw, "RAW"), (.hdr, "HDR"), (.inCloud, "in iCloud")] where item.marks.contains(mark) { words.append(word) }
-        setAccessibilityLabel(words.joined(separator: ", "))
-        setAccessibilityCustomActions([NSAccessibilityCustomAction(name: "Open") { [weak self] in self?.open?(); return true }])
+        (self.item, self.open) = (item, open)
+        showMarks(item)
     }
 
-    private static func marks(_ marks: PhotoMarks) -> NSAttributedString {
+    // MARK: For VoiceOver
+
+    override func accessibilityLabel() -> String? {
+        guard let item else { return nil }
+        var words = [item.name, item.taken?.formatted(date: .long, time: .omitted)].compactMap(\.self)
+        for (mark, word) in [(PhotoMarks.edited, "edited"), (.live, "Live Photo"), (.raw, "RAW"), (.hdr, "HDR"), (.inCloud, "in iCloud")] where item.marks.contains(mark) { words.append(word) }
+        return words.joined(separator: ", ")
+    }
+
+    override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
+        [NSAccessibilityCustomAction(name: "Open") { [weak self] in self?.open?(); return true }]
+    }
+
+    // MARK: Marks
+
+    private struct Drawn: Hashable { var marks: Int, scale: CGFloat }
+    /// Of the few combinations there are.
+    private static var drawn: [Drawn: CGImage?] = [:]
+
+    private func showMarks(_ item: PhotoItem) {
+        let scale = window?.backingScaleFactor ?? 2
+        marks.contentsScale = scale
+        marks.contents = showsMarks && !item.marks.isEmpty ? Self.image(item.marks, scale) : nil
+    }
+
+    private static func image(_ marks: PhotoMarks, _ scale: CGFloat) -> CGImage? {
+        let key = Drawn(marks: marks.rawValue, scale: scale)
+        if let known = drawn[key] { return known }
+        let text = text(marks), size = text.size(), width = Int(((size.width + 8) * scale).rounded(.up)), height = Int(20 * scale)
+        let canvas = text.length == 0 ? nil : CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        if let canvas {
+            canvas.scaleBy(x: scale, y: scale)
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: canvas, flipped: false)
+            text.draw(at: NSPoint(x: 3, y: 3))
+            NSGraphicsContext.restoreGraphicsState()
+        }
+        let image = canvas?.makeImage()
+        drawn[key] = image
+        return image
+    }
+
+    private static func text(_ marks: PhotoMarks) -> NSAttributedString {
         let result = NSMutableAttributedString(), shadow = NSShadow()
         shadow.shadowColor = .black.withAlphaComponent(0.8)
         shadow.shadowBlurRadius = 2
         func space() { if result.length > 0 { result.append(NSAttributedString(string: "  ")) } }
         for (mark, symbol) in [(PhotoMarks.edited, "slider.horizontal.3"), (.live, "livephoto"), (.inCloud, "icloud")] where marks.contains(mark) {
-            let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
-                .withSymbolConfiguration(.init(pointSize: 11, weight: .semibold).applying(.init(paletteColors: [.white])))
             let attachment = NSTextAttachment()
-            attachment.image = image
+            attachment.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+                .withSymbolConfiguration(.init(pointSize: 11, weight: .semibold).applying(.init(paletteColors: [.white])))
             space()
             result.append(NSAttributedString(attachment: attachment))
         }

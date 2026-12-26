@@ -47,6 +47,7 @@ final class GridKeeper: NSObject, NSCollectionViewDataSource, NSCollectionViewDe
     private var list: any PhotoList = ItemList([])
     private var source: BrowserSource?
     private var following: Task<Void, Never>?
+    private var watch: UUID?
     private var isShown = false
     private var isSyncing = false
     /// No photos have been shown yet.
@@ -74,6 +75,10 @@ final class GridKeeper: NSObject, NSCollectionViewDataSource, NSCollectionViewDe
         following = Task { [weak self, updates = browser.updates()] in
             for await update in updates { self?.apply(update) }
         }
+        watch = loader.watch { [weak self] id in
+            guard let self else { return }
+            for case let cell as PhotoCell in collection.visibleItems() where cell.photo?.id == id { cell.refresh(from: loader) }
+        }
         if style == .strip {
             scroll.contentView.postsFrameChangedNotifications = true
             NotificationCenter.default.addObserver(self, selector: #selector(resized), name: NSView.frameDidChangeNotification, object: scroll.contentView)
@@ -83,7 +88,10 @@ final class GridKeeper: NSObject, NSCollectionViewDataSource, NSCollectionViewDe
         }
     }
 
-    deinit { following?.cancel() }
+    isolated deinit {
+        following?.cancel()
+        watch.map(loader.stopWatching)
+    }
 
     private static func gridLayout() -> NSCollectionViewLayout {
         NSCollectionViewCompositionalLayout { _, environment in

@@ -149,6 +149,15 @@ try await measure("Folder of 2,000 HEIC, headers", target: 1000, runs: 5) { _ in
     _ = await lister.headers(of: try await lister.list(many, sort: .taken), in: many)
 }
 
+/// What the open photo feels while thumbnails of edited ones are made beside it.
+let beside = EditedThumbnails(renderer: try Renderer(device: device), decoder: PhotoDecoder(device: device)), working = Task.detached {
+    while !Task.isCancelled { _ = await beside.picture(heicURL, { var document = EditDocument(seed: 1); document.settings.light.exposure = 0.3; return document }()) }
+}
+try await slider("Light, thumbnails made beside it,", target: 16) { $0.light.exposure = $1 }
+try await measure("HEIC 24 MP, final, thumbnails beside it", target: 500, runs: 10) { _ in _ = try await decoder.decode(heicURL) }
+working.cancel()
+_ = await working.value
+
 try? FileManager.default.removeItem(at: folder)
 print(missed == 0 ? "All targets met." : "\(missed) missed.")
 exit(missed == 0 ? 0 : 1)

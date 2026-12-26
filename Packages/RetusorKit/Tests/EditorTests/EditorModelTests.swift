@@ -603,6 +603,9 @@ import UniformTypeIdentifiers
         try FixtureFiles.bayerDNG(at: url)
         await model.open(url, as: .file(url))
         try FileManager.default.removeItem(at: url)
+        for _ in 0..<500 where !model.isFileGone { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(model.notice != nil)
+        model.notice = nil
         // Plain RAW has all of its light already.
         model.setHDR(true)
         await model.settle()
@@ -886,6 +889,21 @@ import UniformTypeIdentifiers
         #expect(!model.isFileGone && model.settings.light.contrast == 30 && model.saveLocation == .besidePhoto(sidecar(url)) && exists(sidecar(url)))
     }
 
+    @Test func theSameFileBackIsNotReadAgain() async throws {
+        let url = try photo("a.png"), away = folder.appending(path: "away.png")
+        await model.open(url, as: .file(url))
+        let before = try #require(model.photo).source.id
+        try FileManager.default.moveItem(at: url, to: away)
+        for _ in 0..<500 where !model.isFileGone { try await Task.sleep(for: .milliseconds(10)) }
+        model.change { $0.light.exposure = 1 }
+        await model.flush()
+        #expect(model.saveLocation == .appData)
+        try FileManager.default.moveItem(at: away, to: url)
+        await model.lookForFile()
+        #expect(!model.isFileGone && model.notice == nil && model.photo?.source.id == before && model.canUndo)
+        #expect(model.saveLocation == .besidePhoto(sidecar(url)) && exists(sidecar(url)))
+    }
+
     @Test func aReplacedPhotoIsReadAgain() async throws {
         let url = try photo("a.png", gray: 0.2)
         await model.open(url, as: .file(url))
@@ -898,5 +916,18 @@ import UniformTypeIdentifiers
         #expect(try #require(model.photo).source.average(around: CGPoint(x: 100, y: 100), radius: 2)!.x > 0.3)
         // Ours is to write beside it, never into it.
         #expect(await model.flush() && exists(sidecar(url)))
+    }
+
+    @Test func whatWasChangedIsKnownOnLeaving() async throws {
+        let url = try photo("a.png")
+        await model.open(url, as: .file(url))
+        #expect(model.changedPicture() == nil)
+        model.change { $0.light.exposure = 1 }
+        let changed = try #require(model.changedPicture())
+        #expect(changed.id == .file(url) && changed.document.settings.light.exposure == 1 && changed.photo?.source.id == model.photo?.source.id)
+        // Told once.
+        #expect(model.changedPicture() == nil)
+        model.resetAll()
+        #expect(model.changedPicture()?.document.settings.isIdentity == true)
     }
 }
