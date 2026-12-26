@@ -2,6 +2,7 @@ import AppKit
 import CoreImage
 import Edits
 import Foundation
+import ImageIO
 import Photos
 import Synchronization
 import UniformTypeIdentifiers
@@ -242,7 +243,7 @@ public final class ApplePhotos: PhotoLibrary {
     public func save(_ save: PhotoSave, to id: String, progress: @escaping @Sendable (Double) -> Void) async throws -> LibraryPhoto {
         guard let asset = Self.asset(id) else { throw PhotoLibraryError.gone }
         // Asked to change one that can't be changed, Photos would end the app.
-        guard asset.canPerform(.content), !LibraryPhoto(asset).isLive else { throw PhotoLibraryError.readOnly }
+        guard asset.canPerform(.content) else { throw PhotoLibraryError.readOnly }
         guard LibraryPhoto(asset).mark.isSame(as: save.expected) else { throw PhotoLibraryError.changedElsewhere }
         let (input, _) = try await input(of: asset, base: .underOurs) { _ in }
         let output = PHContentEditingOutput(contentEditingInput: input.value)
@@ -251,7 +252,7 @@ public final class ApplePhotos: PhotoLibrary {
         case .still(let write):
             let type = output.supportedRenderedContentTypes.contains(.heic) ? UTType.heic : output.defaultRenderedContentType ?? .jpeg
             try await write(try output.renderedContentURL(for: type), type)
-        case .live: throw PhotoLibraryError.readOnly
+        case .live(let size, let frame, let still): try await Self.write(input.value, to: output, size: size, frame: frame, still: still, progress: progress)
         }
         try Task.checkCancellation()
         let finished = Box(value: output), isLate = Mutex(false), expected = save.expected
@@ -267,7 +268,46 @@ public final class ApplePhotos: PhotoLibrary {
         return LibraryPhoto(saved)
     }
 
-    public func video(of id: String, into folder: URL) async throws -> URL { throw PhotoLibraryError.readOnly }
+    /// Apple's way writes both halves, but its still has lost its HDR. So it's given a gray one of the right size, by which it
+    /// makes the video, and ours is written over that one, with what ties it to the new video.
+    private static func write(_ input: PHContentEditingInput, to output: PHContentEditingOutput, size: PixelSize, frame render: @escaping @Sendable (PhotoSave.Frame) throws -> CIImage,
+                              still: @Sendable (URL, UTType, String) async throws -> Void, progress: @escaping @Sendable (Double) -> Void) async throws {
+        guard let editing = PHLivePhotoEditingContext(livePhotoEditingInput: input) else { throw PhotoLibraryError.failed("It isn't a Live Photo.") }
+        let context = Box(value: editing), length = editing.duration.seconds
+        // Only once, and before anything is written: it changes where that goes.
+        let isHEIC = output.supportedRenderedContentTypes.contains(.heic), place = isHEIC ? try output.renderedContentURL(for: .heic) : output.renderedContentURL
+        editing.frameProcessor = { @Sendable frame, error in
+            guard frame.type == .video else {
+                return CIImage(color: .gray).cropped(to: CGRect(x: 0, y: 0, width: size.width, height: size.height))
+            }
+            do {
+                let seconds = frame.time.seconds, result = try render(.init(image: frame.image, seconds: seconds, scale: frame.renderScale))
+                progress(length > 0 ? min(0.8, max(0, seconds / length * 0.8)) : 0)
+                return result
+            } catch let reason {
+                error?.pointee = reason as NSError
+                return nil
+            }
+        }
+        do {
+            try await withTaskCancellationHandler { try await context.value.saveLivePhoto(to: output) } onCancel: { context.value.cancel() }
+        } catch {
+            try Task.checkCancellation()
+            throw PhotoLibraryError(error)
+        }
+        try Task.checkCancellation()
+        guard let source = CGImageSourceCreateWithURL(place as CFURL, nil), let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let identifier = (properties[kCGImagePropertyMakerAppleDictionary] as? [String: Any])?["17"] as? String else { throw PhotoLibraryError.failed("The Live Photo couldn't be put together.") }
+        try await still(place, isHEIC ? .heic : .jpeg, identifier)
+    }
+
+    public func video(of id: String, into folder: URL) async throws -> URL {
+        guard let asset = Self.asset(id), let video = PHAssetResource.assetResources(for: asset).first(where: { $0.type == .pairedVideo }) else { throw PhotoLibraryError.gone }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let place = folder.appending(path: UUID().uuidString + ".mov", directoryHint: .notDirectory)
+        try await Self.write(video, to: place) { _ in }
+        return place
+    }
 
     public func add(photo: URL, video: URL?, like id: String?) async throws -> String {
         let like = id.flatMap(Self.asset), date = like?.creationDate, place = Box(value: like?.location), new = Mutex("")

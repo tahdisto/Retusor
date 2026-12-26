@@ -1,5 +1,6 @@
 import Decode
 import Edits
+import Export
 import Foundation
 import Library
 
@@ -101,7 +102,7 @@ extension EditorModel {
     /// Only the open photo's is of use, and any that a save still reads.
     func removeCopies(but url: URL?) {
         guard let all = try? FileManager.default.contentsOfDirectory(at: copies, includingPropertiesForKeys: nil) else { return }
-        for copy in all where copy.lastPathComponent != url?.lastPathComponent { try? FileManager.default.removeItem(at: copy) }
+        for copy in all where copy.lastPathComponent != url?.lastPathComponent && !copy.lastPathComponent.hasPrefix("New-") { try? FileManager.default.removeItem(at: copy) }
     }
 
     // MARK: Changes made elsewhere
@@ -156,7 +157,7 @@ extension EditorModel {
     public func saveToPhotos() async {
         guard canSaveToPhotos, let library, let id, case .photos(let name) = id, var photo, var origin = document.origin else { return }
         (saveProgress, beingSaved) = (0, id)
-        let settings = settings, title = libraryName ?? "The photo"
+        let settings = settings, title = libraryName ?? "The photo", isLive = libraryPhoto?.isLive == true
         let work = Task {
             do {
                 let needed = decodeOptions(showing: settings)
@@ -178,12 +179,18 @@ extension EditorModel {
                 var stored = kept
                 stored.origin = nil
                 let finished = photo, exporter = exporter, seed = kept.seed
-                let save = PhotoSave(edits: StoredEdits(revision: revision, base: origin.base, document: stored), expected: origin.mark, content: .still { place, type in
-                    try await exporter.export(finished, settings: settings, options: .library(type), to: place, replacing: true, seed: seed) { progress in
-                        Task { @MainActor in if let shown = self.saveProgress { self.saveProgress = max(shown, progress * 0.9) } }
-                    }
-                })
-                let after = try await library.save(save, to: name) { _ in }
+                let show: @Sendable (Double) -> Void = { progress in Task { @MainActor in if let shown = self.saveProgress { self.saveProgress = max(shown, progress) } } }
+                let content: PhotoSave.Content
+                if isLive {
+                    let look = try exporter.videoLook(finished, settings: settings, seed: seed)
+                    content = .live(size: look.stillSize, frame: { try look.blocking($0.image, seconds: $0.seconds, scale: $0.scale) }, still: { place, type, identifier in
+                        try await exporter.export(finished, settings: settings, options: .library(type), to: place, replacing: true, seed: seed, livePhotoIdentifier: identifier) { show(0.8 + $0 * 0.15) }
+                    })
+                } else {
+                    content = .still { place, type in try await exporter.export(finished, settings: settings, options: .library(type), to: place, replacing: true, seed: seed) { show($0 * 0.9) } }
+                }
+                let save = PhotoSave(edits: StoredEdits(revision: revision, base: origin.base, document: stored), expected: origin.mark, content: content)
+                let after = try await library.save(save, to: name, progress: show)
                 try? await store.noteSaved(id)
                 await saved(id, kept, after)
             } catch {
@@ -220,8 +227,46 @@ extension EditorModel {
         // The person's own choice.
         case is CancellationError, PhotoLibraryError.declined, PhotoLibraryError.failed("CancellationError()"): break
         case PhotoLibraryError.changedElsewhere where self.id == id: break
-        default: notice = "\(title) wasn't saved to Apple Photos. \(Self.words(error)) Its edits are kept in Retușor."
+        default:
+            notice = "\(title) wasn't saved to Apple Photos. \(Self.words(error)) Its edits are kept in Retușor."
+            // Another try would end the same way.
+            if self.id == id, case PhotoLibraryError.failed = error { noticeAction = .saveAsNewPhoto }
         }
+    }
+
+    /// Adds the finished photo to the library as a new one, with the date and the place of this. This one stays as it is.
+    public func saveAsNewPhoto() async {
+        guard phase == .ready, saveProgress == nil, let library, let id, case .photos(let name) = id, var photo else { return }
+        (saveProgress, beingSaved) = (0, id)
+        let settings = settings, seed = document.seed, isLive = libraryPhoto?.isLive == true, title = libraryName ?? "Photo"
+        let folder = copies.appending(path: "New-\(UUID().uuidString)", directoryHint: .isDirectory)
+        let work = Task {
+            do {
+                let needed = decodeOptions(showing: settings)
+                if photo.format == .proRAW, needed != decodedWith, let url { photo = try await reading(needed, of: url) }
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                let show: @Sendable (Double) -> Void = { progress in Task { @MainActor in if let shown = self.saveProgress { self.saveProgress = max(shown, progress) } } }
+                let still = folder.appending(path: ((title as NSString).deletingPathExtension) + ".HEIC"), identifier = UUID().uuidString
+                try await exporter.export(photo, settings: settings, options: .library(.heic), to: still, seed: seed, livePhotoIdentifier: isLive ? identifier : nil) { show($0 * 0.2) }
+                var video: URL?
+                if isLive {
+                    let taken = try await library.video(of: name, into: folder), finished = folder.appending(path: "video.mov"), look = try exporter.videoLook(photo, settings: settings, seed: seed)
+                    try await LivePhotoFile.write(video: taken, look: look, identifier: identifier, to: finished) { show(0.2 + $0 * 0.7) }
+                    video = finished
+                }
+                try Task.checkCancellation()
+                _ = try await library.add(photo: still, video: video, like: name)
+                notice = "A new photo with your edits is in Apple Photos. This one is as it was there."
+            } catch is CancellationError {
+            } catch PhotoLibraryError.declined {
+            } catch {
+                notice = "The new photo couldn't be saved. \(Self.words(error))"
+            }
+        }
+        saveToLibrary = work
+        await work.value
+        try? FileManager.default.removeItem(at: folder)
+        (saveProgress, beingSaved, saveToLibrary) = (nil, nil, nil)
     }
 
     public func cancelSave() { saveToLibrary?.cancel() }

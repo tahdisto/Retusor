@@ -475,4 +475,60 @@ import UniformTypeIdentifiers
         await model.saveToPhotos()
         #expect(model.saveWarning == nil && stored("one")?.base == .taken)
     }
+
+    // MARK: Live Photos
+
+    private func putLive(_ id: String = "live") async throws {
+        let video = folder.appending(path: "\(id).mov")
+        try await FixtureFiles.liveVideo(at: video, size: PixelSize(width: 240, height: 160), frames: 10)
+        library.put(id, try photo("\(id).png", gray: 0.5), isLive: true, video: video)
+    }
+
+    @Test func aLivePhotoStaysLive() async throws {
+        try await putLive()
+        await model.open(library: "live")
+        model.change { $0.light.exposure = 1; $0.geometry.crop = CGRect(x: 0, y: 0, width: 0.5, height: 1) }
+        #expect(model.canSaveToPhotos)
+        await model.saveToPhotos()
+        #expect(model.notice == nil && !model.hasUnsavedEdits && stored("live")?.document.settings.light.exposure == 1)
+        // The video is as large as the finished still says, and no smaller.
+        #expect(library.stillSize.withLock { $0 } == PixelSize(width: 150, height: 200) && library.frames.withLock { $0 } == Array(repeating: CGSize(width: 50, height: 67), count: 3))
+        #expect(try await shown("live") > 0.6)
+    }
+
+    @Test func aFailedStillSavesNothing() async throws {
+        try await putLive()
+        await model.open(library: "live")
+        model.change { $0.light.exposure = 1 }
+        library.hooks.onRendered = { _ in throw PhotoLibraryError.failed("no still") }
+        await model.saveToPhotos()
+        #expect(library.shown("live")?.edits == OpenedPhoto.Edits.none && model.hasUnsavedEdits && model.noticeAction == .saveAsNewPhoto)
+        #expect(await store.peek(.photos("live"))?.settings.light.exposure == 1)
+        #expect(library.calls.filter { $0 == "add" }.isEmpty)
+    }
+
+    @Test func cancellingALiveSaveSavesNothing() async throws {
+        try await putLive()
+        await model.open(library: "live")
+        model.change { $0.light.exposure = 1 }
+        library.hooks.onFrame = { _ in try await Task.sleep(for: .seconds(20)) }
+        let saving = Task { await model.saveToPhotos() }
+        #expect(await waits { library.calls.contains("save") })
+        model.cancelSave()
+        await saving.value
+        #expect(model.notice == nil && model.hasUnsavedEdits && library.shown("live")?.edits == OpenedPhoto.Edits.none)
+    }
+
+    @Test func aNewPhotoIsMadeOnlyWhenAsked() async throws {
+        try await putLive()
+        await model.open(library: "live")
+        model.change { $0.light.exposure = 1 }
+        await model.saveAsNewPhoto()
+        #expect(library.calls.contains("add") && library.shown("live")?.edits == OpenedPhoto.Edits.none && model.hasUnsavedEdits)
+        let new = try #require(library.added.withLock { $0 }.first), photo = try #require(await library.photo(new))
+        #expect(photo.isLive && model.notice != nil && model.saveProgress == nil)
+        #expect(try await shown(new) > 0.6)
+        // Nothing is left of what it was made of.
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.appending(path: "Copies").path).filter { $0.hasPrefix("New-") }.isEmpty)
+    }
 }

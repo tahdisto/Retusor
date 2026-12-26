@@ -279,6 +279,7 @@ struct NoticeBanner: View {
     private static func title(_ action: EditorModel.NoticeAction) -> String {
         switch action {
         case .allowAccess: "Allow Access…"
+        case .saveAsNewPhoto: "Save as New Photo"
         }
     }
 

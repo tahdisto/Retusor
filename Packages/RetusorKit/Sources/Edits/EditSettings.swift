@@ -22,6 +22,13 @@ public struct EditSettings: Hashable, Sendable {
     public var isIdentity: Bool { self == Self() }
 
     /// The settings with every value inside its range, as they may be read from a file someone else wrote.
+    /// For the video of a Live Photo. The phone has cleaned it already, and it has no light above white.
+    public var forVideo: Self {
+        var result = self
+        (result.detail.noiseLuminance, result.detail.noiseColor, result.optics.removeChromaticAberration, result.hdr) = (0, 0, false, false)
+        return result
+    }
+
     public func normalized() -> Self {
         var result = self
         result.light = light.normalized()

@@ -36,6 +36,9 @@ public struct RenderRequest: Sendable {
     public var peak = 1.0
     /// Shows everything the crop cuts off, with clear corners. The region is in frame pixels then.
     public var showsWholeFrame = false
+    /// Of what's rendered next to the photo it looks like, for a frame of its video: some blurs are given in the photo's
+    /// own pixels, and would be too broad on a smaller picture.
+    public var detailScale = 1.0
     /// Which crystals develop. Each photo has its own number, so its grain is always the same.
     public var seed: UInt32 = 0
     public var caching = Caching.screen

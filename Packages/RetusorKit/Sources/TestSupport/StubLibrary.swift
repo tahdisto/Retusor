@@ -1,4 +1,5 @@
 import CoreGraphics
+import CoreImage
 import Edits
 import Foundation
 import Library
@@ -9,7 +10,7 @@ import UniformTypeIdentifiers
 /// finished picture and what was under it.
 public final class StubLibrary: PhotoLibrary {
     struct Edit { var picture, under: URL; var mark: EditMark; var edits: OpenedPhoto.Edits }
-    struct Photo { var name: String; var taken: URL; var edits: [Edit] = []; var canSave = true; var isLive = false; var isFavorite = false; var date = Date(timeIntervalSince1970: 1_780_000_000) }
+    struct Photo { var name: String; var taken: URL; var edits: [Edit] = []; var canSave = true; var isLive = false; var isFavorite = false; var video: URL?; var date = Date(timeIntervalSince1970: 1_780_000_000) }
     struct State {
         var access = LibraryAccess.allowed
         var photos: [String: Photo] = [:], order: [String] = [], albums: [LibraryAlbum] = [], members: [String: [String]] = [:]
@@ -22,7 +23,7 @@ public final class StubLibrary: PhotoLibrary {
     public struct Hooks: Sendable {
         public var onOpen: (@Sendable (String) async throws -> Void)?
         /// Before the picture is rendered, after it, and once the library has changed but `save` hasn't returned.
-        public var onSave, onRendered, onSaved: (@Sendable (String) async throws -> Void)?
+        public var onSave, onFrame, onRendered, onSaved: (@Sendable (String) async throws -> Void)?
         public init() {}
     }
 
@@ -30,6 +31,10 @@ public final class StubLibrary: PhotoLibrary {
     private let state = OSAllocatedUnfairLock(uncheckedState: State())
     private let hook = OSAllocatedUnfairLock(initialState: Hooks())
     public let reads = OSAllocatedUnfairLock(initialState: 0)
+    /// The identifiers of new photos.
+    public let added = OSAllocatedUnfairLock(initialState: [String]())
+    /// Of the last video.
+    public let frames = OSAllocatedUnfairLock(initialState: [CGSize]()), stillSize = OSAllocatedUnfairLock(initialState: PixelSize(width: 0, height: 0))
 
     public init(folder: URL, access: LibraryAccess = .allowed) throws {
         self.folder = folder
@@ -43,8 +48,8 @@ public final class StubLibrary: PhotoLibrary {
 
     // MARK: Setting up
 
-    public func put(_ id: String, _ file: URL, name: String = "IMG_0001.HEIC", canSave: Bool = true, isLive: Bool = false) {
-        change(id) { $0 = Photo(name: name, taken: file, canSave: canSave, isLive: isLive) }
+    public func put(_ id: String, _ file: URL, name: String = "IMG_0001.HEIC", canSave: Bool = true, isLive: Bool = false, video: URL? = nil) {
+        change(id) { $0 = Photo(name: name, taken: file, canSave: canSave, isLive: isLive, video: video) }
     }
 
     public func setAlbums(_ albums: [LibraryAlbum], members: [String: [String]]) { state.withLockUnchecked { ($0.albums, $0.members) = (albums, members) } }
@@ -154,7 +159,19 @@ public final class StubLibrary: PhotoLibrary {
         let picture = folder.appending(path: "\(UUID().uuidString).heic")
         switch save.content {
         case .still(let write): try await write(picture, .heic)
-        case .live(_, _, let write): try await write(picture, .heic, UUID().uuidString)
+        case .live(let size, let frame, let write):
+            // On a queue of the system's, a third as large as the still.
+            let image = CIImage(color: .gray).cropped(to: CGRect(x: 0, y: 0, width: 100, height: 66))
+            for number in 0..<3 {
+                try Task.checkCancellation()
+                try await hooks.onFrame?(id)
+                let result: CIImage = try await withCheckedThrowingContinuation { done in
+                    DispatchQueue.global().async { done.resume(with: Result { try frame(.init(image: image, seconds: Double(number) / 30, scale: 1.0 / 3)) }) }
+                }
+                frames.withLock { $0.append(result.extent.size) }
+            }
+            stillSize.withLock { $0 = size }
+            try await write(picture, .heic, UUID().uuidString)
         }
         progress(1)
         try await hooks.onRendered?(id)
@@ -168,14 +185,23 @@ public final class StubLibrary: PhotoLibrary {
 
     public func video(of id: String, into folder: URL) async throws -> URL {
         note("video")
-        throw PhotoLibraryError.gone
+        guard let video = state.withLockUnchecked({ $0.photos[id]?.video }) else { throw PhotoLibraryError.gone }
+        let copy = folder.appending(path: "\(UUID().uuidString).mov")
+        try FileManager.default.copyItem(at: video, to: copy)
+        return copy
     }
 
     public func add(photo: URL, video: URL?, like id: String?) async throws -> String {
         note("add")
         let new = UUID().uuidString, copy = folder.appending(path: "\(new).\(photo.pathExtension)")
         try FileManager.default.copyItem(at: photo, to: copy)
-        put(new, copy, name: photo.lastPathComponent, isLive: video != nil)
+        let moving = try video.map { video in
+            let copy = folder.appending(path: "\(new).mov")
+            try FileManager.default.copyItem(at: video, to: copy)
+            return copy
+        }
+        added.withLock { $0.append(new) }
+        put(new, copy, name: photo.lastPathComponent, isLive: video != nil, video: moving)
         return new
     }
 

@@ -181,6 +181,7 @@ enum CenterMode { case grid, photo }
     /// The button beside a notice.
     func perform(_ action: EditorModel.NoticeAction) {
         switch action {
+        case .saveAsNewPhoto: Task { await model.saveAsNewPhoto() }
         case .allowAccess:
             guard browser.access == .notAsked else { return openPrivacySettings() }
             Task {

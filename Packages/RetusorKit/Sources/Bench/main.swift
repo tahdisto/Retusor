@@ -149,6 +149,10 @@ try await measure("Folder of 2,000 HEIC, headers", target: 1000, runs: 5) { _ in
     _ = await lister.headers(of: try await lister.list(many, sort: .taken), in: many)
 }
 
+let look = try exporter.videoLook(decoded, settings: onFilm, seed: 1), videoFrame = CIImage(contentsOf: heicURL)!.transformed(by: CGAffineTransform(scaleX: 1920.0 / 5712, y: 1440.0 / 4284)).cropped(to: CGRect(x: 0, y: 0, width: 1920, height: 1440))
+let still = CIContext().createCGImage(videoFrame, from: videoFrame.extent)!, frameImage = CIImage(cgImage: still)
+try await measure("Frame of a Live Photo's video, with film", target: 16, runs: 60, warmUp: 5) { run in _ = try await look.render(frameImage, seconds: Double(run) / 30, scale: 1920.0 / 5712) }
+
 /// What the open photo feels while thumbnails of edited ones are made beside it.
 let beside = EditedThumbnails(renderer: try Renderer(device: device), decoder: PhotoDecoder(device: device)), working = Task.detached {
     while !Task.isCancelled { _ = await beside.picture(heicURL, { var document = EditDocument(seed: 1); document.settings.light.exposure = 0.3; return document }()) }

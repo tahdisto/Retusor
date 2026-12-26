@@ -108,6 +108,21 @@ public actor PhotoDecoder {
     }
 }
 
+/// Turns frames of a video into what the engine reads.
+public final class FrameDecoder: @unchecked Sendable {
+    private let canvas: DecodeCanvas
+
+    public init(device: MTLDevice) { canvas = DecodeCanvas(device: device) }
+
+    /// `asShot` is the photo's, whose white balance may be given in kelvins.
+    public func source(_ image: CIImage, asShot: WhitePoint?) throws -> SourceImage {
+        let plain = image.contentHeadroom > 1 ? image.applyingFilter("CIToneMapHeadroom", parameters: ["inputTargetHeadroom": 1.0]) : image
+        let size = PixelSize(width: Int(image.extent.width.rounded()), height: Int(image.extent.height.rounded()))
+        guard size.width > 0, size.height > 0 else { throw DecodeError.unreadable }
+        return try SourceImage(color: canvas.draw(plain, size: size), encoding: .display, asShot: asShot)
+    }
+}
+
 /// Core Image set up to draw into the engine's textures: linear Rec.2020, half floats, nothing clipped.
 final class DecodeCanvas {
     static let space = CGColorSpace(name: CGColorSpace.extendedLinearITUR_2020)!

@@ -73,6 +73,7 @@ struct LookStage: RenderStage {
         var isDeveloped: Bool
         /// Film takes all of the gain map, whatever the light settings say.
         var gainWeight: Double
+        var detail: Double
     }
 
     func key(_ plan: RenderPlan) -> AnyHashable? {
@@ -82,7 +83,7 @@ struct LookStage: RenderStage {
         guard plan.source.encoding != .display && plan.emulsion == nil || isToned || settings.effects.adjusts || detail.adjustsSharpening || plan.showsSharpenMask else { return nil }
         return Key(light: settings.light, color: settings.color, mixer: settings.mixer, effects: settings.effects,
                    sharpening: detail.adjustsSharpening || plan.showsSharpenMask ? [detail.sharpenAmount, detail.sharpenRadius, detail.sharpenMasking] : [],
-                   showsMask: plan.showsSharpenMask, crop: settings.effects.vignetteAmount == 0 ? nil : plan.crop, peak: plan.peak, encoding: plan.source.encoding, isDeveloped: plan.emulsion == nil, gainWeight: Self.gainWeight(plan))
+                   showsMask: plan.showsSharpenMask, crop: settings.effects.vignetteAmount == 0 ? nil : plan.crop, peak: plan.peak, encoding: plan.source.encoding, isDeveloped: plan.emulsion == nil, gainWeight: Self.gainWeight(plan), detail: plan.detailScale / plan.scale)
     }
 
     static func gainWeight(_ plan: RenderPlan) -> Double { ToneCurves.gainWeight(plan.settings.light, source: plan.source, peak: plan.peak, onFilm: plan.emulsion?.film != nil) }
@@ -94,10 +95,10 @@ struct LookStage: RenderStage {
 
     /// The blurs, in pixels of the full-size picture: texture's finest and broadest detail, and sharpening's.
     private func sigmas(_ plan: RenderPlan) -> [Double] {
-        [0.6, 3, 0.5 + 2.5 * plan.settings.detail.sharpenRadius / 100].map { $0 * plan.scale }
+        [0.6, 3, 0.5 + 2.5 * plan.settings.detail.sharpenRadius / 100].map { $0 * plan.detailScale }
     }
 
-    private func radius(_ plan: RenderPlan) -> Int { Int((3 * 3 * plan.scale).rounded(.up)) }
+    private func radius(_ plan: RenderPlan) -> Int { Int((3 * 3 * plan.detailScale).rounded(.up)) }
 
     func margin(_ plan: RenderPlan) -> Int { looksAround(plan) ? radius(plan) + 1 : 0 }
 
@@ -142,7 +143,7 @@ struct LookStage: RenderStage {
         let middle = 0.3 + 0.6 * effects.vignetteMidpoint / 100, feather = 0.05 + 0.5 * effects.vignetteFeather / 100
         return EffectsUniforms(origin: SIMD2(Int32(grid.x), Int32(grid.y)), offset: SIMD2(Int32(grid.x - input.grid.x), Int32(grid.y - input.grid.y)),
                                cropOrigin: SIMD2(Float(plan.crop.minX * plan.scale), Float(plan.crop.minY * plan.scale)),
-                               cropSize: SIMD2(Float(plan.crop.width * plan.scale), Float(plan.crop.height * plan.scale)), scale: Float(plan.scale),
+                               cropSize: SIMD2(Float(plan.crop.width * plan.scale), Float(plan.crop.height * plan.scale)), scale: Float(plan.detailScale),
                                texture: Float(effects.texture / 100), clarity: Float(effects.clarity / 100), dehaze: Float(effects.dehaze / 100),
                                sharpen: Float(detail.sharpenAmount / 100), maskEdge: Float(pow(detail.sharpenMasking / 100, 2) * 0.08),
                                vignette: Float(effects.vignetteAmount / 100), vignetteStart: Float(max(0.02, middle - feather)), vignetteEnd: Float(middle + feather),

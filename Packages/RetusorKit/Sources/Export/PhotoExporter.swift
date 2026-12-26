@@ -26,16 +26,21 @@ public actor PhotoExporter {
         context = CIContext(mtlDevice: device, options: [.workingFormat: CIFormat.RGBAh, .workingColorSpace: Self.linear, .cacheIntermediates: false])
     }
 
+    /// `livePhotoIdentifier` ties the still of a Live Photo to its video.
     /// `seed` is the photo's own number, for the grain on screen. `progress` goes from 0 to 1. Without `replacing`, a file that's there already is left alone.
     public func export(_ photo: DecodedPhoto, settings: EditSettings, options: ExportOptions, to url: URL,
-                       replacing: Bool = false, seed: UInt32 = 0, progress: @Sendable (Double) -> Void = { _ in }) async throws {
+                       replacing: Bool = false, seed: UInt32 = 0, livePhotoIdentifier: String? = nil, progress: @Sendable (Double) -> Void = { _ in }) async throws {
         guard replacing || !exists(url) else { throw ExportError.exists }
         let isHDR = photo.source.isHDR(settings) && options.format.keepsHDR, share = isHDR ? 0.4 : 0.8
         let size = options.size(of: renderer.outputSize(settings, source: photo.source))
         let picture = try finished(await render(photo.source, settings, size: size, peak: 1, seed: seed) { progress($0 * share) }, options)
         let bright = isHDR ? try finished(await render(photo.source, settings, size: size, peak: Self.peak, seed: seed) { progress(share + $0 * share) }, options) : nil
         try Task.checkCancellation()
-        let metadata = Self.metadata(photo.metadata, options, size)
+        var metadata = Self.metadata(photo.metadata, options, size)
+        // Of a photo that isn't live, the old one would tie it to a video that isn't there.
+        var maker = metadata[kCGImagePropertyMakerAppleDictionary] as? [String: Any] ?? [:]
+        maker["17"] = livePhotoIdentifier
+        metadata[kCGImagePropertyMakerAppleDictionary] = maker.isEmpty ? nil : maker
         try write(to: url, replacing: replacing) { draft in
             if let bright {
                 try writeHDR(picture.settingProperties(metadata), bright: bright, options, to: draft)
@@ -46,6 +51,11 @@ public actor PhotoExporter {
             progress(0.95)
         }
         progress(1)
+    }
+
+    /// For the video of a Live Photo, with a renderer of its own: the open photo's would forget what it has worked out.
+    public nonisolated func videoLook(_ photo: DecodedPhoto, settings: EditSettings, seed: UInt32) throws -> VideoLook {
+        try VideoLook(renderer: Renderer(device: device), device: device, photo: photo, settings: settings, seed: seed)
     }
 
     /// The whole picture in linear Rec.2020, alpha not multiplied in. A smaller one is drawn small by the engine, as on

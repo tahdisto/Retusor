@@ -31,7 +31,7 @@ import Observation
     /// Something the person should know, until they dismiss it.
     public var notice: String? { didSet { noticeAction = nil } }
     /// What can be done about it, as a button beside the words.
-    public enum NoticeAction: Sendable { case allowAccess }
+    public enum NoticeAction: Sendable { case allowAccess, saveAsNewPhoto }
     public internal(set) var noticeAction: NoticeAction?
     public internal(set) var isReadOnly = false
     public internal(set) var saveLocation: SaveLocation?

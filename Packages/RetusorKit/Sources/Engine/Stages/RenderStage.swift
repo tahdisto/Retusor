@@ -9,6 +9,8 @@ struct RenderPlan {
     let transform: GeometryTransform
     /// Rendered pixels for each finished one.
     let scale: Double
+    /// Rendered pixels for each of the photo's, where that isn't the picture.
+    let detailScale: Double
     let grid: GridRect
     let showsWholeFrame: Bool
     let showsSharpenMask: Bool
@@ -30,6 +32,7 @@ struct RenderPlan {
         settings = request.settings.normalized()
         self.source = source
         scale = request.scale
+        detailScale = request.scale * min(1, max(0.01, request.detailScale))
         showsWholeFrame = request.showsWholeFrame
         let distortion = settings.optics.distortion
         transform = showsWholeFrame ? GeometryTransform(uncropped: settings.geometry, distortion: distortion, source: source.size)
