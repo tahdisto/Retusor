@@ -305,4 +305,55 @@ import UniformTypeIdentifiers
         _ = await transfer.apply(EditCopy(EditSettings(), groups: EditGroup.usual), title: "Paste Edits", to: [item], in: here)
         #expect(transfer.undoTitle(in: here) == nil)
     }
+
+    // MARK: Trying
+
+    @Test func tryingChangesNothing() async throws {
+        let item = try file("a.png"), out = folder.appending(path: "out.png")
+        await model.open(url(item), as: item.id)
+        await model.settle()
+        let before = model.frame?.texture, renders = model.renders
+        model.tried = film
+        await model.settle()
+        #expect(model.renders == renders + 1 && model.settings.isIdentity && !model.canUndo && model.frame?.texture !== before)
+        try await model.export(ExportOptions(format: .png), to: out, replacing: true)
+        let written = try await PhotoDecoder(device: TestGPU.device).decode(out).source.pixel(100, 100), plain = try #require(model.photo).source.pixel(100, 100)
+        #expect(abs(written.x - plain.x) < 0.01)
+        model.tried = nil
+        await model.settle()
+        await model.flush()
+        #expect(!exists(sidecar(item)))
+        model.tried = film
+        model.apply(film)
+        #expect(model.tried == nil && model.settings.film.isOn && model.canUndo)
+        model.tried = film
+        model.undo()
+        #expect(model.tried == nil && model.settings.isIdentity && !model.canUndo)
+    }
+
+    @Test func aTriedFilmIsNotInHDRAndIsSeenWithFilmHidden() async throws {
+        let url = folder.appending(path: "hdr.heic")
+        try FixtureFiles.gainMapPhoto(at: url, type: .heic)
+        await model.open(url, as: .file(url))
+        await model.settle()
+        #expect(model.isShownInHDR)
+        model.tried = film
+        #expect(!model.isShownInHDR && model.isHDR)
+        model.tried = nil
+        #expect(model.isShownInHDR)
+        model.change { $0.film.isOn = true }
+        model.hiddenSections = [.film]
+        await model.settle()
+        #expect(model.isShownInHDR)
+        model.tried = film
+        #expect(!model.isShownInHDR && model.shownSettings.film.isOn)
+    }
+
+    @Test func anotherPhotoIsNotTriedOn() async throws {
+        let first = try file("a.png"), second = try file("b.png")
+        await model.open(url(first), as: first.id)
+        model.tried = film
+        await model.open(url(second), as: second.id)
+        #expect(model.tried == nil)
+    }
 }

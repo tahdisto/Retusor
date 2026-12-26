@@ -128,4 +128,9 @@ import Testing
         #expect(try JSONDecoder().decode(EditCopy.self, from: data) == copy)
         #expect(!String(decoding: data, as: UTF8.self).contains("4032"))
     }
+
+    @Test func namesOfPresetsAreCleaned() {
+        #expect(Preset.cleaned("  a/b\nc  ") == "a/b c" && Preset.cleaned(" \n ").isEmpty && Preset.cleaned(String(repeating: "x", count: 500)).count == 100)
+        #expect(Preset(name: "Summer", edits: EditCopy(everything, groups: [.film])).hasName(" summer "))
+    }
 }

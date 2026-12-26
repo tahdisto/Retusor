@@ -81,6 +81,8 @@ import Retouch
     public var displayPeak = 1.0 { didSet { if displayPeak != oldValue, isShownInHDR { settingsVersion += 1; refresh() } } }
     /// Shows what the crop cuts off as well.
     public var showsWholeFrame = false { didSet { if showsWholeFrame != oldValue { viewport.showAll(); refresh() } } }
+    /// Edits to look at on the canvas without taking them on, such as those of a preset that's pointed at.
+    public var tried: EditCopy? { didSet { if tried != oldValue { settingsChanged() } } }
     /// Sections left out of the picture on the canvas. Files are written with them.
     public var hiddenSections: Set<EditSection> = [] { didSet { if hiddenSections != oldValue { settingsChanged() } } }
 
@@ -306,6 +308,7 @@ import Retouch
         following = nil
         (thumbnail, fileWatcher, isFileGone) = (nil, nil, false)
         hiddenSections = []
+        tried = nil
         viewport.showAll()
         peek = nil
         settingsVersion += 1
@@ -504,7 +507,7 @@ import Retouch
         var settings = settings
         body(&settings)
         settings = settings.normalized()
-        guard settings != self.settings else { return }
+        guard settings != self.settings else { return tried = nil }
         history.update(settings)
         edited()
         showWhatIsUnchanged()
@@ -588,6 +591,7 @@ import Retouch
     public var isHDR: Bool { !isOnFilm && photo?.source.isHDR(value(\.hdr)) ?? false }
     /// The same for what the canvas shows, which may be the original, or without Light or Film.
     public var isShownInHDR: Bool {
+        if !showsOriginal, tried != nil { return photo?.source.isHDR(shownSettings) ?? false }
         guard showsOriginal || hiddenSections.contains(.film) || !isOnFilm else { return false }
         return photo?.source.isHDR(showsOriginal || hiddenSections.contains(.light) ? nil : value(\.hdr)) ?? false
     }
@@ -621,6 +625,7 @@ import Retouch
     }
 
     private func edited() {
+        tried = nil
         isPictureChanged = true
         noteUnsaved()
         saveSoon()
@@ -742,6 +747,8 @@ import Retouch
     private struct Placed: Equatable { var geometry: GeometrySettings, distortion: Double, size: PixelSize }
 
     var shownSettings: EditSettings {
+        // All of a look that's tried is seen, also what's hidden with the eye.
+        if !showsOriginal, let tried, let shown = settings(with: tried) { return shown }
         var shown = settings
         if showsOriginal {
             shown = EditSettings()
