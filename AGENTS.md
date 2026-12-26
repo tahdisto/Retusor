@@ -8,7 +8,8 @@ code, paths and identifiers it is `Retusor`.
 - Tests: `swift test --package-path Packages/RetusorKit`. Logic belongs in the package, where it is tested without a
   window; the app target holds views only.
 - Module boundaries: `Edits` knows no Metal, `Film` turns datasheets into numbers for the shaders, `Engine` knows no files,
-  `Decode` turns files into `SourceImage`, `Library` and `Export` know no interface.
+  `Decode` turns files into `SourceImage`, `Retouch` turns a `SourceImage` with strokes into another one, `Library` and
+  `Export` know no interface.
 - Only `ApplePhotos.swift` imports Photos, and only the app makes one: tests use `StubLibrary`, as the system ends a process
   that asks for the library without saying what for. Callbacks of Photos belong in the package, never in the app target,
   where everything is on the main actor by default.

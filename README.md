@@ -8,7 +8,7 @@ What sets it apart is film. The Film tab isn't a set of filters: the photo is ex
 
 It's free and open source, so you can download the Xcode project and add, remove or modify any feature to fit your workflow.
 
-![Retușor with a photo of a lake on Kodak Gold 200, the library on the left and the Film tab on the right](docs/images/window.jpg)
+![Retușor with a photo of a lake on Fujicolor Natura 1600, folders and presets on the left and the Film tab on the right](docs/images/window.jpg)
 
 ## Installation
 
@@ -24,7 +24,7 @@ There's no ready-made download yet. To build Retușor from source, see [Building
 - Save to Photos (⌘S) keeps the settings with the finished photo, to go on from next time. Photos can always revert to the original
 - Live Photos stay live, with the same look on the still and on the video
 
-![A folder in the grid, with photos on different films](docs/images/grid.jpg)
+![A folder in the grid, its photos with different presets](docs/images/grid.jpg)
 
 ### Light and color
 - Exposure, contrast, highlights, shadows, whites and blacks
@@ -41,6 +41,17 @@ There's no ready-made download yet. To build Retușor from source, see [Building
 - Halation: light goes through the film, comes back from behind and exposes it again. The ring's size comes from the thickness of the base, its red from the order of the layers
 - Grain: crystals of three sizes, counted for each pixel. Exposure decides how many of them develop
 - Halation and grain also work without a film
+
+### Retouch
+- Paint over a spot, a wire or a leaf, and it's restored from the best place around it, with its light fitted to the edge
+- Every stroke stays a setting: select it by its mark, delete it, undo it, or hide all of them to compare
+- The brush keeps its size on the screen, so zooming in paints more finely. Shift draws a straight line
+- Strokes go along with film, HDR, export and Apple Photos
+
+### Presets and copying
+- Copy the edits of one photo (⌘C) and paste them onto another, or onto hundreds selected in the grid. One undo takes it all back, and leaves what you changed since
+- ⇧⌘C asks which groups to copy, from white balance to grain
+- Presets in the sidebar: rest the pointer on one to see it on your photo, click to apply it. Eight looks on film come along, and any photo's look can be saved as another
 
 ### Effects, detail and optics
 - Texture, clarity, dehaze and vignette
@@ -63,7 +74,7 @@ There's no ready-made download yet. To build Retușor from source, see [Building
 
 ### Workspace
 - Follows Apple's Liquid Glass design, in light and dark
-- Hold `\` to see the original, press F for the photo alone and R to crop
+- Hold `\` to see the original, press F for the photo alone, R to crop and Q to retouch
 - Undo and redo for every photo until you quit
 
 ## Tech stack
@@ -72,7 +83,7 @@ There's no ready-made download yet. To build Retușor from source, see [Building
 - **Metal**: an engine of its own, in linear Rec.2020 with 16-bit floats from the file to the screen. Each slider redraws a 24 MP photo in under 16 ms on an M4 Pro
 - **Core Image** and **Image I/O** for reading RAW and HDR gain maps and for writing files
 - **PhotoKit** for Apple Photos, **AVFoundation** for the video of Live Photos
-- **Swift Package Manager** and **Swift Testing**: everything but the interface is in the `RetusorKit` package, with over 500 tests
+- **Swift Package Manager** and **Swift Testing**: everything but the interface is in the `RetusorKit` package, with over 600 tests
 - **Python** for [tools/film-profiles](tools/film-profiles), which turns digitized datasheets into the film profiles
 - No third-party libraries. The app runs in the sandbox
 
@@ -84,7 +95,8 @@ There's no ready-made download yet. To build Retușor from source, see [Building
 | `Film` | Films and papers: from datasheets to numbers for the shaders |
 | `Engine` | The Metal renderer and its shaders |
 | `Decode` | Photo files into pictures for the engine |
-| `Library` | Folders, thumbnails, Apple Photos and saved edits |
+| `Retouch` | Painted strokes: where to copy from, and fitting it in |
+| `Library` | Folders, thumbnails, Apple Photos, saved edits and presets |
 | `Export` | Finished photos and the video of Live Photos |
 | `Editor` | What the window shows and does, without the window |
 
