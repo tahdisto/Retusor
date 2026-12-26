@@ -6,7 +6,12 @@ public enum CanvasKey: Sendable {
     /// Held: shows the photo as it was.
     case original
     case photoOnly
-    case crop
+    case crop, retouch
+    /// The brush.
+    case smaller, larger, softer, harder
+    /// The marks of what was painted over.
+    case marks
+    case delete
     /// Held: drags the photo whatever tool is active.
     case hand
     case finish, cancel
@@ -15,7 +20,14 @@ public enum CanvasKey: Sendable {
 
     public init?(_ event: NSEvent) {
         // A key let go of is the one that was pressed, whatever is held with it by now.
-        guard event.type == .keyUp || event.modifierFlags.isDisjoint(with: [.command, .option, .control]), let typed = event.charactersIgnoringModifiers?.lowercased(), !typed.isEmpty else { return nil }
+        guard event.type == .keyUp || event.modifierFlags.isDisjoint(with: [.command, .option, .control]) else { return nil }
+        // Right of P, whatever is typed there: letters on some layouts, and accents that type nothing on others.
+        switch Int(event.keyCode) {
+        case kVK_ANSI_LeftBracket: self = event.modifierFlags.contains(.shift) ? .softer : .smaller; return
+        case kVK_ANSI_RightBracket: self = event.modifierFlags.contains(.shift) ? .harder : .larger; return
+        default: break
+        }
+        guard let typed = event.charactersIgnoringModifiers?.lowercased(), !typed.isEmpty else { return nil }
         // On other layouts the backslash key types a letter, and may have no backslash at all.
         if Int(event.keyCode) == kVK_ANSI_Backslash {
             self = .original
@@ -24,6 +36,7 @@ public enum CanvasKey: Sendable {
         switch Int(event.keyCode) {
         case kVK_LeftArrow: self = .previous; return
         case kVK_RightArrow: self = .next; return
+        case kVK_Delete, kVK_ForwardDelete: self = .delete; return
         default: break
         }
         let isLatin = typed.unicodeScalars.allSatisfy(\.isASCII)
@@ -31,6 +44,8 @@ public enum CanvasKey: Sendable {
         case "\\": self = .original
         case "f": self = .photoOnly
         case "r": self = .crop
+        case "q": self = .retouch
+        case "h": self = .marks
         case " ": self = .hand
         case "\r", "\u{3}": self = .finish
         case "\u{1b}": self = .cancel

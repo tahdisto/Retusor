@@ -89,6 +89,15 @@ public struct Viewport: Equatable, Sendable {
         settle(canvas: canvas, output: output)
     }
 
+    /// Moves the picture so that a point of it, in its pixels, is in the free part, unless it is already.
+    public mutating func reveal(_ point: CGPoint, canvas: PixelSize, output: PixelSize) {
+        guard zoom != .fit, output.width > 0, output.height > 0 else { return }
+        let there = place(CGRect(origin: point, size: .zero), canvas: canvas, output: output).origin
+        guard !free(of: canvas).contains(there) else { return }
+        center = CGPoint(x: point.x / Double(output.width), y: point.y / Double(output.height))
+        settle(canvas: canvas, output: output)
+    }
+
     /// Fit never enlarges: a small photo is shown pixel for pixel.
     private func fit(canvas: PixelSize, output: PixelSize) -> Double {
         let free = free(of: canvas)

@@ -1,3 +1,4 @@
+import CoreGraphics
 import Edits
 import Engine
 import Metal
@@ -53,5 +54,35 @@ public extension Renderer {
     func whole(_ source: SourceImage, _ settings: EditSettings, scale: Double = 1) async throws -> PixelBuffer {
         let size = outputSize(settings, source: source)
         return try await render(RenderRequest(settings: settings, region: CGRect(origin: .zero, size: size.cgSize), scale: scale), source: source).read()
+    }
+}
+
+extension PixelBuffer {
+    /// Where bright spots are, in pixels, found without knowing where they should be.
+    public func spots(radius: Int) -> [CGPoint] {
+        let width = size.width, height = size.height
+        var found: [CGPoint] = [], taken = Set<Int>()
+        for y in radius..<max(radius, height - radius) {
+            for x in radius..<max(radius, width - radius) where self[x, y].x > 0.2 && !taken.contains(y * width + x) {
+                // Climb to the top.
+                var (px, py) = (x, y)
+                climb: while true {
+                    for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1), (1, 1), (-1, -1), (1, -1), (-1, 1)] where (0..<width).contains(px + dx) && (0..<height).contains(py + dy) && self[px + dx, py + dy].x > self[px, py].x {
+                        (px, py) = (px + dx, py + dy)
+                        continue climb
+                    }
+                    break
+                }
+                guard px >= radius, py >= radius, px < width - radius, py < height - radius else { continue }
+                var sum = 0.0, sx = 0.0, sy = 0.0
+                for v in py - radius...py + radius { for u in px - radius...px + radius {
+                    let light = Double(self[u, v].x)
+                    sum += light; sx += light * (Double(u) + 0.5); sy += light * (Double(v) + 0.5)
+                    taken.insert(v * width + u)
+                } }
+                found.append(CGPoint(x: sx / sum, y: sy / sum))
+            }
+        }
+        return found
     }
 }

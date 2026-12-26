@@ -17,7 +17,8 @@ let package = Package(
         .target(name: "Library", dependencies: ["Edits"]),
         .target(name: "Export", dependencies: ["Decode", "Engine", "Edits", "Retouch"]),
         .target(name: "Editor", dependencies: ["Edits", "Film", "Engine", "Decode", "Retouch", "Library", "Export"]),
-        .target(name: "TestSupport", dependencies: ["Engine", "Edits", "Library"], resources: [.process("Resources")]),
+        // Optimized, as it goes through whole pictures pixel by pixel.
+        .target(name: "TestSupport", dependencies: ["Engine", "Edits", "Library"], resources: [.process("Resources")], swiftSettings: [.unsafeFlags(["-O"])]),
         .executableTarget(name: "retusor-bench", dependencies: ["Editor", "Library", "Retouch", "TestSupport"], path: "Sources/Bench"),
         .testTarget(name: "EditsTests", dependencies: ["Edits"]),
         .testTarget(name: "FilmTests", dependencies: ["Film", "TestSupport"]),

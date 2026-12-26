@@ -20,7 +20,12 @@ import Testing
         #expect(try pressed(" ", code: 49) == .hand)
         #expect(try pressed("\r", code: 36) == .finish)
         #expect(try pressed("\u{1b}", code: 53) == .cancel)
-        #expect(try pressed("q", code: 12) == nil)
+        #expect(try pressed("q", code: 12) == .retouch && pressed("h", code: 4) == .marks && pressed("w", code: 13) == nil)
+        #expect(try pressed("[", code: 33) == .smaller && pressed("]", code: 30) == .larger && pressed("{", code: 33, .shift) == .softer && pressed("}", code: 30, .shift) == .harder)
+        #expect(try pressed("[", code: 33, .command) == nil && pressed("]", code: 30, .option) == nil)
+        // On a Russian, a German and a French keyboard.
+        #expect(try pressed("х", code: 33) == .smaller && pressed("+", code: 30) == .larger && pressed("", code: 33) == .smaller)
+        #expect(try pressed("\u{7F}", code: 51) == .delete && pressed("\u{F728}", code: 117, .function) == .delete && pressed("\u{7F}", code: 51, .command) == nil)
     }
 
     /// By the key, as it types nothing on any layout. Such keys always come with the function flag.
@@ -50,7 +55,7 @@ import Testing
 
     /// A dead key types nothing.
     @Test func aKeyWithNoCharactersIsNotACommand() throws {
-        #expect(try pressed("", code: 33) == nil)
+        #expect(try pressed("", code: 24) == nil)
     }
 
     /// Held keys have to be let go of, whatever else is held by then.

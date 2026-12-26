@@ -144,6 +144,8 @@ import Retouch
     @ObservationIgnored var retouching: Task<Void, Never>?
     @ObservationIgnored var failedStrokes: [RetouchStroke]?
 
+    /// Asked for at every move of the brush, while finding the largest crop under perspective takes a while.
+    @ObservationIgnored private var lastTransform: (placed: Placed, transform: GeometryTransform)?
     @ObservationIgnored private var rendering: Task<Void, Never>?
     @ObservationIgnored private var needsRender = false
     @ObservationIgnored private var isDragging = false
@@ -689,8 +691,14 @@ import Retouch
     public var geometry: GeometryTransform? { photo.map { transform($0.source, settings) } }
 
     private func transform(_ source: SourceImage, _ settings: EditSettings) -> GeometryTransform {
-        GeometryTransform(settings.geometry, distortion: settings.optics.distortion, source: source.size)
+        let wanted = Placed(geometry: settings.geometry, distortion: settings.optics.distortion, size: source.size)
+        if let last = lastTransform, last.placed == wanted { return last.transform }
+        let transform = GeometryTransform(settings.geometry, distortion: settings.optics.distortion, source: source.size)
+        lastTransform = (wanted, transform)
+        return transform
     }
+
+    private struct Placed: Equatable { var geometry: GeometrySettings, distortion: Double, size: PixelSize }
 
     var shownSettings: EditSettings {
         var shown = settings

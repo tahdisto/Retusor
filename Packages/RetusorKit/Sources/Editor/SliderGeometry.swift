@@ -39,6 +39,8 @@ public enum SliderScale: Sendable {
     case linear
     /// Kelvin by their inverse, which is how evenly the eye sees them.
     case mired
+    /// Each step a part of the value: from a dot to a palm.
+    case logarithmic
 
     public func fraction(of value: Double, in range: ClosedRange<Double>) -> Double {
         let low = placed(range.lowerBound), high = placed(range.upperBound), value = placed(value)
@@ -48,7 +50,7 @@ public enum SliderScale: Sendable {
 
     public func value(at fraction: Double, in range: ClosedRange<Double>) -> Double {
         let low = placed(range.lowerBound), high = placed(range.upperBound)
-        return min(range.upperBound, max(range.lowerBound, placed(low + fraction * (high - low))))
+        return min(range.upperBound, max(range.lowerBound, taken(low + fraction * (high - low))))
     }
 
     /// The value next to one, a twentieth of the track away and a step at least, among the multiples of `step`.
@@ -58,5 +60,11 @@ public enum SliderScale: Sendable {
         return min(range.upperBound, max(range.lowerBound, next))
     }
 
-    private func placed(_ value: Double) -> Double { self == .linear ? value : 1 / value }
+    private func placed(_ value: Double) -> Double {
+        switch self { case .linear: value; case .mired: 1 / value; case .logarithmic: log(value) }
+    }
+
+    private func taken(_ place: Double) -> Double {
+        switch self { case .linear: place; case .mired: 1 / place; case .logarithmic: exp(place) }
+    }
 }
