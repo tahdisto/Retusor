@@ -42,6 +42,7 @@ struct MainWindow: View {
         }
         .sheet(isPresented: $state.exports) { ExportSheet(state: state, model: model) }
         .sheet(item: $state.copies) { CopySheet(state: state, request: $0) }
+        .sheet(item: $state.presetSheet) { PresetSheet(state: state, purpose: $0) }
         .sheet(isPresented: $state.picksFromPhotos) {
             PhotosPicker { photo in
                 state.picksFromPhotos = false

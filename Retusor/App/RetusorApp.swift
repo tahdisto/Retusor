@@ -60,6 +60,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Its key-up goes to another app.
         AppState.shared.model.showsOriginal = false
         AppState.shared.isHandHeld = false
+        AppState.shared.stopTrying()
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {

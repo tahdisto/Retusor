@@ -25,11 +25,12 @@ enum CenterMode { case grid, photo }
     let retouch: RetouchTool
     /// Edits on their way from photo to photo.
     let transfer: EditTransfer
+    let presets: PresetShelf
     let browser: PhotoBrowser
     let loader: ThumbnailLoader
     private let edited: EditedThumbnails
     private(set) var mode = CenterMode.grid
-    var showsSidebar = true
+    var showsSidebar = true { didSet { if !showsSidebar { stopTrying() } } }
     var showsFilmstrip = true
     /// When the arrows were last used, to know whether photos are only being passed by.
     @ObservationIgnored private var lastStep = ContinuousClock.now - .seconds(10)
@@ -50,7 +51,7 @@ enum CenterMode { case grid, photo }
     var picksWhite = false
     /// What the person chose. Whether there's a place for it is `hasPanel`.
     var showsPanel = true
-    var photoOnly = false
+    var photoOnly = false { didSet { if photoOnly { stopTrying() } } }
     /// From one photo to the next the panel stays. Before the first it waits: a photo that fails at once would leave it
     /// open.
     var staysOpen = false
@@ -71,8 +72,12 @@ enum CenterMode { case grid, photo }
     /// The one a command about a photo is for.
     var shownPhoto: PhotoID? { mode == .photo ? model.openID : browser.current }
     /// Something is asked over the window, which waits for it.
-    var hasSheet: Bool { exports || picksFromPhotos || copies != nil || isAsking }
+    var hasSheet: Bool { exports || picksFromPhotos || copies != nil || presetSheet != nil || isAsking }
     var copies: CopyRequest?
+    var presetSheet: PresetSheet.Purpose?
+    /// The preset under the pointer, and what's about to be shown because of it.
+    @ObservationIgnored var pointedAt: UUID?
+    @ObservationIgnored var pointing: Task<Void, Never>?
     var message: Message?
     /// A question about the open photo waits for its answer.
     private var isAsking = false
@@ -104,6 +109,7 @@ enum CenterMode { case grid, photo }
             crop = CropTool(model: model)
             retouch = RetouchTool(model: model)
             transfer = EditTransfer(model: model)
+            presets = PresetShelf(store: PresetStore(folder: support.appending(path: "Presets", directoryHint: .isDirectory)))
             retouch.brush = Self.savedBrush
             retouch.keep = { UserDefaults.standard.set(try? JSONEncoder().encode($0), forKey: Self.brushKey) }
             browser = PhotoBrowser(folders: folders, lister: FolderLister(cache: URL.cachesDirectory.appending(path: "Headers", directoryHint: .isDirectory)), store: store,
@@ -123,6 +129,7 @@ enum CenterMode { case grid, photo }
                 Task { await model.folderMoved(from: old, to: new) }
             }
             transfer.isPhotoShown = { [weak self] in self?.mode == .photo }
+            Task { if let notice = await presets.start() { say(notice) } }
         } catch {
             let alert = NSAlert()
             alert.messageText = "Retușor can't start on this Mac."
@@ -371,6 +378,7 @@ enum CenterMode { case grid, photo }
     private func leaveTools() {
         // Film stays open from one photo to the next, as Edit does.
         if tab == .crop { leaveTool() }
+        stopTrying()
         picksWhite = false
         exports = false
         model.showsOriginal = false

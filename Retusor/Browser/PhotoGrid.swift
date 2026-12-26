@@ -1,4 +1,5 @@
 import AppKit
+import Edits
 import Editor
 import Library
 import SwiftUI
@@ -271,6 +272,16 @@ final class GridKeeper: NSObject, NSCollectionViewDataSource, NSCollectionViewDe
         if !menu.items.isEmpty { menu.addItem(.separator()) }
         menu.addItem(copy)
         menu.addItem(paste)
+        if let presets = edits?.presets.presets.filter(\.isUsable), !presets.isEmpty {
+            let all = NSMenu(), entry = NSMenuItem(title: "Apply Preset", action: nil, keyEquivalent: "")
+            for preset in presets {
+                let item = NSMenuItem(title: preset.name, action: #selector(applyPreset), keyEquivalent: "")
+                (item.representedObject, item.target) = ((preset, targets), self)
+                all.addItem(item)
+            }
+            entry.submenu = all
+            menu.addItem(entry)
+        }
         // What's in Apple Photos isn't Finder's.
         if case .file(let clicked) = item.id {
             let selected = style == .grid ? collection.selectionIndexPaths.compactMap { path in if path.item < list.count, case .file(let url) = list[path.item].id { url } else { nil } } : [clicked]
@@ -286,6 +297,7 @@ final class GridKeeper: NSObject, NSCollectionViewDataSource, NSCollectionViewDe
     @objc private func openFromMenu(_ sender: NSMenuItem) { if let item = sender.representedObject as? PhotoItem { open?(item) } }
     @objc private func copyEdits(_ sender: NSMenuItem) { if let item = sender.representedObject as? PhotoItem { edits?.copyEdits(of: item) } }
     @objc private func pasteEdits(_ sender: NSMenuItem) { if let items = sender.representedObject as? [PhotoItem] { edits?.pasteEdits(onto: items) } }
+    @objc private func applyPreset(_ sender: NSMenuItem) { if let (preset, items) = sender.representedObject as? (Preset, [PhotoItem]) { edits?.apply(preset.edits, preset: preset.name, to: items) } }
     @objc private func showInFinder(_ sender: NSMenuItem) { if let urls = sender.representedObject as? [URL] { NSWorkspace.shared.activateFileViewerSelecting(urls) } }
 }
 

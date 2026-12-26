@@ -112,6 +112,13 @@ private struct ImageItems: View {
             Button("Flip Vertically", systemImage: "arrow.up.and.down.righttriangle.up.righttriangle.down") { state.crop.flip(horizontally: false) }
         }
         .disabled(!state.canEdit || model.isReadOnly)
+        Divider()
+        // In the grid for all that are selected.
+        Menu("Apply Preset", systemImage: "camera.filters") { PresetItems(state: state, shelf: state.presets) }
+            .disabled(!state.canPasteEdits || state.presets.presets.isEmpty)
+        Button("Save as Preset…", systemImage: "plus.square.on.square") { state.askForPreset() }
+            .keyboardShortcut("p", modifiers: [.command, .shift])
+            .disabled(!state.canSavePreset)
     }
 }
 

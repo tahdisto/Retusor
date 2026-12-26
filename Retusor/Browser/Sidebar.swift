@@ -33,6 +33,7 @@ struct Sidebar: View {
                     .help("Add a folder, or open one photo")
                 }
             }
+            PresetList(state: state, shelf: state.presets)
         }
         .listStyle(.sidebar)
     }

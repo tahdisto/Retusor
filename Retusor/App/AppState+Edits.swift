@@ -6,10 +6,12 @@ import Library
 /// Copying edits from photo to photo. In a photo that's for this one, and in the grid for what's selected.
 extension AppState {
     /// What was just done, with a button to take it back.
-    struct Message: Equatable, Identifiable {
+    struct Message: Identifiable {
         let id = UUID()
         var text: String
-        var canUndo = false
+        var undo: (() -> Void)?
+        /// That's for the photos in the grid, and in a photo there's its own undo.
+        var isOfGrid = false
     }
 
     /// Which groups to copy is being asked.
@@ -63,8 +65,12 @@ extension AppState {
 
     func pasteEdits() {
         guard canPasteEdits else { return }
-        pasteEdits(onto: mode == .photo ? [openItem].compactMap(\.self) : selectedItems)
+        guard let copied = transfer.copied else { return say(TransferWords.nothingCopied) }
+        applyToChosen(copied)
     }
+
+    /// To the photo on screen, or to those selected in the grid.
+    func applyToChosen(_ copy: EditCopy, preset: String? = nil) { apply(copy, preset: preset, to: mode == .photo ? [openItem].compactMap(\.self) : selectedItems) }
 
     func pasteEdits(onto items: [PhotoItem]) {
         guard let copied = transfer.copied else { return say(TransferWords.nothingCopied) }
@@ -98,8 +104,8 @@ extension AppState {
     private func show(_ outcome: EditTransfer.Outcome, _ words: String, canUndo: Bool = true) async {
         await browser.editsChanged(outcome.changed)
         for id in outcome.changed { loader.forget(id) }
-        say(words, canUndo: canUndo && !outcome.changed.isEmpty)
+        message = Message(text: words, undo: canUndo && !outcome.changed.isEmpty ? { [self] in undoInGrid() } : nil, isOfGrid: true)
     }
 
-    func say(_ text: String, canUndo: Bool = false) { message = Message(text: text, canUndo: canUndo) }
+    func say(_ text: String, undo: (() -> Void)? = nil) { message = Message(text: text, undo: undo) }
 }
