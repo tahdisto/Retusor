@@ -5,6 +5,7 @@ import Edits
 import Engine
 import Export
 import Foundation
+import Library
 import TestSupport
 
 // Measures what the spec sets targets for, and exits with 1 if one is missed. Run it on its own, in release:
@@ -136,6 +137,18 @@ try await measure("Export JPEG 24 MP, every group", target: 3000, runs: 5) { _ i
 try await measure("Export JPEG 24 MP with film", target: 3000, runs: 5) { _ in
     try await exporter.export(decoded, settings: onFilm, options: ExportOptions(), to: folder.appending(path: "film.jpg"), replacing: true)
 }
+
+// Copies share their contents on disk, so this takes no room.
+let many = folder.appending(path: "Many", directoryHint: .isDirectory), headers = folder.appending(path: "Headers", directoryHint: .isDirectory)
+try FileManager.default.createDirectory(at: many, withIntermediateDirectories: true)
+for number in 0..<2000 { try FileManager.default.copyItem(at: heicURL, to: many.appending(path: "IMG_\(number).HEIC")) }
+try await measure("Folder of 2,000 HEIC, list", target: 60, runs: 10) { _ in _ = try await FolderLister(cache: headers).list(many, sort: .name) }
+try await measure("Folder of 2,000 HEIC, headers", target: 1000, runs: 5) { _ in
+    try? FileManager.default.removeItem(at: headers)
+    let lister = FolderLister(cache: headers)
+    _ = await lister.headers(of: try await lister.list(many, sort: .taken), in: many)
+}
+
 try? FileManager.default.removeItem(at: folder)
 print(missed == 0 ? "All targets met." : "\(missed) missed.")
 exit(missed == 0 ? 0 : 1)

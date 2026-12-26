@@ -85,11 +85,9 @@ enum PanelTab: String, CaseIterable, Identifiable {
 
     // MARK: Opening
 
-    static let photoTypes: [UTType] = [.heic, .heif, .jpeg, .png, .tiff, .webP, .rawImage]
-
     func openPanel() {
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = Self.photoTypes
+        panel.allowedContentTypes = PhotoTypes.all
         Task {
             guard await panel.begin() == .OK, let url = panel.url else { return }
             open(url)

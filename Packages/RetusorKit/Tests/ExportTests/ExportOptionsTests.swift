@@ -16,6 +16,9 @@ import Testing
     @Test func filesAreNamedAfterThePhoto() {
         #expect(ExportOptions(format: .jpeg).fileName(for: "IMG_0001.HEIC") == "IMG_0001.jpg")
         #expect(ExportOptions(format: .tiff).fileName(for: "trip.day 2.dng") == "trip.day 2.tiff")
+        // A JPEG or HEIC of a RAW's name would be taken for the camera's own.
+        #expect(ExportOptions(format: .jpeg).fileName(for: "IMG_1.DNG") == "IMG_1 Edited.jpg")
+        #expect(ExportOptions(format: .heic).fileName(for: "IMG_1.cr3") == "IMG_1 Edited.heic")
         #expect(ExportOptions(format: .png).fileName(for: "scan") == "scan.png")
     }
 

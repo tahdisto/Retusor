@@ -77,7 +77,9 @@ public struct ExportOptions: Codable, Equatable, Sendable {
     /// What to call the file, by the photo's name.
     public func fileName(for photo: String) -> String {
         let name = (photo as NSString).deletingPathExtension, result = "\(name).\(format.fileExtension)"
-        return result.caseInsensitiveCompare(photo) == .orderedSame ? "\(name) Edited.\(format.fileExtension)" : result
+        // Beside a RAW, a JPEG or HEIC of the same name is taken for the camera's own and shown as one photo with it.
+        let isRaw = UTType(filenameExtension: (photo as NSString).pathExtension)?.conforms(to: .rawImage) == true
+        return result.caseInsensitiveCompare(photo) == .orderedSame || (isRaw && (format == .jpeg || format == .heic)) ? "\(name) Edited.\(format.fileExtension)" : result
     }
 }
 
