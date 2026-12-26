@@ -68,7 +68,7 @@ There's no ready-made download yet. To build Retușor from source, see [Building
 
 ## Tech stack
 
-- **Swift 6**, with **SwiftUI** for the window and the panels, and **AppKit** for the canvas, the grid and the sliders
+- **Swift 6**, with **SwiftUI** for the window, the panels and the sliders, and **AppKit** for the canvas, the grid and the filmstrip
 - **Metal**: an engine of its own, in linear Rec.2020 with 16-bit floats from the file to the screen. Each slider redraws a 24 MP photo in under 16 ms on an M4 Pro
 - **Core Image** and **Image I/O** for reading RAW and HDR gain maps and for writing files
 - **PhotoKit** for Apple Photos, **AVFoundation** for the video of Live Photos
