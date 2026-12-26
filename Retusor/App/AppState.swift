@@ -105,6 +105,7 @@ enum CenterMode { case grid, photo }
                                    storage: support.appending(path: "Browser.json"), library: library)
             loader = ThumbnailLoader(cache: thumbnails, store: store, library: library)
             edited = EditedThumbnails(renderer: try Renderer(device: device), decoder: PhotoDecoder(device: device), retoucher: retoucher)
+            loader.draft = { [edited] item, picture in await edited.draft(picture, of: item, from: store) }
             loader.edited = { [edited] item in
                 guard case .file(let url) = item.id else { return nil }
                 return await edited.picture(of: url, from: store)

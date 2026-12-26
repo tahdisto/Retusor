@@ -27,7 +27,11 @@ var missed = 0
     for run in 0..<warmUp { try await body(run) }
     var times: [Double] = []
     for run in 0..<runs { times.append(try await milliseconds { try await body(warmUp + run) }) }
-    times.sort()
+    report(name, times: times, target: target)
+}
+
+@MainActor func report(_ name: String, times: [Double], target: Double) {
+    let times = times.sorted()
     let p95 = times[min(times.count - 1, Int((Double(times.count) * 0.95).rounded(.up)) - 1)], isMet = p95 <= target
     if !isMet { missed += 1 }
     print(name.padding(toLength: 46, withPad: " ", startingAt: 0), String(format: "median %8.2f   p95 %8.2f   target %6.0f   %@", times[times.count / 2], p95, target, isMet ? "ok" : "MISSED"))
@@ -176,6 +180,20 @@ try await measure("Folder of 2,000 HEIC, headers", target: 1000, runs: 5) { _ in
     try? FileManager.default.removeItem(at: headers)
     let lister = FolderLister(cache: headers)
     _ = await lister.headers(of: try await lister.list(many, sort: .taken), in: many)
+}
+
+if filter.map({ "Edits pasted onto 100 photos, onto 1,000 photos".localizedCaseInsensitiveContains($0) }) ?? true {
+    let model = EditorModel(renderer: try Renderer(device: device), decoder: decoder, store: EditStore(appData: folder.appending(path: "Edits")), exporter: exporter, folders: FolderAccess(storage: folder.appending(path: "Folders.plist")))
+    let transfer = EditTransfer(model: model), copy = EditCopy(onFilm, groups: EditGroup.usual), all = try await FolderLister(cache: headers).list(many, sort: .name).photos
+    for (count, target) in [(100, 200.0), (1000, 1500)] {
+        // Taken back in between, so that every run writes them all.
+        var times: [Double] = []
+        for _ in 0..<6 {
+            times.append(await milliseconds { _ = await transfer.apply(copy, title: "Paste Edits", to: Array(all.prefix(count)), in: nil) })
+            _ = await transfer.undo(in: nil)
+        }
+        report("Edits pasted onto \(count.formatted()) photos", times: Array(times.dropFirst()), target: target)
+    }
 }
 
 let look = try exporter.videoLook(decoded, settings: onFilm, seed: 1), videoFrame = CIImage(contentsOf: heicURL)!.transformed(by: CGAffineTransform(scaleX: 1920.0 / 5712, y: 1440.0 / 4284)).cropped(to: CGRect(x: 0, y: 0, width: 1920, height: 1440))

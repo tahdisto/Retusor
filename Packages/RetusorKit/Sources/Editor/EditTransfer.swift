@@ -1,0 +1,311 @@
+import Decode
+import Edits
+import Engine
+import Foundation
+import Library
+import Observation
+
+/// Copies edits to photos that may not be open, and takes that back in one step.
+@MainActor @Observable public final class EditTransfer {
+    /// Why a photo was left as it was.
+    public enum Reason: Hashable, Sendable {
+        /// Its edits are by a later version of the app, or can't be read.
+        case viewOnly
+        /// It was also edited elsewhere, and the person hasn't said which edits stay.
+        case unanswered
+        case gone
+        /// Its edits are in iCloud, or in Apple Photos, which doesn't have them on this Mac.
+        case offline
+        /// With words for the person.
+        case failed(String)
+    }
+
+    public struct Outcome: Equatable, Sendable {
+        public var changed: [PhotoID] = []
+        public var left: [PhotoID: Reason] = [:]
+        /// Changed since, so not all of it could be taken back.
+        public var keptSome: [PhotoID] = []
+        /// Of another shape than the photo the strokes are from.
+        public var withoutStrokes: [PhotoID] = []
+        /// Their old edits made no sense, and were set aside for the new ones.
+        public var damaged: [PhotoID] = []
+    }
+
+    public enum Copying: Sendable {
+        case copied
+        /// The photo has no edits, or none that can be read.
+        case nothing
+        case onlyCropOrRetouching
+    }
+
+    struct Change: Sendable {
+        var item: PhotoItem
+        /// A photo without any edits is given the same grain again.
+        var seed: UInt32
+        var base: EditBase?
+        var before, after: EditSettings
+    }
+
+    struct Step: Sendable { var title: String, source: BrowserSource?, changes: [Change] }
+
+    public private(set) var copied: EditCopy?
+    /// While there are photos left to change.
+    public private(set) var progress: Double?
+    /// Whether the person looks at the open photo, and not at the grid in front of it.
+    @ObservationIgnored public var isPhotoShown: () -> Bool = { true }
+    /// Those that can be taken back, and those that were.
+    private var steps: (past: [Step], future: [Step]) = ([], [])
+
+    @ObservationIgnored private let model: EditorModel
+    @ObservationIgnored private var last: Task<Void, Never>?
+    /// The step that's writing now.
+    @ObservationIgnored private var underWay: Task<Void, Never>?
+    private static let batch = 64
+
+    public init(model: EditorModel) {
+        self.model = model
+        model.untilPasted = { [weak self] in await self?.underWay?.value }
+    }
+
+    // MARK: Copying
+
+    public func copy(_ edits: EditCopy) { copied = edits }
+
+    /// From a photo that may not be open. What was copied before stays if there's nothing to copy.
+    public func copy(from item: PhotoItem, _ groups: Set<EditGroup>) async -> Copying {
+        if model.openID == item.id, model.phase == .ready { return take(model.copy(groups), of: model.settings) }
+        guard let settings = await settings(of: item) else { return .nothing }
+        var size = item.size, light: WhitePoint?
+        if case .file(let url) = item.id, !item.marks.contains(.inCloud) {
+            if size == nil { size = await model.decoder.size(of: url) }
+            if item.marks.contains(.raw), case .kelvin = settings.color.whiteBalance { light = await model.decoder.asShot(of: url) }
+        }
+        return take(EditCopy(settings, groups: groups, shift: light.map { WhiteBalanceMath.shift(settings.color.whiteBalance, asShot: $0) }, size: size), of: settings)
+    }
+
+    private func take(_ copy: EditCopy?, of settings: EditSettings) -> Copying {
+        guard let copy else { return .nothing }
+        if copy.isEmpty {
+            // Asked for them by name, it's meant.
+            let changed = settings.differences(from: EditSettings())
+            return !changed.isEmpty && changed.isSubset(of: [.crop, .retouch]) ? .onlyCropOrRetouching : .nothing
+        }
+        copied = copy
+        return .copied
+    }
+
+    private func settings(of item: PhotoItem) async -> EditSettings? {
+        guard !model.store.isInCloud(item.id) else { return nil }
+        let here = await model.store.peek(item.id)
+        guard case .photos(let id) = item.id else { return here?.settings }
+        guard let there = try? await model.library?.edits(of: id) else { return here?.settings }
+        return switch LibraryEdits.choose(unsaved: here.map { .edits($0) } ?? .none, library: there.edits, mark: there.photo.mark) {
+        case .unsaved(let document): document.settings
+        case .saved(let stored): stored.document.settings
+        case .none, .viewOnly, .ask: nil
+        }
+    }
+
+    // MARK: Steps
+
+    /// `source` is what's on screen: a step is only taken back where it was made.
+    public func apply(_ copy: EditCopy, title: String, to items: [PhotoItem], in source: BrowserSource?) async -> Outcome {
+        await inTurn { [self] in
+            var (outcome, changes, sizes) = await change(items.map { ($0, nil) }) { copy.applied(to: $0, isRaw: $1, size: $2) }
+            outcome.withoutStrokes = outcome.changed.filter { copy.leavesStrokesOut(on: sizes[$0] ?? nil) }
+            if !changes.isEmpty { steps = (steps.past + [Step(title: title, source: source, changes: changes)], steps.future.filter { $0.source != source }) }
+            return outcome
+        }
+    }
+
+    /// On the photo on screen, as a step of its own. One that's still opening gets them once it's there, or beside it if the
+    /// person has gone on by then.
+    @discardableResult public func apply(_ copy: EditCopy, title: String, toOpen item: PhotoItem, in source: BrowserSource?) async -> Outcome? {
+        while model.openID == item.id, model.phase == .loading { try? await Task.sleep(for: .milliseconds(5)) }
+        guard model.openID == item.id, model.phase == .ready else { return await apply(copy, title: title, to: [item], in: source) }
+        model.apply(copy)
+        return nil
+    }
+
+    public func undoTitle(in source: BrowserSource?) -> String? { steps.past.last { $0.source == source }?.title }
+    public func redoTitle(in source: BrowserSource?) -> String? { steps.future.last { $0.source == source }?.title }
+
+    /// Nil if there's nothing to take back here.
+    public func undo(in source: BrowserSource?) async -> Outcome? {
+        await inTurn { [self] in
+            guard let index = steps.past.lastIndex(where: { $0.source == source }) else { return nil }
+            let step = steps.past.remove(at: index)
+            steps.future.append(step)
+            return await go(step.changes, isBack: true)
+        }
+    }
+
+    public func redo(in source: BrowserSource?) async -> Outcome? {
+        await inTurn { [self] in
+            guard let index = steps.future.lastIndex(where: { $0.source == source }) else { return nil }
+            let step = steps.future.remove(at: index)
+            steps.past.append(step)
+            return await go(step.changes, isBack: false)
+        }
+    }
+
+    private func go(_ changes: [Change], isBack: Bool) async -> Outcome {
+        await change(changes.map { ($0.item, isBack ? Change(item: $0.item, seed: $0.seed, base: $0.base, before: $0.after, after: $0.before) : $0) }) { now, _, _ in now }.0
+    }
+
+    /// Before quitting.
+    public func finish() async { await last?.value }
+
+    /// One after the other, in the order they were asked for. A photo that's being opened is waited for first, as it has read
+    /// its edits already. From then on, opening waits for the step.
+    private func inTurn<Result: Sendable>(_ work: @escaping @MainActor () async -> Result) async -> Result {
+        let previous = last, task = Task { @MainActor in
+            await previous?.value
+            while model.phase == .loading || model.isLeaving {
+                if model.phase == .loading, !isPhotoShown() { model.letGo() } else { try? await Task.sleep(for: .milliseconds(5)) }
+            }
+            let step = Task { @MainActor in
+                // Left at the very moment this began: its own edits are written before it's closed.
+                while model.isLeaving { try? await Task.sleep(for: .milliseconds(2)) }
+                return await work()
+            }
+            underWay = Task { _ = await step.value }
+            defer { underWay = nil }
+            return await step.value
+        }
+        last = Task { _ = await task.value }
+        return await task.value
+    }
+
+    /// The same photos under other paths.
+    public func folderMoved(from old: URL, to new: URL) {
+        func follow(_ steps: [Step]) -> [Step] {
+            steps.map { step in
+                var step = step
+                if case .folder(let url) = step.source { step.source = .folder(PhotoBrowser.moved(url, from: old, to: new)) }
+                for index in step.changes.indices {
+                    if case .file(let url) = step.changes[index].item.id { step.changes[index].item.id = .file(PhotoBrowser.moved(url, from: old, to: new)) }
+                }
+                return step
+            }
+        }
+        steps = (follow(steps.past), follow(steps.future))
+    }
+
+    // MARK: Changing
+
+    private typealias Body = @Sendable (EditSettings, _ isRaw: Bool, PixelSize?) -> EditSettings
+
+    /// With a change for a photo, only what's still as that found it goes along.
+    private nonisolated static func result(_ now: EditSettings, _ again: Change?, _ isRaw: Bool, _ size: PixelSize?, _ body: Body) -> EditSettings {
+        if let again { now.undoing(from: again.after, to: again.before) } else { body(now, isRaw, size) }
+    }
+
+    private func change(_ items: [(item: PhotoItem, again: Change?)], _ body: @escaping Body) async -> (Outcome, [Change], [PhotoID: PixelSize?]) {
+        var outcome = Outcome(), changes: [Change] = [], sizes: [PhotoID: PixelSize?] = [:]
+        func note(_ item: PhotoItem, _ again: Change?, _ after: EditSettings) { if let again, again.after != after { outcome.keptSome.append(item.id) } }
+        // The open one first, and at once: its edits are in its model, which would write over what's put beside it.
+        let open = model.phase == .ready ? model.openID : nil
+        if let (item, again) = items.first(where: { $0.item.id == open }) {
+            if !model.isReadOnly, let source = model.photo?.source {
+                let before = model.settings, after = Self.result(before, again, source.asShot != nil, source.size, body)
+                sizes[item.id] = source.size
+                if after != before {
+                    model.go(to: after)
+                    changes.append(Change(item: item, seed: model.document.seed, base: model.document.origin?.base, before: before, after: after))
+                }
+                note(item, again, after)
+            } else {
+                outcome.left[item.id] = model.asksWhichEdits ? .unanswered : .viewOnly
+            }
+        }
+        let store = model.store, library = model.library, decoder = model.decoder
+        defer { progress = nil }
+        for start in stride(from: 0, to: items.count, by: Self.batch) {
+            if items.count > Self.batch { progress = Double(start) / Double(items.count) }
+            await withTaskGroup(of: (PhotoItem, Change?, Result<Done, any Error>).self) { group in
+                for (item, again) in items[start..<min(items.count, start + Self.batch)] where item.id != open {
+                    group.addTask {
+                        do { return (item, again, .success(try await Self.one(item, again, store, library, decoder, body))) } catch { return (item, again, .failure(error)) }
+                    }
+                }
+                for await (item, again, result) in group {
+                    switch result {
+                    case .success(let done):
+                        sizes[item.id] = done.size
+                        if done.isDamaged { outcome.damaged.append(item.id) }
+                        if let change = done.change {
+                            changes.append(change)
+                            model.wentElsewhere(item.id, base: change.base, from: change.before, to: change.after)
+                        }
+                        note(item, again, done.settings)
+                    case .failure(let left as Left): outcome.left[item.id] = left.reason
+                    case .failure(let error): outcome.left[item.id] = .failed(error.localizedDescription)
+                    }
+                }
+            }
+        }
+        if open != nil { await model.flush() }
+        outcome.changed = changes.map(\.item.id)
+        return (outcome, changes, sizes)
+    }
+
+    private struct Left: Error { var reason: Reason }
+    private struct Done: Sendable { var change: Change?, settings = EditSettings(), size: PixelSize?, isDamaged = false }
+
+    /// By the same rules as when it's opened.
+    private nonisolated static func one(_ item: PhotoItem, _ again: Change?, _ store: EditStore, _ library: (any PhotoLibrary)?, _ decoder: PhotoDecoder, _ body: @escaping Body) async throws -> Done {
+        var stamp: PhotoStamp?, size = item.size, there: (photo: LibraryPhoto, edits: OpenedPhoto.Edits)?
+        switch item.id {
+        case .file(let url):
+            guard FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) else { throw Left(reason: .gone) }
+            guard !store.isInCloud(item.id) else { throw Left(reason: .offline) }
+            // Reading its header would bring it back from iCloud.
+            if !item.marks.contains(.inCloud) {
+                stamp = await decoder.stamp(url)
+                if size == nil { size = await decoder.size(of: url) }
+            }
+        case .photos(let id):
+            do { there = try await library?.edits(of: id) } catch { throw Left(reason: error as? PhotoLibraryError == .offline ? .offline : .gone) }
+            guard there != nil else { throw Left(reason: .gone) }
+        }
+        let library = there, known = size
+        return try await store.change(item.id, stamp: stamp) { found in
+            var document: EditDocument, done = Done(size: known)
+            if let library {
+                switch LibraryEdits.choose(unsaved: found, library: library.edits, mark: library.photo.mark) {
+                case .none:
+                    document = EditDocument()
+                    document.origin = LibraryOrigin(base: .current, mark: library.photo.mark)
+                case .unsaved(let kept):
+                    document = kept
+                    document.origin = LibraryOrigin(base: kept.origin?.base ?? .current, mark: library.photo.mark, revision: kept.origin?.revision)
+                case .saved(let stored):
+                    document = stored.document
+                    document.origin = LibraryOrigin(base: stored.base == .taken ? .taken : .underOurs, mark: library.photo.mark, revision: stored.revision)
+                case .viewOnly: throw Left(reason: .viewOnly)
+                case .ask: throw Left(reason: .unanswered)
+                }
+                // The library tells the size of the finished picture, not of what's under our edits.
+                if library.edits != .none, library.photo.mark.format == StoredEdits.format { done.size = nil }
+            } else {
+                switch found {
+                case .none, .anotherPhoto: document = EditDocument()
+                case .damaged: (document, done.isDamaged) = (EditDocument(), true)
+                case .edits(let kept): document = kept
+                case .newerFormat, .unreadable: throw Left(reason: .viewOnly)
+                }
+            }
+            if let again, document.settings.isIdentity { document.seed = again.seed }
+            document.engine = EditDocument(seed: 0).engine
+            let before = document.settings
+            // One in Apple Photos may be a RAW. A shift does the same there as kelvins.
+            let isRaw = if case .file = item.id { item.marks.contains(.raw) } else { false }
+            document.settings = result(before, again, isRaw, done.size, body)
+            done.settings = document.settings
+            guard document.settings != before else { return (nil, done) }
+            done.change = Change(item: item, seed: document.seed, base: document.origin?.base, before: before, after: document.settings)
+            return (document, done)
+        }
+    }
+}

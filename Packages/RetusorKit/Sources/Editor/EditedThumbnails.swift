@@ -26,6 +26,7 @@ public actor EditedThumbnails {
     private let decoder: PhotoDecoder
     private let retoucher: Retoucher
     private let context = CIContext(options: [.cacheIntermediates: false])
+    private let frames = FrameDecoder(device: MTLCreateSystemDefaultDevice()!)
 
     public init(renderer: Renderer, decoder: PhotoDecoder, retoucher: Retoucher) { (self.renderer, self.decoder, self.retoucher) = (renderer, decoder, retoucher) }
 
@@ -42,13 +43,33 @@ public actor EditedThumbnails {
         return await picture(photo, document)
     }
 
+    /// The edits drawn on a small picture of the photo, without its strokes: near enough until the real one is there.
+    public func draft(_ small: ThumbnailPicture, _ document: EditDocument) async -> ThumbnailPicture? {
+        var document = document
+        document.settings.retouch = RetouchSettings()
+        let image = CIImage(ioSurface: small.surface, options: [.colorSpace: CGColorSpace(name: CGColorSpace.displayP3)!])
+        guard let source = try? frames.source(image, asShot: nil) else { return nil }
+        return await draw(source, document)?.with(isDraft: true)
+    }
+
+    /// The same with the edits kept for a photo. Nil when the library has edits of ours: its picture has those in it already.
+    public func draft(_ small: ThumbnailPicture, of item: PhotoItem, from store: EditStore) async -> ThumbnailPicture? {
+        guard let document = await store.peek(item.id), document.origin?.mark.format != StoredEdits.format else { return nil }
+        return await draft(small, document)
+    }
+
     /// Of a photo that's decoded already.
     public func picture(_ photo: DecodedPhoto, _ document: EditDocument) async -> ThumbnailPicture? {
-        let size = renderer.outputSize(document.settings, source: photo.source)
+        guard let source = try? await retoucher.retouched(photo.source, document.settings.retouch.strokes).source else { return nil }
+        return await draw(source, document)
+    }
+
+    private func draw(_ source: SourceImage, _ document: EditDocument) async -> ThumbnailPicture? {
+        let size = renderer.outputSize(document.settings, source: source)
         var request = RenderRequest(settings: document.settings, region: CGRect(origin: .zero, size: size.cgSize), scale: min(1, Double(ThumbnailReader.side) / Double(size.longSide)))
         request.caching = .none
         request.seed = document.seed
-        guard let source = try? await retoucher.retouched(photo.source, document.settings.retouch.strokes).source, let frame = try? await renderer.render(request, source: source),
+        guard let frame = try? await renderer.render(request, source: source),
               let image = CIImage(mtlTexture: frame.texture, options: [.colorSpace: CGColorSpace(name: CGColorSpace.extendedLinearITUR_2020)!])?.oriented(.downMirrored).premultiplyingAlpha(),
               // The texture may be larger than what was drawn.
               let picture = context.createCGImage(image, from: image.extent, format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.displayP3)!) else { return nil }

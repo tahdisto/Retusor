@@ -255,6 +255,21 @@ import UniformTypeIdentifiers
         #expect(browser.list[1].marks.contains(.edited) && !browser.list[0].marks.contains(.edited))
     }
 
+    /// After a paste: one change of the list for all of them.
+    @Test func manyAreMarkedAtOnce() async throws {
+        try three()
+        await browser.addFolder(trip)
+        let ids = (0..<3).map { browser.list[$0].id }
+        var document = EditDocument(seed: 1)
+        document.settings.light.exposure = 1
+        for id in ids[0...1] { _ = try await store.save(document, for: id) }
+        let updates = browser.updates(), heard = Task { var all: [ListUpdate] = []; for await update in updates { all.append(update); if all.count == 2 { break } }; return all }
+        await Task.yield()
+        await browser.editsChanged(ids)
+        #expect(await heard.value.last?.steps == ListUpdate.Steps(changed: [0, 1]))
+        #expect((0..<3).map { browser.list[$0].marks.contains(.edited) } == [true, true, false])
+    }
+
     @Test func editsInsideTheAppAreMarked() async throws {
         try three()
         try files.setAttributes([.posixPermissions: 0o555], ofItemAtPath: trip.path)
@@ -441,6 +456,7 @@ private final class FedLibrary: PhotoLibrary {
     func changes(of id: String) -> AsyncStream<LibraryPhoto?> { AsyncStream { $0.finish() } }
     func thumbnail(of id: String, side: Int) -> AsyncStream<ThumbnailPicture> { AsyncStream { $0.finish() } }
     func photo(_ id: String) async -> LibraryPhoto? { nil }
+    func edits(of id: String) async throws -> (photo: LibraryPhoto, edits: OpenedPhoto.Edits) { throw PhotoLibraryError.gone }
     func open(_ id: String, base: EditBase, into folder: URL, progress: @escaping @Sendable (Double) -> Void) async throws -> OpenedPhoto { throw PhotoLibraryError.gone }
     func save(_ save: PhotoSave, to id: String, progress: @escaping @Sendable (Double) -> Void) async throws -> LibraryPhoto { throw PhotoLibraryError.gone }
     func video(of id: String, base: EditBase, into folder: URL) async throws -> URL { throw PhotoLibraryError.gone }

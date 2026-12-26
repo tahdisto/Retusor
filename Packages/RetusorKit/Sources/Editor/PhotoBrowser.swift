@@ -256,6 +256,34 @@ public enum BrowserSource: Hashable, Sendable {
         await relist()
     }
 
+    /// The same for many, in one change of the list.
+    public func editsChanged(_ ids: [PhotoID]) async {
+        if list is MarkedList {
+            let names = await store.names()
+            guard let library = list as? MarkedList else { return }
+            // Looking for each would take longer than showing the list anew.
+            let places = ids.count > Self.mostSearches ? nil : IndexSet(ids.compactMap { library.index(of: $0) })
+            return adopt(ListUpdate(list: MarkedList(library.unmarked, names), steps: places.map { .init(changed: $0) }))
+        }
+        let edited = await Self.edited(ids, store)
+        guard let list = list as? ItemList else { return }
+        var photos = items, changed = IndexSet()
+        for id in ids {
+            guard let index = list.index(of: id), photos.indices.contains(index), photos[index].marks.contains(.edited) != edited.contains(id) else { continue }
+            photos[index].marks.formSymmetricDifference(.edited)
+            changed.insert(index)
+        }
+        guard !changed.isEmpty else { return }
+        items = photos
+        adopt(ListUpdate(list: ItemList(photos), steps: .init(changed: changed)))
+    }
+
+    private nonisolated static func edited(_ ids: [PhotoID], _ store: EditStore) async -> Set<PhotoID> {
+        var found = Set<PhotoID>()
+        for id in ids where await store.version(id) != nil { found.insert(id) }
+        return found
+    }
+
     /// After edits were saved or reset.
     public func editsChanged(_ id: PhotoID) async {
         if case .photos = id { return await markLibrary(id) }
@@ -526,7 +554,7 @@ public enum BrowserSource: Hashable, Sendable {
     }
 
     /// Where something in a folder is once that folder is somewhere else.
-    private static func moved(_ url: URL, from old: URL, to new: URL) -> URL {
+    static func moved(_ url: URL, from old: URL, to new: URL) -> URL {
         guard isInside(url, old) else { return url }
         let rest = path(url).dropFirst(path(old).count).drop { $0 == "/" }
         return rest.isEmpty ? new : new.appending(path: rest, directoryHint: url.hasDirectoryPath ? .isDirectory : .notDirectory)

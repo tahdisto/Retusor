@@ -99,6 +99,21 @@ public final class ApplePhotos: PhotoLibrary {
 
     public func photo(_ id: String) async -> LibraryPhoto? { Self.asset(id).map(LibraryPhoto.init) }
 
+    public func edits(of id: String) async throws -> (photo: LibraryPhoto, edits: OpenedPhoto.Edits) {
+        guard let asset = Self.asset(id) else { throw PhotoLibraryError.gone }
+        let photo = LibraryPhoto(asset)
+        // Whose they are is known without asking for them, and what the camera did by itself isn't someone's edit.
+        guard photo.mark.format == StoredEdits.format else { return (photo, photo.isEditedByPerson ? .foreign : .none) }
+        let found = Mutex(OpenedPhoto.Edits?.none)
+        do {
+            // The edits as they are, without the pictures they go with if these aren't on this Mac.
+            _ = try await input(of: asset, base: .current, mayDownload: false, found: { edits in found.withLock { $0 = edits } }) { _ in }
+        } catch {
+            guard found.withLock({ $0 }) != nil else { throw PhotoLibraryError.offline }
+        }
+        return (photo, found.withLock { $0 } ?? .none)
+    }
+
     public func changes(of id: String) -> AsyncStream<LibraryPhoto?> {
         AsyncStream { stream in
             let observer = Observer { _ in stream.yield(Self.asset(id).map(LibraryPhoto.init)) }
@@ -184,14 +199,15 @@ public final class ApplePhotos: PhotoLibrary {
         }
     }
 
-        private func input(of asset: PHAsset, base: EditBase, progress: @escaping @Sendable (Double) -> Void) async throws -> (Box<PHContentEditingInput>, OpenedPhoto.Edits) {
+        private func input(of asset: PHAsset, base: EditBase, mayDownload: Bool = true, found tell: @escaping @Sendable (OpenedPhoto.Edits) -> Void = { _ in }, progress: @escaping @Sendable (Double) -> Void) async throws -> (Box<PHContentEditingInput>, OpenedPhoto.Edits) {
         let edits = Mutex(OpenedPhoto.Edits.none), isStopped = Mutex(false)
         let options = PHContentEditingInputRequestOptions()
-        options.isNetworkAccessAllowed = true
+        options.isNetworkAccessAllowed = mayDownload
         options.skipsDisplaySizeImage = true
         options.canHandleAdjustmentData = { data in
             let found = Self.read(data)
             edits.withLock { $0 = found }
+            tell(found)
             // Saying yes gives the pixels under the last edit, no gives the pixels with it.
             guard base != .current, case .ours = found else { return false }
             return true

@@ -13,7 +13,7 @@ public struct ThumbnailPicture: @unchecked Sendable {
     /// Something to look at until a better one is there.
     public let isDraft: Bool
 
-    func with(isDraft: Bool) -> Self { Self(surface: surface, size: size, isDraft: isDraft) }
+    public func with(isDraft: Bool) -> Self { Self(surface: surface, size: size, isDraft: isDraft) }
 }
 
 /// Small pictures of photo files. Blocks for up to a tenth of a second, so not to be called on Swift's own threads.

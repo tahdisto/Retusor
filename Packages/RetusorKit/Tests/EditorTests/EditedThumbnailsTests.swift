@@ -78,6 +78,15 @@ import Retouch
         }
     }
 
+    /// Drawn on the small picture in the file, it's near enough to the real one.
+    @Test func aDraftLooksLikeThePicture() async throws {
+        let url = try photo(), document = document { $0.light.exposure = -1; $0.geometry.crop = CGRect(x: 0, y: 0, width: 0.5, height: 1); $0.retouch.strokes = [RetouchStroke(id: 1, points: [CGPoint(x: 5000, y: 5000)], diameter: 40, hardness: 100)] }
+        let small = try #require(ThumbnailReader.decoded(url)), draft = try #require(await thumbnails.draft(small, document)), real = try #require(await thumbnails.picture(url, document))
+        #expect(draft.isDraft && abs(Double(draft.size.width) / Double(draft.size.height) - Double(real.size.width) / Double(real.size.height)) < 0.02)
+        let difference = mean(draft) - mean(real)
+        #expect(max(abs(difference.x), abs(difference.y), abs(difference.z)) < 12, "\(difference)")
+    }
+
     @Test func proRawOnFilmIsReadForFilm() {
         var settings = EditSettings()
         #expect(DecodeOptions.needed(for: settings, decoder: "9", format: .proRAW) == DecodeOptions(decoderVersion: "9"))

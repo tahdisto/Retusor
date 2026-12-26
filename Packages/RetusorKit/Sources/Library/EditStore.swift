@@ -92,6 +92,22 @@ public actor EditStore {
         return .appData
     }
 
+    /// Reads a photo's edits and writes what `body` makes of them, and nobody else writes in between. Nil leaves them as they are.
+    public func change<Result: Sendable>(_ photo: PhotoID, stamp: PhotoStamp? = nil, _ body: @Sendable (LoadedEdits) throws -> (EditDocument?, Result)) throws -> Result {
+        let (document, result) = try body(try load(photo, stamp: stamp))
+        if var document {
+            document.photo = stamp ?? document.photo
+            try save(document, for: photo)
+        }
+        return result
+    }
+
+    /// Whether iCloud has taken the file with a photo's edits off the disk. Reading it would hold up everything else here.
+    public nonisolated func isInCloud(_ photo: PhotoID) -> Bool {
+        guard case .file(let url) = photo else { return false }
+        return FolderLister.isInCloud(url.deletingLastPathComponent(), url.lastPathComponent + ".retusor")
+    }
+
     /// `document` with the revision it's about to be saved to Apple Photos with, for a photo that isn't open anymore. If other
     /// edits wait here by now, such as pasted ones, they stay, and only the revision is noted in them.
     public func keep(_ document: EditDocument, for photo: PhotoID) throws {

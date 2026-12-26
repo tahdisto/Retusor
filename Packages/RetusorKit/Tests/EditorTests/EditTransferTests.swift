@@ -1,0 +1,307 @@
+import CoreGraphics
+import Decode
+import Edits
+import Engine
+import Export
+import Foundation
+import Library
+import Retouch
+import Testing
+import TestSupport
+import UniformTypeIdentifiers
+@testable import Editor
+
+@MainActor @Suite(.serialized) struct EditTransferTests {
+    private static let renderer = try! Renderer(device: TestGPU.device)
+    private let folder: URL
+    private let library: StubLibrary
+    private let store: EditStore
+    private let model: EditorModel
+    private let transfer: EditTransfer
+    private var trip: URL { folder.appending(path: "Trip", directoryHint: .isDirectory) }
+
+    init() throws {
+        folder = try FixtureFiles.folder()
+        library = try StubLibrary(folder: folder.appending(path: "Library"))
+        store = EditStore(appData: folder.appending(path: "App"))
+        model = try EditorModel(renderer: Self.renderer, decoder: PhotoDecoder(device: TestGPU.device), store: store, exporter: PhotoExporter(renderer: Self.renderer, device: TestGPU.device, retoucher: Retoucher(device: TestGPU.device)),
+                            folders: FolderAccess(storage: folder.appending(path: "folders.plist")), library: library, copies: folder.appending(path: "Copies"))
+        model.canvasSize = PixelSize(width: 320, height: 200)
+        transfer = EditTransfer(model: model)
+        try FileManager.default.createDirectory(at: trip, withIntermediateDirectories: true)
+    }
+
+    private func file(_ name: String, in folder: URL? = nil) throws -> PhotoItem {
+        let url = (folder ?? trip).appending(path: name, directoryHint: .notDirectory)
+        try FixtureFiles.flat(at: url, type: .png, size: PixelSize(width: 300, height: 200), color: CGColor(gray: 0.5, alpha: 1).converted(to: CGColorSpace(name: CGColorSpace.sRGB)!, intent: .defaultIntent, options: nil)!, space: CGColorSpace.sRGB)
+        return PhotoItem(id: .file(url), name: name, size: PixelSize(width: 300, height: 200))
+    }
+    private var film: EditCopy { var s = EditSettings(); s.film.isOn = true; s.light.contrast = 20; return EditCopy(s, groups: EditGroup.usual) }
+    private func sidecar(_ item: PhotoItem) -> URL { if case .file(let url) = item.id { URL(filePath: url.path(percentEncoded: false) + ".retusor") } else { fatalError() } }
+    private func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) }
+    private var here: BrowserSource { .folder(trip) }
+
+    @Test func manyAreChangedAndTakenBackInOneStep() async throws {
+        let items = try (0..<5).map { try file("\($0).png") }
+        var own = EditDocument(seed: 42)
+        own.settings.light.exposure = 1; own.settings.geometry.angle = 3
+        try await store.save(own, for: items[1].id)
+        let outcome = await transfer.apply(film, title: "Paste Edits", to: items, in: here)
+        #expect(Set(outcome.changed) == Set(items.map(\.id)) && outcome.left.isEmpty)
+        let second = try #require(await store.peek(items[1].id))
+        #expect(second.seed == 42 && second.settings.geometry.angle == 3 && second.settings.light.exposure == 0 && second.settings.film.isOn)
+        let seed = try #require(await store.peek(items[0].id)).seed
+        #expect(transfer.undoTitle(in: here) == "Paste Edits" && transfer.undoTitle(in: .recents) == nil)
+        #expect(await transfer.undo(in: .recents) == nil)
+        let back = try #require(await transfer.undo(in: here))
+        #expect(back.changed.count == 5 && back.keptSome.isEmpty && !exists(sidecar(items[0])))
+        #expect(await store.peek(items[1].id)?.settings == own.settings)
+        #expect(transfer.undoTitle(in: here) == nil && transfer.redoTitle(in: here) == "Paste Edits")
+        _ = await transfer.redo(in: here)
+        #expect(await store.peek(items[0].id)?.seed == seed)
+        #expect(await store.peek(items[1].id)?.settings == second.settings)
+    }
+
+    @Test func whatWasEditedSinceStays() async throws {
+        let items = try (0..<2).map { try file("\($0).png") }
+        _ = await transfer.apply(film, title: "Paste Edits", to: items, in: here)
+        guard case .file(let url) = items[0].id else { return }
+        await model.open(url, as: items[0].id)
+        #expect(model.settings.film.isOn && model.canUndo)
+        model.change { $0.light.exposure = 1 }
+        await model.flush()
+        let back = try #require(await transfer.undo(in: here))
+        #expect(back.keptSome == [items[0].id] && !model.settings.film.isOn && model.settings.light.exposure == 1 && model.settings.light.contrast == 20)
+        #expect(await store.peek(items[1].id) == nil)
+    }
+
+    @Test func thePhotosOwnHistoryHasTheStepToo() async throws {
+        let item = try file("a.png")
+        guard case .file(let url) = item.id else { return }
+        _ = await transfer.apply(film, title: "Paste Edits", to: [item], in: here)
+        await model.open(url, as: item.id)
+        model.undo()
+        #expect(model.settings.isIdentity)
+        await model.flush()
+        let back = try #require(await transfer.undo(in: here))
+        #expect(back.changed.isEmpty && back.keptSome.isEmpty && model.settings.isIdentity)
+        // The open one goes through its model.
+        _ = await transfer.apply(film, title: "Paste Edits", to: [item], in: here)
+        #expect(model.settings.film.isOn && exists(sidecar(item)))
+        _ = await transfer.undo(in: here)
+        #expect(model.settings.isIdentity && !exists(sidecar(item)) && model.canRedo)
+    }
+
+    @Test func aMovedFolderIsFollowed() async throws {
+        let item = try file("a.png"), new = folder.appending(path: "Trip 2", directoryHint: .isDirectory)
+        _ = await transfer.apply(film, title: "Paste Edits", to: [item], in: here)
+        try FileManager.default.moveItem(at: trip, to: new)
+        transfer.folderMoved(from: trip, to: new)
+        let back = try #require(await transfer.undo(in: .folder(new)))
+        #expect(back.changed.count == 1 && !exists(new.appending(path: "a.png.retusor")) && !exists(trip))
+    }
+
+    @Test func aPhotoThatIsGoneGetsNoFile() async throws {
+        let item = try file("a.png")
+        _ = await transfer.apply(film, title: "Paste Edits", to: [item], in: here)
+        for url in try FileManager.default.contentsOfDirectory(at: trip, includingPropertiesForKeys: nil) { try FileManager.default.removeItem(at: url) }
+        let again = try #require(await transfer.undo(in: here))
+        #expect(again.left == [item.id: .gone])
+        #expect(try FileManager.default.contentsOfDirectory(atPath: trip.path).isEmpty)
+    }
+
+    @Test func editsNobodyCanReadAreLeftAlone() async throws {
+        let newer = try file("newer.png"), damaged = try file("damaged.png")
+        let later = Data(#"{"format":\#(EditDocument.currentFormat + 1)}"#.utf8)
+        try later.write(to: sidecar(newer))
+        try Data("{".utf8).write(to: sidecar(damaged))
+        let outcome = await transfer.apply(film, title: "Paste Edits", to: [newer, damaged], in: here)
+        #expect(outcome.left == [newer.id: .viewOnly] && outcome.changed == [damaged.id] && outcome.damaged == [damaged.id])
+        #expect(try Data(contentsOf: sidecar(newer)) == later && Data(contentsOf: sidecar(damaged).appendingPathExtension("bak")) == Data("{".utf8))
+    }
+
+    @Test func libraryPhotosAreEditedInTheApp() async throws {
+        func put(_ id: String) throws -> PhotoItem {
+            guard case .file(let url) = try file("\(id).png", in: folder).id else { fatalError() }
+            library.put(id, url)
+            return PhotoItem(id: .photos(id))
+        }
+        let plain = try put("plain"), ours = try put("ours"), foreign = try put("foreign"), asks = try put("asks"), newer = try put("newer"), gone = PhotoItem(id: .photos("gone"))
+        guard case .file(let picture) = try file("picture.png", in: folder).id else { return }
+        var stored = EditDocument(seed: 9)
+        stored.settings.light.exposure = 1; stored.settings.geometry.angle = 4
+        library.editElsewhere("ours", picture: picture, edits: .ours(StoredEdits(base: .underOurs, document: stored)))
+        library.editElsewhere("foreign", picture: picture)
+        library.editElsewhere("newer", picture: picture, edits: .newer(99))
+        var unsaved = EditDocument(seed: 3)
+        unsaved.settings.light.exposure = -1; unsaved.origin = LibraryOrigin(base: .current, mark: EditMark())
+        try await store.save(unsaved, for: asks.id)
+        library.editElsewhere("asks", picture: picture)
+        let outcome = await transfer.apply(film, title: "Paste Edits", to: [plain, ours, foreign, asks, newer, gone], in: .recents)
+        #expect(outcome.left == [asks.id: .unanswered, newer.id: .viewOnly, gone.id: .gone])
+        #expect(await store.peek(asks.id)?.settings == unsaved.settings)
+        #expect(!library.calls.contains { $0.hasPrefix("open") || $0 == "save" })
+        // Opened, each goes on from what was pasted, on the right pixels, and nothing is asked.
+        for (id, angle, base) in [("plain", 0.0, EditBase.current), ("ours", 4, .underOurs), ("foreign", 0, .current)] {
+            await model.open(library: id)
+            #expect(model.settings.film.isOn && model.settings.geometry.angle == angle && !model.asksWhichEdits && model.hasUnsavedEdits, "\(id)")
+            #expect(model.document.origin?.base == base && model.canUndo, "\(id)")
+        }
+        _ = try #require(await transfer.undo(in: .recents))
+        #expect(await store.peek(plain.id) == nil)
+        #expect(await store.peek(foreign.id) == nil)
+        await model.open(library: "ours")
+        #expect(model.settings == stored.settings && !model.hasUnsavedEdits)
+    }
+
+    @Test func aPhotoThatIsStillOpeningIsWaitedFor() async throws {
+        let first = try file("a.png"), second = try file("b.png")
+        guard case .file(let a) = first.id, case .file(let b) = second.id else { return }
+        let opening = Task { await model.open(a, as: first.id, after: .milliseconds(100)) }
+        while model.openID != first.id { await Task.yield() }
+        await transfer.apply(film, title: "Paste Edits", toOpen: first, in: here)
+        await opening.value
+        #expect(model.settings.film.isOn && model.canUndo)
+        // On to the next before this one was there.
+        let slow = Task { await model.open(b, as: second.id, after: .milliseconds(300)) }
+        while model.openID != second.id { await Task.yield() }
+        let paste = Task { await transfer.apply(film, title: "Paste Edits", toOpen: second, in: here) }
+        try await Task.sleep(for: .milliseconds(30))
+        await model.open(a, as: first.id)
+        await paste.value
+        await slow.value
+        #expect(model.openID == first.id)
+        #expect(await store.peek(second.id)?.settings.film.isOn == true)
+    }
+
+    private func many(_ count: Int) throws -> [PhotoItem] {
+        let first = try file("0.png")
+        return try (0..<count).map { number in
+            let name = "\(number).png", url = trip.appending(path: name, directoryHint: .notDirectory)
+            if number > 0, case .file(let from) = first.id { try FileManager.default.copyItem(at: from, to: url) }
+            return PhotoItem(id: .file(url), name: name, size: first.size)
+        }
+    }
+    private func url(_ item: PhotoItem) -> URL { if case .file(let url) = item.id { url } else { fatalError() } }
+
+    /// One photo is open behind the grid, and another that isn't among the pasted ones is opened while that goes on.
+    @Test func anotherPhotoOpenedMeanwhileIsNotTouched() async throws {
+        let all = try many(401), open = all[0], other = all[400]
+        await model.open(url(open), as: open.id)
+        let work = Task { await transfer.apply(film, title: "Paste Edits", to: Array(all[0..<400]), in: here) }
+        try await Task.sleep(for: .milliseconds(10))
+        await model.open(url(other), as: other.id)
+        let outcome = await work.value
+        await model.flush()
+        #expect(outcome.changed.count == 400 && model.openID == other.id && model.settings.isIdentity)
+        #expect(await store.peek(open.id)?.settings.film.isOn == true)
+        #expect(await store.peek(other.id) == nil)
+    }
+
+    @Test func onePhotoOpenedMeanwhileHasThePaste() async throws {
+        let all = try many(400), last = all[399]
+        for pause in [0, 2, 10, 40] {
+            for item in all { try await store.remove(item.id) }
+            model.forgetHistory(of: last.id)
+            let work = Task { await transfer.apply(film, title: "Paste Edits", to: all, in: here) }
+            try await Task.sleep(for: .milliseconds(pause))
+            await model.open(url(last), as: last.id)
+            // Opened a moment before the paste began, it gets that right after.
+            if pause > 0 { #expect(model.settings.film.isOn && model.settings.light.contrast == 20, "\(pause)") }
+            _ = await work.value
+            #expect(model.openID == last.id && model.settings.film.isOn && model.settings.light.contrast == 20, "\(pause)")
+            model.change { $0.light.exposure = 1 }
+            await model.flush()
+            let kept = await store.peek(last.id)?.settings
+            #expect(kept?.film.isOn == true && kept?.light.exposure == 1, "\(pause)")
+            await model.open(url(all[0]), as: all[0].id)
+        }
+    }
+
+    /// Left right after it was asked for, a photo that's being opened behind the grid holds nothing up.
+    @Test func aPhotoBehindTheGridIsLetGoOf() async throws {
+        let items = try [file("a.png"), file("b.png")]
+        transfer.isPhotoShown = { false }
+        let opening = Task { await model.open(url(items[0]), as: items[0].id, after: .seconds(5)) }
+        while model.phase != .loading { await Task.yield() }
+        let start = ContinuousClock.now, outcome = await transfer.apply(film, title: "Paste Edits", to: items, in: here)
+        #expect(ContinuousClock.now - start < .seconds(2) && outcome.changed.count == 2 && model.openID == nil)
+        opening.cancel()
+        await opening.value
+        #expect(model.openID == nil)
+        #expect(await store.peek(items[0].id)?.settings.film.isOn == true)
+    }
+
+    @Test func aPasteWhileItIsBeingSavedStays() async throws {
+        let picture = try url(file("one.png", in: folder)), second = try url(file("two.png", in: folder))
+        library.put("one", picture)
+        library.put("two", second)
+        await model.open(library: "one")
+        model.change { $0.light.exposure = 1 }
+        // Pasted onto from the grid, with another photo open, before the library has changed and after.
+        for isAfter in [false, true] {
+            let paste: @Sendable (String) async throws -> Void = { [model, transfer, film] _ in
+                await model.open(library: "two")
+                _ = await transfer.apply(film, title: "Paste Edits", to: [PhotoItem(id: .photos("one"))], in: .recents)
+            }
+            if isAfter { library.hooks.onSaved = paste } else { library.hooks.onRendered = paste }
+            await model.saveToPhotos()
+            library.hooks = StubLibrary.Hooks()
+            await model.open(library: "one")
+            #expect(!model.asksWhichEdits && model.settings.film.isOn && model.hasUnsavedEdits, "\(isAfter)")
+            model.change { $0.film.isOn = false; $0.light.exposure = 1 }
+        }
+    }
+
+    @Test func aPhotoInICloudIsNotRead() async throws {
+        var item = try file("a.png")
+        // Reading it would tell its size.
+        try Data("not a photo".utf8).write(to: url(item))
+        item.marks = .inCloud
+        let outcome = await transfer.apply(film, title: "Paste Edits", to: [item], in: here)
+        #expect(outcome.changed == [item.id])
+        #expect(await store.peek(item.id)?.photo == nil)
+    }
+
+    @Test func strokesAreLeftOutOnOtherShapes() async throws {
+        var strokes = EditSettings()
+        strokes.light.exposure = 1
+        strokes.retouch.strokes = [RetouchStroke(id: 1, points: [CGPoint(x: 100, y: 100)], diameter: 20, hardness: 100)]
+        let copy = EditCopy(strokes, groups: [.light, .retouch], size: PixelSize(width: 600, height: 400)), same = try file("same.png"), other = try file("other.png")
+        var tall = other
+        tall.size = PixelSize(width: 200, height: 300)
+        let outcome = await transfer.apply(copy, title: "Paste Edits", to: [same, tall], in: here)
+        #expect(outcome.withoutStrokes == [tall.id] && outcome.changed.count == 2)
+        #expect(await store.peek(same.id)?.settings.retouch.strokes.first?.points == [CGPoint(x: 50, y: 50)])
+        #expect(await store.peek(tall.id)?.settings.retouch.strokes.isEmpty == true)
+    }
+
+    @Test func editsAreCopiedFromAPhotoThatIsNotOpen() async throws {
+        let edited = try file("edited.png"), plain = try file("plain.png"), cropped = try file("cropped.png")
+        var document = EditDocument(seed: 1)
+        document.settings.film.isOn = true
+        try await store.save(document, for: edited.id)
+        document.settings = EditSettings()
+        document.settings.geometry.angle = 3
+        try await store.save(document, for: cropped.id)
+        #expect(await transfer.copy(from: edited, EditGroup.usual) == .copied)
+        let copied = transfer.copied
+        #expect(copied?.settings.film.isOn == true && copied?.size == PixelSize(width: 300, height: 200))
+        #expect(await transfer.copy(from: plain, EditGroup.usual) == .nothing)
+        #expect(await transfer.copy(from: cropped, EditGroup.usual) == .onlyCropOrRetouching)
+        #expect(transfer.copied == copied)
+        #expect(await transfer.copy(from: cropped, [.crop]) == .copied)
+        // The open one's are in its model, also when they aren't written yet.
+        await model.open(url(plain), as: plain.id)
+        model.change { $0.light.exposure = 2 }
+        #expect(await transfer.copy(from: plain, EditGroup.usual) == .copied)
+        #expect(transfer.copied?.settings.light.exposure == 2)
+    }
+
+    @Test func aTitleIsThereOnlyWhereItWasMade() async throws {
+        let item = try file("a.png")
+        // Nothing changes, so there's nothing to take back.
+        _ = await transfer.apply(EditCopy(EditSettings(), groups: EditGroup.usual), title: "Paste Edits", to: [item], in: here)
+        #expect(transfer.undoTitle(in: here) == nil)
+    }
+}

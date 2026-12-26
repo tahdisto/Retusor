@@ -129,6 +129,12 @@ public final class StubLibrary: PhotoLibrary {
 
     public func photo(_ id: String) async -> LibraryPhoto? { state.withLockUnchecked { state in state.photos[id].map { Self.look(id, $0) } } }
 
+    public func edits(of id: String) async throws -> (photo: LibraryPhoto, edits: OpenedPhoto.Edits) {
+        note("edits")
+        guard let photo = state.withLockUnchecked({ $0.photos[id] }) else { throw PhotoLibraryError.gone }
+        return (Self.look(id, photo), photo.edits.last?.edits ?? .none)
+    }
+
     public func open(_ id: String, base: EditBase, into folder: URL, progress: @escaping @Sendable (Double) -> Void) async throws -> OpenedPhoto {
         note("open \(base.rawValue)")
         try await hooks.onOpen?(id)

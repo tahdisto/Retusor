@@ -88,6 +88,19 @@ public actor PhotoDecoder {
         return PhotoStamp(width: width, height: height, date: (properties[kCGImagePropertyExifDictionary] as? [CFString: Any])?[kCGImagePropertyExifDateTimeOriginal] as? String)
     }
 
+    /// The light a RAW was taken in, without decoding it. Nil for other files, which don't say.
+    public nonisolated func asShot(of url: URL) async -> WhitePoint? {
+        guard let (_, type) = try? Self.open(url), type.conforms(to: .rawImage), let filter = CIRAWFilter(imageURL: url), filter.nativeSize.width > 0 else { return nil }
+        return WhitePoint(temperature: Double(filter.neutralTemperature), tint: Double(filter.neutralTint))
+    }
+
+    /// Upright, read from the file's header.
+    public nonisolated func size(of url: URL) async -> PixelSize? {
+        guard let (source, _) = try? Self.open(url), let properties = CGImageSourceCopyPropertiesAtIndex(source, CGImageSourceGetPrimaryImageIndex(source), nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int, let height = properties[kCGImagePropertyPixelHeight] as? Int else { return nil }
+        return (properties[kCGImagePropertyOrientation] as? Int ?? 1) > 4 ? PixelSize(width: height, height: width) : PixelSize(width: width, height: height)
+    }
+
     /// Gets Apple's files for the newest RAW decoder this photo can use. The app's only use of the network, and only
     /// when the person asks.
     public func downloadNewerDecoder(for url: URL) async throws {

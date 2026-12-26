@@ -29,6 +29,8 @@ extension EditorModel {
             try? await Task.sleep(for: pause)
             guard ticket == self.ticket else { return }
         }
+        await untilPasted?()
+        guard ticket == self.ticket else { return }
         do {
             let here = startsFromOriginal ? LoadedEdits.none : try await store.load(photo)
             var base = startsFromOriginal ? EditBase.taken : EditBase.underOurs

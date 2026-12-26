@@ -162,7 +162,7 @@ public actor FolderLister {
     }
 
     /// Whether iCloud has taken the file's contents off the disk. Asked this way it takes a tenth of the time.
-    private static func isInCloud(_ folder: URL, _ name: String) -> Bool {
+    static func isInCloud(_ folder: URL, _ name: String) -> Bool {
         var status = stat()
         return lstat(folder.path(percentEncoded: false) + "/" + name, &status) == 0 && status.st_flags & UInt32(SF_DATALESS) != 0
     }

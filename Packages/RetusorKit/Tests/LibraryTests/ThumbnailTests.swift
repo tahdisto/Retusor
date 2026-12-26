@@ -224,6 +224,19 @@ import UniformTypeIdentifiers
         #expect(asked.withLock { $0 } == 2)
     }
 
+    /// The first picture of a photo that edits were pasted onto is never the unedited one.
+    @Test(arguments: [true, false]) func aDraftHasTheEdits(embeds: Bool) async throws {
+        let url = try photo(embeds ? "a.heic" : "a.jpg", embeds: embeds)
+        var document = EditDocument(seed: 1)
+        document.settings.light.exposure = 1
+        _ = try await store.save(document, for: .file(url))
+        let green = try #require(ThumbnailReader.decoded({ try FixtureFiles.flat(at: file("Green.png"), type: .png, size: PixelSize(width: 512, height: 384), color: CGColor(red: 0, green: 1, blue: 0, alpha: 1), space: CGColorSpace.displayP3); return file("Green.png") }()))
+        loader.edited = { _ in green }
+        loader.draft = { _, _ in green }
+        let shown = await load(try #require(try await items().first { $0.name == url.lastPathComponent }))
+        #expect(shown.count >= 2 && shown.first?.isDraft == true && shown.last?.isDraft == false && shown.allSatisfy { color($0, 0.2, 0.5).y > 240 })
+    }
+
     @Test func aPictureCanBeReplaced() async throws {
         try photo("a.jpg", embeds: false)
         try photo("b.jpg", embeds: false, blue: 0)

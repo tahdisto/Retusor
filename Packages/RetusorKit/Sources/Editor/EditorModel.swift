@@ -116,6 +116,8 @@ import Retouch
     @ObservationIgnored var id: PhotoID? { didSet { set(\.openID, id) } }
     /// What the photo's file is on disk, whatever it's called by now.
     @ObservationIgnored private var original: (any NSObjectProtocol)?
+    /// Waits until edits that are being pasted onto many photos are written. They may be for the one that's being opened.
+    @ObservationIgnored var untilPasted: (() async -> Void)?
     @ObservationIgnored private var stamp: PhotoStamp?
     @ObservationIgnored var document = EditDocument()
     /// Of every photo opened since launch.
@@ -206,6 +208,8 @@ import Retouch
             try? await Task.sleep(for: pause)
             guard ticket == self.ticket else { return }
         }
+        await untilPasted?()
+        guard ticket == self.ticket else { return }
         original = Self.identity(of: url)
         var stamp: PhotoStamp?
         if case .file = id {
@@ -268,6 +272,15 @@ import Retouch
         }
         if let unsaved { notice = unsaved }
         refresh()
+    }
+
+    /// Forgets a photo that's still being opened.
+    func letGo() {
+        guard phase == .loading else { return }
+        ticket += 1
+        opening?.cancel()
+        download?.cancel()
+        close()
     }
 
     func close() {
@@ -549,6 +562,20 @@ import Retouch
 
     public func copy(_ groups: Set<EditGroup>) -> EditCopy? {
         photo.map { photo in EditCopy(settings, groups: groups, shift: photo.source.asShot.map { WhiteBalanceMath.shift(settings.color.whiteBalance, asShot: $0) }, size: photo.source.size) }
+    }
+
+    /// To edits that weren't made here, in one step.
+    func go(to settings: EditSettings) {
+        hiddenSections = []
+        step { $0.go(to: settings); return true }
+    }
+
+    /// Edits of a photo that isn't open were changed: opened again, that can be taken back there too.
+    func wentElsewhere(_ id: PhotoID, base: EditBase?, from before: EditSettings, to after: EditSettings) {
+        let key = Kept(id: id, base: base)
+        var history = histories[key].flatMap { $0.current == before ? $0 : nil } ?? EditHistory(before)
+        history.go(to: after)
+        histories[key] = history
     }
 
     /// Steps made before belong to other edits.

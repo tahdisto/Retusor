@@ -42,6 +42,8 @@ import os
     private var watchers: [UUID: @MainActor (PhotoID) -> Void] = [:]
     /// Draws a photo with its edits. Nil if there are none that can be read.
     public var edited: (@Sendable (PhotoItem) async -> ThumbnailPicture?)?
+    /// Draws a photo's edits on a small picture of it, to look at until the real one is there. Nil if they're in it already.
+    public var draft: (@Sendable (PhotoItem, ThumbnailPicture) async -> ThumbnailPicture?)?
     /// Holds back what would slow down a photo that's being opened.
     public var isOpeningPhoto = false {
         didSet {
@@ -129,12 +131,13 @@ import os
                 if let picture { deliver(picture, to: request) }
                 return finish(request)
             }
-            if let picture {
-                if isEdited { request.unedited = picture }
-                deliver(picture.with(isDraft: picture.isDraft || isEdited), to: request)
-                if !picture.isDraft { return isEdited ? wait(request) : finish(request) }
+            guard let picture else { return decode(request, url, isEdited: isEdited) }
+            guard isEdited else {
+                deliver(picture, to: request)
+                return picture.isDraft ? decode(request, url, isEdited: false) : finish(request)
             }
-            decode(request, url, isEdited: isEdited)
+            request.unedited = picture
+            deliverDraft(picture, to: request) { [self] in if picture.isDraft { decode(request, url, isEdited: true) } else { wait(request) } }
         }
     }
 
@@ -149,7 +152,12 @@ import os
                 return finish(request)
             }
             request.task = Task {
-                for await picture in library.thumbnail(of: id, side: ThumbnailReader.side) { deliver(picture, to: request) }
+                for await picture in library.thumbnail(of: id, side: ThumbnailReader.side) {
+                    // Edits the library doesn't have yet are drawn on its picture.
+                    let drawn = hasEditsHere ? await draft?(request.item, picture) : nil
+                    if let drawn, !picture.isDraft { cache.write(drawn.with(isDraft: false), key) }
+                    deliver((drawn ?? picture).with(isDraft: picture.isDraft), to: request)
+                }
                 finish(request)
             }
         }
@@ -164,11 +172,13 @@ import os
             if let picture, let key { cache.write(picture, key) }
             return (picture, true)
         } then: { [self] picture, _ in
-            if let picture {
-                request.unedited = picture
-                deliver(picture.with(isDraft: isEdited), to: request)
+            guard isEdited else {
+                if let picture { deliver(picture, to: request) }
+                return finish(request)
             }
-            if isEdited { wait(request) } else { finish(request) }
+            guard let picture else { return wait(request) }
+            request.unedited = picture
+            deliverDraft(picture, to: request) { [self] in wait(request) }
         }
     }
 
@@ -204,6 +214,21 @@ import os
                 finish(request)
             }
             drawEdited()
+        }
+    }
+
+    /// With its edits, or a photo that was just pasted onto would look for a moment as if nothing had happened. The picture in a
+    /// RAW is the camera's, which they weren't made for.
+    private func deliverDraft(_ picture: ThumbnailPicture, to request: Request, then: @escaping @MainActor () -> Void) {
+        guard let draft, !request.item.marks.contains(.raw) else {
+            deliver(picture.with(isDraft: true), to: request)
+            return then()
+        }
+        request.task = Task {
+            let drawn = await draft(request.item, picture)
+            guard isActive(request) else { return }
+            deliver((drawn ?? picture).with(isDraft: true), to: request)
+            then()
         }
     }
 
