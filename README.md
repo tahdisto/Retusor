@@ -47,8 +47,7 @@ films, and how strong halation is was set by eye. The profiles say which is whic
 ## Status
 
 Work goes in four stages, each with its own plan in [docs/superpowers/plans](docs/superpowers/plans). The design is in
-[docs/superpowers/specs](docs/superpowers/specs). What it does in less common cases, and what it doesn't do, is in
-[docs/behavior-and-limits.md](docs/behavior-and-limits.md).
+[docs/superpowers/specs](docs/superpowers/specs).
 
 1. Engine, Edit and Crop tabs, edits file, HDR, export (done)
 2. Film, halation, grain (done)
