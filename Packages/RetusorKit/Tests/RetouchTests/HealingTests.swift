@@ -1,0 +1,286 @@
+import CoreGraphics
+import Edits
+import Engine
+import simd
+import Testing
+import TestSupport
+@testable import Retouch
+
+/// A picture in memory that strokes are healed on one after the other, as `Retoucher` does it.
+struct Scene {
+    let photo: SourceImage
+    var done: [(stroke: RetouchStroke, patch: HealedPatch)] = []
+    var width: Int { photo.size.width }
+    var height: Int { photo.size.height }
+
+    init(_ width: Int, _ height: Int, gain: ((Int, Int) -> Float)? = nil, _ pixel: (Int, Int) -> SIMD4<Float>) {
+        photo = TestImages.source(PixelSize(width: width, height: height), encoding: .sceneNeutral, headroom: gain == nil ? 1 : 8, gain: gain, pixel)
+    }
+
+    @discardableResult mutating func heal(_ stroke: RetouchStroke) -> RetouchSources? {
+        guard let (patch, sources) = Healing.heal(stroke, in: photo, below: done) else { return nil }
+        done.append((stroke, patch))
+        return sources
+    }
+
+    /// Rows from the top, alpha divided out.
+    var pixels: [SIMD4<Float>] { raw.map { let c = SIMD4<Float>($0); return c.w > 0 ? SIMD4(c.x / c.w, c.y / c.w, c.z / c.w, c.w) : c } }
+    var raw: [SIMD4<Float16>] {
+        var all = Healing.read(photo.color, PixelBox(x0: 0, y0: 0, x1: width, y1: height))
+        for (_, patch) in done { for y in 0..<patch.box.height { for x in 0..<patch.box.width { all[(y + patch.box.y0) * width + x + patch.box.x0] = patch.color[y * patch.box.width + x] } } }
+        return all
+    }
+}
+
+/// The same numbers for the same seed.
+struct Noise {
+    private var state: UInt32
+    init(_ seed: UInt32) { state = seed &* 2_654_435_761 | 1 }
+    mutating func next(_ low: Float, _ high: Float) -> Float {
+        state ^= state << 13; state ^= state >> 17; state ^= state << 5
+        return low + (high - low) * Float(state >> 8) / 16_777_216
+    }
+}
+
+@Suite struct HealingTests {
+    private static let magenta = SIMD4<Float>(3, 0, 3, 1)
+
+    private func dot(_ id: Int, _ x: Double, _ y: Double, _ diameter: Double, hardness: Double = 80) -> RetouchStroke {
+        RetouchStroke(id: id, points: [CGPoint(x: x, y: y)], diameter: diameter, hardness: hardness)
+    }
+
+    /// Sky over ground, 700 × 500, the horizon at 300.
+    private static func known(_ y: Int) -> SIMD3<Float> { let sky = 0.5 + 0.2 * Float(y) / 500; return y < 300 ? SIMD3(sky * 0.8, sky * 0.9, sky) : SIMD3(0.1, 0.12, 0.08) }
+    private func landscape(_ painted: @escaping (Int, Int) -> SIMD4<Float>?) -> Scene {
+        var noise = Noise(11)
+        return Scene(700, 500) { x, y in
+            let n = noise.next(-0.004, 0.004)
+            return painted(x, y) ?? SIMD4(Self.known(y) + n, 1)
+        }
+    }
+    private func spotted(_ spots: [(x: Double, y: Double, radius: Double)]) -> Scene {
+        landscape { x, y in spots.contains { hypot(Double(x) + 0.5 - $0.x, Double(y) + 0.5 - $0.y) < $0.radius } ? Self.magenta : nil }
+    }
+
+    /// How far the worst pixel that a stroke covers fully is from the landscape without spots, noise included.
+    private func worst(_ scene: Scene) -> Float {
+        let pixels = scene.pixels
+        var worst: Float = 0
+        for (stroke, patch) in scene.done {
+            let coverage = StrokeCoverage(stroke, in: scene.photo.size)
+            for y in patch.box.y0..<patch.box.y1 where abs(y - 300) > 1 {
+                for x in patch.box.x0..<patch.box.x1 where coverage[x, y] >= 1 {
+                    let pixel = pixels[y * scene.width + x]
+                    worst = max(worst, simd_abs(SIMD3(pixel.x, pixel.y, pixel.z) - Self.known(y)).max())
+                }
+            }
+        }
+        return worst
+    }
+
+    /// Edited again, opened again, on another Mac with another number of cores.
+    @Test func theSameEveryTime() {
+        func strokes() -> [RetouchStroke] {
+            var noise = Noise(3)
+            return (1...40).map { id in
+                let start = CGPoint(x: Double(noise.next(0, 900)), y: Double(noise.next(0, 700))), radius = Double(6 * pow(8, noise.next(0, 1)))
+                let isLine = id % 8 == 0
+                return RetouchStroke(id: id, points: isLine ? [start, CGPoint(x: start.x + Double(noise.next(-400, 400)), y: start.y + Double(noise.next(-400, 400)))] : [start], diameter: isLine ? 14 : 2 * radius, hardness: 60)
+            }
+        }
+        func texture() -> Scene {
+            Scene(900, 700) { x, y in
+                let wave = 0.3 + 0.15 * sin(Float(x) / 9) * cos(Float(y) / 13) + 0.1 * TestImages.noise(x, y)
+                return SIMD4(wave, wave * 0.8, 0.2 + 0.3 * Float(y) / 700, 1)
+            }
+        }
+        var first = texture(), found: [RetouchStroke] = []
+        for var stroke in strokes() { stroke.sources = first.heal(stroke); found.append(stroke) }
+        #expect(found.allSatisfy { $0.sources?.pieces.isEmpty == false } && found.contains { $0.sources!.pieces.count > 1 })
+        var second = texture()
+        Healing.$isInOneThread.withValue(true) { for stroke in strokes() { second.heal(stroke) } }
+        #expect(first.raw == second.raw)
+        // From what the strokes remember, with only those below that meet the ring.
+        var third = texture()
+        for stroke in found {
+            let reads = Healing.reads(stroke, in: third.photo.size), near = third.done.filter { $0.patch.box.meets(reads) }
+            let (patch, sources) = Healing.heal(stroke, in: third.photo, below: near)!
+            #expect(sources == stroke.sources)
+            third.done.append((stroke, patch))
+        }
+        #expect(first.raw == third.raw)
+    }
+
+    @Test(arguments: [0, 0.05, 0.3] as [Float]) func aHorizonStaysLevel(slope: Float) {
+        var off: [Float] = []
+        for (index, size) in [24, 48, 96, 144].enumerated() {
+            let across = Double(200 + 90 * index), line = { (x: Float) in 250 + slope * (x - 350) }
+            var noise = Noise(UInt32(index + 1))
+            var scene = Scene(700, 500) { x, y in
+                let above = min(1, max(0, line(Float(x) + 0.5) - Float(y))), value = 0.12 * (1 - above) + 0.6 * above + noise.next(-0.004, 0.004)
+                let center = SIMD2(Float(across), line(Float(across)))
+                return simd_length(SIMD2(Float(x) + 0.5, Float(y) + 0.5) - center) < Float(size) / 2 - 4 ? Self.magenta : SIMD4(value, value, value, 1)
+            }
+            scene.heal(dot(1, across, Double(line(Float(across))), Double(size) * 1.25 + 6))
+            let pixels = scene.pixels
+            for x in Int(across) - size / 4...Int(across) + size / 4 {
+                // The height of the sky's edge, by how much sky there is in the column.
+                let column = (0..<500).map { (pixels[$0 * 700 + x].y - 0.12) / 0.48 }.reduce(0, +)
+                off.append(abs(column - line(Float(x) + 0.5)))
+            }
+        }
+        #expect(off.reduce(0, +) / Float(off.count) < 0.3 && off.max()! < 2, "\(off.reduce(0, +) / Float(off.count)) \(off.max()!)")
+    }
+
+    @Test func aSeamGoesOn() {
+        var noise = Noise(2)
+        var scene = Scene(600, 500) { x, y in
+            if hypot(Double(x - 300) / 28, Double(y - 250) / 58) < 1 { return Self.magenta }
+            let value: Float = (295..<305).contains(x) ? 0.05 : 0.5 + 0.0002 * Float(x)
+            return TestImages.gray(value + noise.next(-0.004, 0.004))
+        }
+        scene.heal(RetouchStroke(id: 1, points: [CGPoint(x: 300, y: 215), CGPoint(x: 300, y: 285)], diameter: 66, hardness: 80))
+        let pixels = scene.pixels
+        for y in 200..<300 {
+            let row = (260..<340).map { pixels[y * 600 + $0].y }, middle = row.indices.filter { row[$0] < 0.27 }.map { Float($0 + 260) }
+            #expect(!middle.isEmpty && abs(middle.reduce(0, +) / Float(middle.count) - 299.5) < 2, "row \(y)")
+        }
+    }
+
+    @Test(arguments: [0.01, 0.2, 4] as [Float]) func theNoiseGoesOn(light: Float) {
+        var noise = Noise(5), scene = Scene(500, 400) { x, y in
+            if hypot(Double(x - 250), Double(y - 200)) < 30 { return SIMD4(light * 3, 0, light * 3, 1) }
+            // The mean of four is close enough to what a sensor does.
+            let n = (0..<4).reduce(Float(0)) { sum, _ in sum + noise.next(-1, 1) } * 0.04 * light
+            return SIMD4(light + n, light + n, light + n, 1)
+        }
+        scene.heal(dot(1, 250, 200, 72))
+        let pixels = scene.pixels
+        func tones(_ isInside: Bool) -> (mean: Float, deviation: Float) {
+            var all: [Float] = []
+            for y in 100..<300 { for x in 150..<350 { let away = hypot(Double(x - 250), Double(y - 200)); if isInside ? away < 26 : away > 45 { all.append(pixels[y * 500 + x].y) } } }
+            let mean = all.reduce(0, +) / Float(all.count)
+            return (mean, (all.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / Float(all.count)).squareRoot())
+        }
+        let (inside, around) = (tones(true), tones(false))
+        #expect((0.85...1.15).contains(inside.deviation / around.deviation), "\(inside.deviation / around.deviation)")
+        #expect(abs(log2(inside.mean / around.mean)) < 0.03)
+    }
+
+    /// Light copied into shade keeps its contrast, and nothing stops at white.
+    @Test(arguments: [0.18, 3] as [Float]) func brighterLightKeepsItsContrast(light: Float) {
+        // The left part is 1.3 stops darker, and the only place with the texture is on the right.
+        func texture(_ x: Int, _ y: Int) -> Float { 1 + 0.25 * sin(Float(x) * 0.7) * sin(Float(y) * 0.9) }
+        var scene = Scene(400, 200) { x, y in
+            let shade: Float = x < 200 ? pow(2, -1.3) : 1
+            return hypot(Double(x - 120), Double(y - 100)) < 14 ? SIMD4(0, 0, light * 4, 1) : TestImages.gray(light * shade * texture(x, y))
+        }
+        var stroke = dot(1, 120, 100, 40)
+        stroke.sources = RetouchSources(side: 0, pieces: [.init(index: 0, dx: 160, dy: 0)])
+        scene.heal(stroke)
+        let pixels = scene.pixels
+        var healed: [Float] = []
+        for y in 92..<108 { for x in 112..<128 { healed.append(pixels[y * 400 + x].y) } }
+        let mean = healed.reduce(0, +) / 256, contrast = (healed.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / 256).squareRoot() / mean
+        #expect((0.9...1.2).contains(contrast / 0.125), "\(contrast / 0.125)")
+        #expect(abs(mean / (light * pow(2, -1.3)) - 1) < 0.08)
+    }
+
+    @Test func aTwigIsNotSmearedIn() {
+        var noise = Noise(9), scene = Scene(600, 400) { x, y in
+            let n = noise.next(-0.003, 0.003)
+            if (197..<203).contains(y), x < 285 { return TestImages.gray(0.05 + n) }
+            return TestImages.gray(0.5 + 0.0001 * Float(x) + n)
+        }
+        scene.heal(dot(1, 280, 200, 60, hardness: 100))
+        let pixels = scene.pixels
+        for y in 175..<225 { for x in 255..<305 where hypot(Double(x) + 0.5 - 280, Double(y) + 0.5 - 200) < 25 { #expect(abs(pixels[y * 600 + x].y - 0.5 - 0.0001 * Float(x)) < 0.03) } }
+    }
+
+    @Test(arguments: [(350, 300, 30), (0, 300, 40), (700, 500, 60), (350, 3, 25)] as [(Double, Double, Double)]) func edgesAndCornersAreHealed(x: Double, y: Double, radius: Double) {
+        var scene = spotted([(x, y, radius)])
+        scene.heal(dot(1, x, y, 2 * radius + 8))
+        #expect(worst(scene) < 0.02, "\(worst(scene))")
+    }
+
+    @Test func dotsInARowAreNotCopied() {
+        let places = [200, 250, 300, 350, 400] as [Double]
+        var scene = spotted(places.map { ($0, 300, 20) })
+        for (index, x) in places.enumerated() { scene.heal(dot(index + 1, x, 300, 48)) }
+        #expect(worst(scene) < 0.02, "\(worst(scene))")
+    }
+
+    @Test func overlappingStrokesFinishTheJob() {
+        let spots = [(300, 300, 25), (320, 300, 25), (340, 310, 25)] as [(x: Double, y: Double, radius: Double)]
+        var scene = spotted(spots)
+        for (index, spot) in spots.enumerated() { scene.heal(dot(index + 1, spot.x, spot.y, 58)) }
+        #expect(worst(scene) < 0.02, "\(worst(scene))")
+    }
+
+    @Test func clearPixelsStayClear() {
+        var scene = landscape { x, y in
+            if x < 200 { return .zero }
+            if hypot(Double(x - 260), Double(y - 150)) < 30 { return Self.magenta }
+            return x < 240 ? SIMD4(0.5, 0.5, 0.5, Float(x - 200) / 40) : nil
+        }
+        let before = scene.raw
+        scene.heal(dot(1, 250, 150, 90))
+        let after = scene.raw
+        #expect(zip(before, after).allSatisfy { $0.w == $1.w && ($0.w > 0 || $0 == $1) })
+        #expect(before != after)
+    }
+
+    @Test func shapesArePiecesOrOne() {
+        let size = PixelSize(width: 4000, height: 3000)
+        func pieces(_ points: [CGPoint], _ diameter: Double) -> Int { StrokeShape(StrokeCoverage(RetouchStroke(id: 1, points: points, diameter: diameter, hardness: 75), in: size)).cells }
+        #expect(pieces([CGPoint(x: 900, y: 900)], 200) == 1)
+        #expect((12...17).contains(pieces([CGPoint(x: 900, y: 900), CGPoint(x: 2388, y: 910)], 12)))
+        #expect(pieces([CGPoint(x: 900, y: 900), CGPoint(x: 1054, y: 900)], 94) == 1)
+    }
+
+    @Test func nothingToCopyFrom() {
+        var scene = spotted([(350, 250, 215)])
+        #expect(Healing.heal(dot(1, 350, 250, 2000), in: scene.photo, below: []) == nil)
+        #expect(scene.heal(dot(2, 350, 250, 440))?.side == 64)
+        // It was looked for before, and there was nothing.
+        var known = dot(3, 100, 100, 40)
+        known.sources = RetouchSources(side: 0, pieces: [])
+        #expect(Healing.heal(known, in: scene.photo, below: []) == nil)
+    }
+
+    @Test func sourcesOutsideThePhotoAreLookedForAgain() {
+        var stroke = dot(1, 350, 300, 60)
+        for piece in [RetouchSources.Piece(index: 0, dx: 5000, dy: 0), .init(index: 9, dx: 50, dy: 0)] {
+            stroke.sources = RetouchSources(side: 0, pieces: [piece])
+            #expect(Healing.hasToSearch(stroke, in: PixelSize(width: 700, height: 500)))
+        }
+        stroke.sources = RetouchSources(side: 0, pieces: [.init(index: 0, dx: 90, dy: 0)])
+        #expect(!Healing.hasToSearch(stroke, in: PixelSize(width: 700, height: 500)))
+    }
+
+    /// A lamp's glow goes from the gain map with the lamp.
+    @Test func theGainMapIsHealedToo() {
+        // Half the photo's size on each side, brighter over the horizon.
+        let photo = TestImages.source(PixelSize(width: 700, height: 500), headroom: 8, gain: { x, y in hypot(Double(x - 350), Double(y - 296)) < 26 ? 3 : y < 300 ? 1 : 0.2 }) { x, y in
+            hypot(Double(x) + 0.5 - 350, Double(y) + 0.5 - 296) < 24 ? SIMD4(1, 1, 1, 1) : SIMD4(Self.known(y), 1)
+        }
+        let (patch, _) = Healing.heal(dot(1, 350, 296, 60), in: photo, below: [])!
+        let gain = patch.gain!
+        for y in gain.box.y0..<gain.box.y1 { for x in gain.box.x0..<gain.box.x1 where abs(y - 300) > 2 {
+            #expect(abs(Float(gain.pixels[(y - gain.box.y0) * gain.box.width + x - gain.box.x0]) - (y < 300 ? 1 : 0.2)) < 0.1, "\(x) \(y)")
+        } }
+        #expect(patch.colorGain == nil)
+    }
+}
+
+@Suite struct HealToneTests {
+    @Test func toneGoesThereAndBack() {
+        for step in 0...4000 {
+            let x = -0.01 + 20.01 * pow(Float(step) / 4000, 3), back = HealTone.decode(HealTone.encode(SIMD4(repeating: x)))
+            #expect(abs(back.x - x) <= max(1e-7, abs(x) * 2e-5), "\(x) \(back.x)")
+        }
+        // White is about six stops up, and light goes on above it.
+        #expect(abs(HealTone.encode(SIMD4(repeating: 1)).x - 6.02) < 0.01 && HealTone.encode(SIMD4(repeating: 8)).x > 9)
+    }
+}
+
