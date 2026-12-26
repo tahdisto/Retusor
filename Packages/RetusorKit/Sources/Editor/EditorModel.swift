@@ -277,6 +277,18 @@ import Observation
         }
     }
 
+    /// Its folder was renamed or moved, and the photo is there under another path.
+    public func moved(to new: URL) async {
+        guard let id, case .file(let old) = id, old != new, let original, Self.identity(of: new)?.isEqual(original) == true else { return }
+        // A save on its way still goes by the old path.
+        await saving?.value
+        guard id == self.id else { return }
+        let place = PhotoID.file(new)
+        (self.id, url) = (place, new)
+        histories[place] = histories.removeValue(forKey: id)
+        await store.move(id, to: place)
+    }
+
     // MARK: For the views
 
     /// A part of the settings, observed on its own: a slider's step tells only the views that show something of it.

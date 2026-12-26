@@ -107,6 +107,15 @@ public actor EditStore {
         return .besidePhoto(beside)
     }
 
+    /// Takes edits kept in the app's folder along when the photo's folder is somewhere else now. Those beside the photo have
+    /// moved with it.
+    public func move(_ photo: PhotoID, to new: PhotoID) {
+        let from = ownCopy(of: photo), to = ownCopy(of: new)
+        guard from != to, exists(from) else { return }
+        if exists(to) { _ = try? setAside(to, for: new) }
+        try? files.moveItem(at: from, to: to)
+    }
+
     /// Where edits of this photo would go now.
     public func location(of photo: PhotoID) -> SaveLocation {
         guard let beside = besideCopy(of: photo), files.isWritableFile(atPath: beside.deletingLastPathComponent().path(percentEncoded: false)) else { return .appData }

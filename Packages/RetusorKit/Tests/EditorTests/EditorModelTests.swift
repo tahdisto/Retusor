@@ -779,4 +779,41 @@ import UniformTypeIdentifiers
         model.showsOriginal = true
         #expect(model.isShownInHDR)
     }
+
+    @Test func editsFollowTheFolder() async throws {
+        let old = folder.appending(path: "Old", directoryHint: .isDirectory), new = folder.appending(path: "New", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: old, withIntermediateDirectories: true)
+        let url = try photo("Old/a.png"), moved = new.appending(path: "a.png", directoryHint: .notDirectory)
+        await model.open(url, as: .file(url))
+        model.change { $0.light.exposure = 1 }
+        try FileManager.default.moveItem(at: old, to: new)
+        await model.moved(to: moved)
+        #expect(model.url == moved && model.canUndo)
+        model.change { $0.light.contrast = 20 }
+        #expect(await model.flush())
+        #expect(!FileManager.default.fileExists(atPath: old.path) && FileManager.default.fileExists(atPath: moved.path + ".retusor"))
+        let again = Self.make(folder)
+        await again.open(moved, as: .file(moved))
+        #expect(again.settings.light.exposure == 1 && again.settings.light.contrast == 20)
+        // Another photo there isn't this one.
+        let other = try photo("New/b.png", gray: 0.2)
+        await model.moved(to: other)
+        #expect(model.url == moved)
+    }
+
+    @Test func editsInsideTheAppFollowToo() async throws {
+        let old = folder.appending(path: "Old", directoryHint: .isDirectory), new = folder.appending(path: "New", directoryHint: .isDirectory), files = FileManager.default
+        try files.createDirectory(at: old, withIntermediateDirectories: true)
+        let url = try photo("Old/a.png"), moved = new.appending(path: "a.png", directoryHint: .notDirectory)
+        try files.setAttributes([.posixPermissions: 0o555], ofItemAtPath: old.path)
+        defer { try? files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: new.path) }
+        await model.open(url, as: .file(url))
+        model.change { $0.light.exposure = 1 }
+        #expect(await model.flush() && model.saveLocation == .appData)
+        try files.moveItem(at: old, to: new)
+        await model.moved(to: moved)
+        let again = Self.make(folder)
+        await again.open(moved, as: .file(moved))
+        #expect(again.settings.light.exposure == 1)
+    }
 }

@@ -17,6 +17,8 @@ public struct SavedFolder: Identifiable, Hashable, Sendable {
     public let url: URL
     public let state: State
     public var name: String { url.lastPathComponent }
+
+    public init(id: UUID, url: URL, state: State) { (self.id, self.url, self.state) = (id, url, state) }
 }
 
 /// Folders the person opened to the app. The sandbox forgets them when the app quits; bookmarks don't.
