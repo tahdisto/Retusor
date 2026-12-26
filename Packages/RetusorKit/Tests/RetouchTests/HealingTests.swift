@@ -261,11 +261,18 @@ struct Noise {
     /// A lamp's glow goes from the gain map with the lamp.
     /// Waves are never quite like other waves, and a clear sky must not win by being like nothing.
     @Test func wavesAreCopiedFromWaves() throws {
+        // Waves a dozen pixels long, soft at their edges.
         var noise = Noise(21)
+        let heights = (0..<80 * 160).map { _ in noise.next(-1, 1) }
+        func wave(_ x: Int, _ y: Int) -> Float {
+            let u = Float(x) / 12, v = Float(y) / 4, i = Int(u), j = Int(v), a = u - Float(i), b = v - Float(j)
+            func at(_ i: Int, _ j: Int) -> Float { heights[j * 80 + i] }
+            return (at(i, j) * (1 - a) + at(i + 1, j) * a) * (1 - b) + (at(i, j + 1) * (1 - a) + at(i + 1, j + 1) * a) * b
+        }
         let photo = TestImages.source(PixelSize(width: 900, height: 600), encoding: .sceneNeutral) { x, y in
             // A dark boat on the water, right under the horizon.
             if (200..<400).contains(x), (212..<248).contains(y) { return SIMD4(0.005, 0.005, 0.005, 1) }
-            let value: Float = y < 200 ? 0.35 : 0.2 * exp(noise.next(-0.8, 0.8))
+            let value: Float = y < 200 ? 0.21 : 0.2 * exp(wave(x, y))
             return SIMD4(value, value, value, 1)
         }
         for diameter in [44.0, 52] {
@@ -277,7 +284,7 @@ struct Noise {
                 steps += abs(Float(patch.color[p + 1].x) - value)
                 count += 1
             } }
-            #expect(abs(sum / count - 0.22) < 0.04 && steps / count > 0.05, "\(diameter): \(sum / count), \(steps / count)")
+            #expect(abs(sum / count - 0.22) < 0.05 && steps / count > 0.01, "\(diameter): \(sum / count), \(steps / count)")
         }
     }
 

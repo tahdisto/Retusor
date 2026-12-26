@@ -22,6 +22,9 @@ import Testing
         #expect(try pressed("\u{1b}", code: 53) == .cancel)
         #expect(try pressed("q", code: 12) == .retouch && pressed("h", code: 4) == .marks && pressed("w", code: 13) == nil)
         #expect(try pressed("[", code: 33) == .smaller && pressed("]", code: 30) == .larger && pressed("{", code: 33, .shift) == .softer && pressed("}", code: 30, .shift) == .harder)
+        // From one stroke to the next, as ⌥ with an arrow goes from word to word.
+        #expect(try pressed("\u{F702}", code: 123, [.option, .function, .numericPad]) == .previousStroke && pressed("\u{F703}", code: 124, .option) == .nextStroke)
+        #expect(try pressed("\u{F702}", code: 123, [.option, .command]) == nil && pressed("\u{F702}", code: 123) == .previous)
         #expect(try pressed("[", code: 33, .command) == nil && pressed("]", code: 30, .option) == nil)
         // On a Russian, a German and a French keyboard.
         #expect(try pressed("х", code: 33) == .smaller && pressed("+", code: 30) == .larger && pressed("", code: 33) == .smaller)

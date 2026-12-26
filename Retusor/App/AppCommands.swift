@@ -82,6 +82,12 @@ private struct ImageItems: View {
             Button("Crop", systemImage: "crop") { state.tab = .crop }
                 .keyboardShortcut("r", modifiers: [])
                 .disabled(state.tab == .crop)
+            Button("Retouch", systemImage: "bandage") { state.tab = .retouch }
+                .keyboardShortcut("q", modifiers: [])
+                .disabled(state.tab == .retouch)
+            RetouchItems(state: state, tool: state.retouch)
+                .disabled(state.tab != .retouch)
+            Divider()
             Toggle("HDR", systemImage: "sun.max", isOn: Binding(get: { model.isHDR }, set: { model.setHDR($0) }))
                 .disabled(model.isOnFilm)
             Button("Start from Original", systemImage: "arrow.counterclockwise.circle") { state.startFromOriginal() }
@@ -95,6 +101,28 @@ private struct ImageItems: View {
             Button("Flip Vertically", systemImage: "arrow.up.and.down.righttriangle.up.righttriangle.down") { state.crop.flip(horizontally: false) }
         }
         .disabled(!state.canEdit || model.isReadOnly)
+    }
+}
+
+private struct RetouchItems: View {
+    let state: AppState
+    @Bindable var tool: RetouchTool
+
+    var body: some View {
+        Menu("Retouching Brush", systemImage: "paintbrush.pointed") {
+            Button("Smaller") { state.changeBrush(.smaller) }.keyboardShortcut("[", modifiers: [])
+            Button("Larger") { state.changeBrush(.larger) }.keyboardShortcut("]", modifiers: [])
+            Button("Softer") { state.changeBrush(.softer) }.keyboardShortcut("[", modifiers: .shift)
+            Button("Harder") { state.changeBrush(.harder) }.keyboardShortcut("]", modifiers: .shift)
+        }
+        Menu("Retouching Strokes", systemImage: "scribble") {
+            // ⌥ with an arrow and Delete do it too. Told to a menu, they'd be taken from text fields.
+            Button("Previous Stroke") { tool.step(by: -1) }
+            Button("Next Stroke") { tool.step(by: 1) }
+            Button("Delete Stroke") { tool.deleteSelected() }.disabled(tool.selected == nil)
+            Divider()
+            Toggle("Show Marks", isOn: $tool.showsMarks).keyboardShortcut("h", modifiers: [])
+        }
     }
 }
 

@@ -9,7 +9,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 enum PanelTab: String, CaseIterable, Identifiable {
-    case edit = "Edit", film = "Film", crop = "Crop"
+    case edit = "Edit", film = "Film", crop = "Crop", retouch = "Retouch"
     var id: Self { self }
 }
 
@@ -22,6 +22,7 @@ enum CenterMode { case grid, photo }
 
     let model: EditorModel
     let crop: CropTool
+    let retouch: RetouchTool
     let browser: PhotoBrowser
     let loader: ThumbnailLoader
     private let edited: EditedThumbnails
@@ -34,17 +35,14 @@ enum CenterMode { case grid, photo }
         didSet {
             guard tab != oldValue else { return }
             picksWhite = false
-            if tab == .crop {
-                beforeCrop = oldValue
-                crop.open()
-                showsPanel = true
-            } else {
-                crop.close()
-            }
+            if oldValue == .edit || oldValue == .film { beforeTool = oldValue }
+            if tab == .crop { crop.open() } else { crop.close() }
+            if tab == .retouch { retouch.open() } else { retouch.close() }
+            if tab == .crop || tab == .retouch { showsPanel = true }
         }
     }
-    /// Where Crop was opened from, to go back to.
-    @ObservationIgnored private var beforeCrop = PanelTab.edit
+    /// Where Crop or Retouch was opened from, to go back to.
+    @ObservationIgnored private var beforeTool = PanelTab.edit
     let thumbnails = FilmThumbnails()
     /// The next click on the photo picks what should be gray.
     var picksWhite = false
@@ -100,6 +98,9 @@ enum CenterMode { case grid, photo }
             model = EditorModel(renderer: renderer, decoder: PhotoDecoder(device: device), store: store, exporter: PhotoExporter(renderer: renderer, device: device, retoucher: retoucher), folders: folders,
                                 library: library, copies: copies)
             crop = CropTool(model: model)
+            retouch = RetouchTool(model: model)
+            retouch.brush = Self.savedBrush
+            retouch.keep = { UserDefaults.standard.set(try? JSONEncoder().encode($0), forKey: Self.brushKey) }
             browser = PhotoBrowser(folders: folders, lister: FolderLister(cache: URL.cachesDirectory.appending(path: "Headers", directoryHint: .isDirectory)), store: store,
                                    storage: support.appending(path: "Browser.json"), library: library)
             loader = ThumbnailLoader(cache: thumbnails, store: store, library: library)
@@ -160,6 +161,8 @@ enum CenterMode { case grid, photo }
     private func leavePhoto() async {
         finishTyping()
         leaveTools()
+        // The brush is put down. From photo to photo it stays in hand.
+        if tab == .retouch { leaveTool() }
         photoOnly = false
         isHandHeld = false
         mode = .grid
@@ -357,7 +360,7 @@ enum CenterMode { case grid, photo }
 
     private func leaveTools() {
         // Film stays open from one photo to the next, as Edit does.
-        if tab == .crop { leaveCrop() }
+        if tab == .crop { leaveTool() }
         picksWhite = false
         exports = false
         model.showsOriginal = false
@@ -423,16 +426,33 @@ enum CenterMode { case grid, photo }
         case .photoOnly:
             if isDown { photoOnly.toggle() }
         case .crop:
-            if isDown { if tab == .crop { leaveCrop() } else { tab = .crop } }
+            if isDown { if tab == .crop { leaveTool() } else { tab = .crop } }
+        case .retouch:
+            if isDown { if tab == .retouch { leaveTool() } else { tab = .retouch } }
+        case .smaller, .larger, .softer, .harder:
+            guard tab == .retouch, !model.isReadOnly else { return false }
+            if isDown, !retouch.isPainting { changeBrush(key) }
+        case .marks:
+            guard tab == .retouch else { return false }
+            if isDown { retouch.showsMarks.toggle() }
+        case .delete:
+            guard tab == .retouch, retouch.selected != nil else { return false }
+            if isDown { retouch.deleteSelected() }
+        case .previousStroke, .nextStroke:
+            guard tab == .retouch else { return false }
+            if isDown { retouch.step(by: key == .nextStroke ? 1 : -1) }
         case .finish:
-            guard tab == .crop else { return false }
-            if isDown { leaveCrop() }
+            guard tab == .crop || tab == .retouch else { return false }
+            if isDown { leaveTool() }
         case .cancel:
             if isDown {
                 if picksWhite {
                     picksWhite = false
                 } else if tab == .crop {
                     if crop.drawsGuides { crop.drawsGuides = false } else { cancelCrop() }
+                } else if tab == .retouch {
+                    // One thing at a time: the stroke under the pointer, the selection, the tool.
+                    if retouch.cancelStroke() {} else if retouch.selected != nil { retouch.deselect() } else { leaveTool() }
                 } else if photoOnly {
                     photoOnly = false
                 } else {
@@ -450,16 +470,42 @@ enum CenterMode { case grid, photo }
     /// Closes the tab with the crop as it was when it was opened.
     func cancelCrop() {
         crop.cancel()
-        leaveCrop()
+        leaveTool()
     }
 
-    func leaveCrop() { tab = beforeCrop }
+    func leaveTool() { tab = beforeTool }
+
+    func changeBrush(_ key: CanvasKey) {
+        switch key {
+        case .smaller, .larger: retouch.brush.size = SliderScale.logarithmic.stepped(retouch.brush.size, up: key == .larger, in: RetouchTool.Brush.sizes, step: 1)
+        case .softer, .harder: retouch.brush.hardness = SliderScale.linear.stepped(retouch.brush.hardness, up: key == .harder, in: 0...100, step: 5)
+        default: break
+        }
+    }
 
     /// The mouse button went down on the photo at a place of the canvas, in the screen's own pixels. Whether it was for
     /// a tool.
-    func press(at place: CGPoint, reach: Double) -> Bool {
-        tab == .crop ? crop.press(at: place, reach: reach) : pickWhite(at: place)
+    func press(at place: CGPoint, reach: Double, shift: Bool) -> Bool {
+        switch tab {
+        case .crop: crop.press(at: place, reach: reach)
+        case .retouch: retouch.press(at: place, reach: reach, isStraight: shift)
+        case .edit, .film: pickWhite(at: place)
+        }
     }
+
+    func drag(to place: CGPoint, shift: Bool, option: Bool) {
+        if tab == .crop { crop.drag(to: place, symmetric: option, keepsShape: shift) } else if tab == .retouch { retouch.drag(to: place, isStraight: shift) }
+    }
+
+    func release() {
+        if tab == .crop { crop.release() } else if tab == .retouch { retouch.release() }
+    }
+
+    // MARK: The brush
+
+    private static let brushKey = "brush"
+    /// As it was left, also after the app was closed.
+    private static var savedBrush: RetouchTool.Brush { UserDefaults.standard.data(forKey: brushKey).flatMap { try? JSONDecoder().decode(RetouchTool.Brush.self, from: $0) } ?? .init() }
 
     private func pickWhite(at place: CGPoint) -> Bool {
         guard picksWhite, model.phase == .ready else { return false }

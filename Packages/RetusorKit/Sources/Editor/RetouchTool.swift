@@ -295,7 +295,7 @@ import Observation
 
     /// What's been painted and isn't restored yet: under the pointer, and on its way.
     public var washes: [CGPath] {
-        guard let transform = model.geometry else { return [] }
+        guard !model.showsOriginal, let transform = model.geometry else { return [] }
         var all = strokes.filter { model.strokesInWork.contains($0.id) }.map { area($0.points, $0.diameter, transform) }
         if let press = hand.press, press.mark == nil || press.hasMoved { all.append(area(press.points, press.diameter, transform)) }
         return all
@@ -303,7 +303,7 @@ import Observation
 
     /// Around the stroke that's selected or pointed at.
     public var outlined: CGPath? {
-        guard let transform = model.geometry, !isPainting, let id = hovered ?? selected, let stroke = strokes.first(where: { $0.id == id }) else { return nil }
+        guard !model.showsOriginal, let transform = model.geometry, !isPainting, let id = hovered ?? selected, let stroke = strokes.first(where: { $0.id == id }) else { return nil }
         return area(stroke.points, stroke.diameter, transform).normalized(using: .winding)
     }
 

@@ -11,7 +11,7 @@ public enum CanvasKey: Sendable {
     case smaller, larger, softer, harder
     /// The marks of what was painted over.
     case marks
-    case delete
+    case delete, previousStroke, nextStroke
     /// Held: drags the photo whatever tool is active.
     case hand
     case finish, cancel
@@ -19,6 +19,13 @@ public enum CanvasKey: Sendable {
     case previous, next
 
     public init?(_ event: NSEvent) {
+        if event.type == .keyDown, event.modifierFlags.intersection([.command, .option, .control]) == .option {
+            switch Int(event.keyCode) {
+            case kVK_LeftArrow: self = .previousStroke; return
+            case kVK_RightArrow: self = .nextStroke; return
+            default: break
+            }
+        }
         // A key let go of is the one that was pressed, whatever is held with it by now.
         guard event.type == .keyUp || event.modifierFlags.isDisjoint(with: [.command, .option, .control]) else { return nil }
         // Right of P, whatever is typed there: letters on some layouts, and accents that type nothing on others.

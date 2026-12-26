@@ -37,11 +37,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // The grid has keys of its own.
             guard AppState.shared.mode == .photo else { return event }
             // Held since before the photo was opened with it, the space bar isn't the hand.
-            if event.isARepeat, key != .hand || !AppState.shared.isHandHeld, key != .previous, key != .next { return nil }
+            if event.isARepeat, key != .hand || !AppState.shared.isHandHeld, key != .previous, key != .next, ![.smaller, .larger, .softer, .harder].contains(key) { return nil }
             // The space bar also presses a button that has the keyboard.
             if key == .hand, event.type == .keyDown, window.firstResponder !== window, !(window.firstResponder is CanvasView) { return event }
             // A slider has a use of its own for the arrows.
-            if key == .previous || key == .next, window.firstResponder !== window, !(window.firstResponder is CanvasView), !(window.firstResponder is NSCollectionView) { return event }
+            if [.previous, .next, .previousStroke, .nextStroke].contains(key), window.firstResponder !== window, !(window.firstResponder is CanvasView), !(window.firstResponder is NSCollectionView) { return event }
             return AppState.shared.press(key, isDown: event.type == .keyDown) ? nil : event
         }
     }

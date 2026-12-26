@@ -193,6 +193,7 @@ struct SidePanel: View {
             case .edit: EditTab(state: state, model: model)
             case .film: FilmTab(model: model, thumbnails: state.thumbnails)
             case .crop: CropTab(state: state, model: model)
+            case .retouch: RetouchTab(tool: state.retouch, model: model)
             }
         }
         .safeAreaBar(edge: .bottom, spacing: 0) { if state.tab == .crop { CropButtons(state: state, model: model) } }
@@ -231,6 +232,8 @@ struct ZoomControl: View {
         .buttonStyle(ZoomButtonStyle())
         .labelStyle(.iconOnly)
         .glassEffect(.regular.interactive(), in: .capsule)
+        // The brush ends here.
+        .pointerStyle(.default)
         .padding(16)
     }
 

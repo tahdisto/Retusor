@@ -13,11 +13,15 @@ struct PhotoCanvas: View {
             // Read here, so that SwiftUI updates the canvas when any of it changes.
             Canvas(state: state, model: model, isShown: state.mode == .photo, frame: model.frame, viewport: model.viewport,
                    hasPreview: model.preview != nil && model.frame == nil, thumbnail: model.thumbnail?.surface, picksWhite: state.picksWhite, isHandHeld: state.isHandHeld, cropFrame: state.tab == .crop ? state.crop.frame : nil,
-                   drawsGuides: state.crop.drawsGuides, isHDR: model.isShownInHDR, covered: covered(room.safeAreaInsets))
+                   drawsGuides: state.crop.drawsGuides, brush: brush, isHDR: model.isShownInHDR, covered: covered(room.safeAreaInsets))
                 .ignoresSafeArea()
         }
+        .overlay { if state.mode == .photo, state.tab == .retouch, model.phase == .ready { RetouchOverlay(tool: state.retouch).ignoresSafeArea() } }
         .overlay { if state.mode == .photo, state.tab == .crop, model.phase == .ready { CropOverlay(tool: state.crop).ignoresSafeArea() } }
     }
+
+    /// Nil while there's nothing to paint with.
+    private var brush: RetouchTool.Brush? { state.tab == .retouch && state.mode == .photo && !model.isReadOnly && model.phase == .ready ? state.retouch.brush : nil }
 
     /// The crop's handles need room around the photo.
     private func covered(_ insets: EdgeInsets) -> EdgeInsets {
@@ -40,6 +44,7 @@ struct PhotoCanvas: View {
         let isHandHeld: Bool
         let cropFrame: CGRect?
         let drawsGuides: Bool
+        let brush: RetouchTool.Brush?
         let isHDR: Bool
         /// By the toolbar and the panel.
         let covered: EdgeInsets
@@ -51,6 +56,8 @@ struct PhotoCanvas: View {
             view.cropFrame = cropFrame
             view.tool = drawsGuides || picksWhite
             view.isHandHeld = isHandHeld
+            view.brush = brush
+            view.followPointer()
             view.isHDR = isHDR
             view.needsDisplay = true
         }

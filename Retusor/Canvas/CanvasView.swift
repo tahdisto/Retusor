@@ -38,6 +38,11 @@ final class CanvasView: NSView, CALayerDelegate {
     /// HDR appears, and nothing tells when.
     private var headroomWatch: Timer?
     private var isToolPressed = false
+    /// The brush in hand, shown under the pointer.
+    var brush: RetouchTool.Brush? { didSet { if (brush == nil) != (oldValue == nil) { window?.invalidateCursorRects(for: self) } } }
+    /// Dark under light, to be seen on any photo, and what the brush restores whole.
+    private let ring = (dark: CAShapeLayer(), light: CAShapeLayer(), core: CAShapeLayer())
+    private var pointer: CGPoint?
     var isHandHeld = false { didSet { if isHandHeld != oldValue { window?.invalidateCursorRects(for: self) } } }
 
     init(state: AppState, model: EditorModel) {
@@ -61,6 +66,13 @@ final class CanvasView: NSView, CALayerDelegate {
         previewLayer.contentsGravity = .resizeAspect
         previewLayer.isHidden = true
         metal.addSublayer(previewLayer)
+        for (layer, white, alpha, width) in [(ring.dark, 0.0, 0.6, 2.5), (ring.light, 1, 1, 1), (ring.core, 1, 0.6, 0.5)] {
+            layer.fillColor = nil
+            layer.strokeColor = CGColor(gray: white, alpha: alpha)
+            layer.lineWidth = width
+            layer.isHidden = true
+            metal.addSublayer(layer)
+        }
         metal.delegate = self
         wantsLayer = true
         layerContentsRedrawPolicy = .duringViewResize
@@ -74,7 +86,8 @@ final class CanvasView: NSView, CALayerDelegate {
     override func makeBackingLayer() -> CALayer { metal }
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    /// A click that only brings the window to the front doesn't paint.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { brush == nil }
 
     private var pixels: Double { Double(window?.backingScaleFactor ?? 2) }
 
@@ -106,6 +119,7 @@ final class CanvasView: NSView, CALayerDelegate {
         let size = PixelSize(width: Int((bounds.width * pixels).rounded()), height: Int((bounds.height * pixels).rounded()))
         guard size.width > 0, size.height > 0 else { return }
         metal.drawableSize = size.cgSize
+        state.retouch.pixelsPerPoint = pixels
         needsDisplay = true
         // Not in the middle of SwiftUI's own layout.
         let covered = CanvasInsets(top: covered.top * pixels, left: covered.leading * pixels, bottom: covered.bottom * pixels, right: covered.trailing * pixels)
@@ -210,11 +224,13 @@ final class CanvasView: NSView, CALayerDelegate {
         model.viewport.pan(by: CGSize(width: width * pixels, height: height * pixels), canvas: model.canvasSize, output: model.pictureSize)
     }
 
-    override func magnify(with event: NSEvent) { magnify(by: 1 + event.magnification, at: place(event)) }
+    override func magnify(with event: NSEvent) { if !state.retouch.isPainting { magnify(by: 1 + event.magnification, at: place(event)) } }
 
     override func smartMagnify(with event: NSEvent) { toggleZoom(at: place(event)) }
 
     override func scrollWheel(with event: NSEvent) {
+        // The photo stays put under a stroke.
+        if state.retouch.isPainting { return }
         if event.hasPreciseScrollingDeltas, event.modifierFlags.isDisjoint(with: [.command, .option]) {
             pan(by: event.scrollingDeltaX, event.scrollingDeltaY)
         } else {
@@ -233,27 +249,82 @@ final class CanvasView: NSView, CALayerDelegate {
 
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
-        isToolPressed = !isHandHeld && state.press(at: place(event), reach: Self.reach * pixels)
+        isToolPressed = !isHandHeld && state.press(at: place(event), reach: (brush == nil ? Self.reach : Self.markReach) * pixels, shift: event.modifierFlags.contains(.shift))
         if isToolPressed { return }
         if event.clickCount == 2 { toggleZoom(at: place(event)) }
     }
 
     override func mouseDragged(with event: NSEvent) {
         if isToolPressed {
-            state.crop.drag(to: place(event), symmetric: event.modifierFlags.contains(.option), keepsShape: event.modifierFlags.contains(.shift))
+            state.drag(to: place(event), shift: event.modifierFlags.contains(.shift), option: event.modifierFlags.contains(.option))
+            follow(event)
         } else {
             pan(by: event.deltaX, event.deltaY)
         }
     }
 
     override func mouseUp(with event: NSEvent) {
-        if isToolPressed { state.crop.release() }
+        if isToolPressed { state.release() }
         isToolPressed = false
+        follow(event)
     }
 
+    // MARK: The brush
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        for area in trackingAreas where area.owner === self { removeTrackingArea(area) }
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
+    }
+
+    override func mouseMoved(with event: NSEvent) { follow(event) }
+    override func mouseEntered(with event: NSEvent) { follow(event) }
+    override func mouseExited(with event: NSEvent) { if !isToolPressed { pointer = nil; followPointer() } }
+
+    private func follow(_ event: NSEvent) {
+        guard brush != nil else { return }
+        // The panel and the zoom control lie over the canvas, and the pointer is theirs there.
+        let isHere = isToolPressed || window?.contentView?.superview?.hitTest(event.locationInWindow) === self
+        pointer = isHere ? place(event) : nil
+        if !isToolPressed { state.retouch.hover(at: pointer, reach: Self.markReach * pixels) }
+        followPointer()
+    }
+
+    /// Also when the brush or the photo under it has changed.
+    func followPointer() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        let outline = brush == nil || isHandHeld || state.retouch.hovered != nil ? nil : pointer.flatMap { state.retouch.outline(at: $0) }
+        for layer in [ring.dark, ring.light, ring.core] { layer.isHidden = outline == nil }
+        guard let outline else { return }
+        func path(_ points: [CGPoint]) -> CGPath {
+            let path = CGMutablePath()
+            path.addLines(between: points.map { CGPoint(x: $0.x / pixels, y: $0.y / pixels) })
+            if !points.isEmpty { path.closeSubpath() }
+            return path
+        }
+        ring.dark.path = path(outline.edge)
+        ring.light.path = ring.dark.path
+        ring.core.path = path(outline.core)
+    }
+
+    /// The middle of the brush, for the system to draw: never late, and never lost.
+    private static let dot = NSCursor(image: NSImage(size: CGSize(width: 7, height: 7), flipped: false) { rect in
+        NSColor(white: 0, alpha: 0.6).setFill()
+        NSBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1)).fill()
+        NSColor.white.setFill()
+        NSBezierPath(ovalIn: rect.insetBy(dx: 2, dy: 2)).fill()
+        return true
+    }, hotSpot: CGPoint(x: 3.5, y: 3.5))
+
     override func resetCursorRects() {
+        // Only where nothing lies over the canvas.
+        let free = CGRect(x: covered.leading, y: covered.top, width: max(0, bounds.width - covered.leading - covered.trailing), height: max(0, bounds.height - covered.top - covered.bottom))
         if isHandHeld {
             addCursorRect(bounds, cursor: .openHand)
+        } else if brush != nil {
+            addCursorRect(free, cursor: Self.dot)
         } else if state.picksWhite || (state.tab == .crop && state.crop.drawsGuides) {
             addCursorRect(bounds, cursor: .crosshair)
         } else if let cropFrame {
@@ -263,6 +334,8 @@ final class CanvasView: NSView, CALayerDelegate {
 
     /// How near a handle counts as on it.
     private static let reach = 12.0
+    /// The same for a stroke's mark. Small, as beside it one paints.
+    private static let markReach = 8.0
 
     private func addCropCursors(_ frame: CGRect) {
         let across = min(Self.reach, frame.width / 4), down = min(Self.reach, frame.height / 4)
