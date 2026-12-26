@@ -146,8 +146,9 @@ final class CanvasView: NSView, CALayerDelegate {
         CATransaction.setDisableActions(true)
         previewLayer.frame = CGRect(x: covered.leading, y: covered.top, width: max(0, bounds.width - covered.leading - covered.trailing),
                                     height: max(0, bounds.height - covered.top - covered.bottom))
-        previewLayer.isHidden = !isShown || model.frame != nil || model.preview == nil
-        previewLayer.contents = previewLayer.isHidden ? nil : model.preview
+        let picture: Any? = model.preview ?? model.thumbnail?.surface
+        previewLayer.isHidden = !isShown || model.frame != nil || picture == nil
+        previewLayer.contents = previewLayer.isHidden ? nil : picture
         CATransaction.commit()
         guard let pipeline, metal.drawableSize.width > 0, let commands = queue?.makeCommandBuffer(), let drawable = metal.nextDrawable() else { return }
 

@@ -131,10 +131,18 @@ private struct ViewItems: View {
         Button(state.showsSidebar ? "Hide Sidebar" : "Show Sidebar", systemImage: "sidebar.left") { state.showsSidebar.toggle() }
             .keyboardShortcut("s", modifiers: [.command, .control])
             .disabled(state.photoOnly)
+        Button(state.showsFilmstrip ? "Hide Filmstrip" : "Show Filmstrip", systemImage: "rectangle.split.3x1") { state.showsFilmstrip.toggle() }
+            .keyboardShortcut("s", modifiers: .option)
+            .disabled(state.mode != .photo || state.photoOnly || !state.hasNeighbors)
         Divider()
-        // Esc does it too. Told to a menu, that key would be taken from everything else.
+        // Esc and the arrows do it too. Told to a menu, those keys would be taken from everything else.
         Button("Back to Grid", systemImage: "square.grid.2x2") { state.goBack() }
             .disabled(state.mode != .photo || state.hasSheet)
+        Group {
+            Button("Previous Photo", systemImage: "chevron.left") { state.step(by: -1) }
+            Button("Next Photo", systemImage: "chevron.right") { state.step(by: 1) }
+        }
+        .disabled(state.mode != .photo || state.hasSheet || state.tab == .crop || !state.hasNeighbors)
         SortPicker(browser: state.browser)
             .disabled(state.mode != .grid)
         Divider()

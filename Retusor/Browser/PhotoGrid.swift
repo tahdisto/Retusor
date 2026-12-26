@@ -36,7 +36,7 @@ struct PhotoGrid: NSViewRepresentable {
 
 /// Keeps a collection view the same as the browser's list.
 final class GridKeeper: NSObject, NSCollectionViewDataSource, NSCollectionViewDelegate {
-    let scroll = NSScrollView()
+    let scroll: NSScrollView
     var open: ((PhotoItem) -> Void)?
 
     private let style: PhotoGrid.Style
@@ -54,6 +54,7 @@ final class GridKeeper: NSObject, NSCollectionViewDataSource, NSCollectionViewDe
 
     init(style: PhotoGrid.Style, browser: PhotoBrowser, loader: ThumbnailLoader) {
         (self.style, self.browser, self.loader) = (style, browser, loader)
+        scroll = style == .grid ? NSScrollView() : BareScrollView()
         super.init()
         collection.keeper = self
         collection.collectionViewLayout = style == .grid ? Self.gridLayout() : Self.stripLayout()
@@ -72,6 +73,10 @@ final class GridKeeper: NSObject, NSCollectionViewDataSource, NSCollectionViewDe
         scroll.isHidden = true
         following = Task { [weak self, updates = browser.updates()] in
             for await update in updates { self?.apply(update) }
+        }
+        if style == .strip {
+            scroll.contentView.postsFrameChangedNotifications = true
+            NotificationCenter.default.addObserver(self, selector: #selector(resized), name: NSView.frameDidChangeNotification, object: scroll.contentView)
         }
         for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
             NotificationCenter.default.addObserver(self, selector: #selector(windowChanged), name: name, object: nil)
@@ -177,9 +182,15 @@ final class GridKeeper: NSObject, NSCollectionViewDataSource, NSCollectionViewDe
             scroll.contentView.scroll(to: NSPoint(x: scroll.contentView.bounds.minX, y: min(max(wanted - top, -top), room)))
             scroll.reflectScrolledClipView(scroll.contentView)
         } else {
-            collection.scrollToItems(at: [path], scrollPosition: .centeredHorizontally)
+            guard let place = collection.collectionViewLayout?.layoutAttributesForItem(at: path)?.frame else { return }
+            let width = scroll.contentView.bounds.width
+            scroll.contentView.scroll(to: NSPoint(x: min(max(0, place.midX - width / 2), max(0, collection.frame.width - width)), y: 0))
+            scroll.reflectScrolledClipView(scroll.contentView)
         }
     }
+
+    /// The open photo stays in the middle.
+    @objc private func resized() { Task { reveal(browser.current) } }
 
     @objc private func windowChanged() { for case let cell as PhotoCell in collection.visibleItems() { (cell.view as? PhotoCellView)?.colorBorder() } }
 
@@ -245,6 +256,11 @@ final class GridKeeper: NSObject, NSCollectionViewDataSource, NSCollectionViewDe
         let urls = collection.selectionIndexPaths.compactMap { path in if path.item < list.count, case .file(let url) = list[path.item].id { url } else { nil } }
         NSWorkspace.shared.activateFileViewerSelecting(urls)
     }
+}
+
+/// The layout would put a scroller over the filmstrip.
+private final class BareScrollView: NSScrollView {
+    override var hasHorizontalScroller: Bool { get { false } set {} }
 }
 
 private final class PhotoCollectionView: NSCollectionView {

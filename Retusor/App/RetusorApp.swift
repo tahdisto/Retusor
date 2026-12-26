@@ -40,14 +40,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if event.isARepeat, key != .hand || !AppState.shared.isHandHeld, key != .previous, key != .next { return nil }
             // The space bar also presses a button that has the keyboard.
             if key == .hand, event.type == .keyDown, window.firstResponder !== window, !(window.firstResponder is CanvasView) { return event }
+            // A slider has a use of its own for the arrows.
+            if key == .previous || key == .next, window.firstResponder !== window, !(window.firstResponder is CanvasView), !(window.firstResponder is NSCollectionView) { return event }
             return AppState.shared.press(key, isDown: event.type == .keyDown) ? nil : event
         }
     }
 
-    @objc private func disksChanged() { Task { await AppState.shared.browser.refresh() } }
+    @objc private func disksChanged() {
+        Task {
+            await AppState.shared.browser.refresh()
+            await AppState.shared.model.lookForFile()
+        }
+    }
 
     /// Not everything that happens to files elsewhere is told.
-    func applicationDidBecomeActive(_ notification: Notification) { Task { await AppState.shared.browser.refresh() } }
+    func applicationDidBecomeActive(_ notification: Notification) { disksChanged() }
 
     func applicationDidResignActive(_ notification: Notification) {
         // Its key-up goes to another app.

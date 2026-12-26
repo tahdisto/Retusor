@@ -20,6 +20,10 @@ import Observation
     public private(set) var photo: DecodedPhoto?
     /// The picture saved in the file, to look at until the photo is decoded.
     public private(set) var preview: CGImage?
+    /// From the grid, to look at even sooner.
+    public private(set) var thumbnail: ThumbnailPicture?
+    /// The photo isn't at its place anymore. It can still be edited and exported, from memory.
+    public private(set) var isFileGone = false
     public private(set) var frame: RenderedFrame?
     /// The size of the whole picture `frame` is a part of. It lags behind `pictureSize` while the crop is changing.
     public private(set) var framePictureSize = PixelSize(width: 0, height: 0)
@@ -34,7 +38,7 @@ import Observation
     /// Goes up with every photo that's opened.
     public private(set) var visit = 0
     /// The photo that's open or being opened.
-    public var openID: PhotoID? { id }
+    public private(set) var openID: PhotoID?
     /// Not from the Photos library, whose photos are opened from a copy.
     public var isFromFile: Bool { if case .file = id { true } else { false } }
 
@@ -76,12 +80,12 @@ import Observation
     /// The same as `settings`, to be read without observing them all.
     @ObservationIgnored private var published = EditSettings()
     @ObservationIgnored let renderer: Renderer
-    @ObservationIgnored private let decoder: PhotoDecoder
+    @ObservationIgnored let decoder: PhotoDecoder
     @ObservationIgnored private let store: EditStore
     @ObservationIgnored private let exporter: PhotoExporter
     @ObservationIgnored private let folders: FolderAccess
 
-    @ObservationIgnored private var id: PhotoID?
+    @ObservationIgnored private var id: PhotoID? { didSet { set(\.openID, id) } }
     /// What the photo's file is on disk, whatever it's called by now.
     @ObservationIgnored private var original: (any NSObjectProtocol)?
     @ObservationIgnored private var stamp: PhotoStamp?
@@ -94,6 +98,8 @@ import Observation
     /// Asked for and not possible, so not to be tried again at every step of a slider.
     @ObservationIgnored private var failedOptions: DecodeOptions?
     @ObservationIgnored private var decoding: Task<Void, Never>?
+    @ObservationIgnored private var opening: Task<DecodedPhoto, any Error>?
+    @ObservationIgnored private var fileWatcher: FileWatcher?
     /// The same ProRAW read the other way, for film or for looking as in Photos, to go back to at once.
     @ObservationIgnored private var otherReading: (options: DecodeOptions, photo: DecodedPhoto)?
 
@@ -132,8 +138,10 @@ import Observation
     // MARK: Opening
 
     /// Saves the photo that's open, then opens another. If yet another is asked for meanwhile, this one is dropped.
-    public func open(_ url: URL, as id: PhotoID) async {
+    /// `first` is shown at once; decoding begins `after` a while, for when photos are only passed by.
+    public func open(_ url: URL, as id: PhotoID, first: ThumbnailPicture? = nil, after pause: Duration = .zero) async {
         ticket += 1
+        opening?.cancel()
         let ticket = ticket
         // Or a slider that's still moving would hold the next photo up.
         isLeaving = true
@@ -145,6 +153,11 @@ import Observation
         phase = .loading
         self.url = url
         self.id = id
+        thumbnail = first
+        if pause > .zero {
+            try? await Task.sleep(for: pause)
+            guard ticket == self.ticket else { return }
+        }
         original = Self.identity(of: url)
         var stamp: PhotoStamp?
         if case .file = id {
@@ -161,12 +174,18 @@ import Observation
             take(edits)
             saveLocation = location
             // One after the other: side by side the photo would be there a little sooner, and something to look at later.
-            let preview = try? await decoder.preview(url, maxPixel: 2048)
+            // With a thumbnail on screen it's only worth it for a RAW, which takes longer.
+            if first == nil || PhotoTypes.isRaw(url.lastPathComponent) {
+                let preview = try? await decoder.preview(url, maxPixel: 2048)
+                guard ticket == self.ticket else { return }
+                self.preview = preview
+            }
+            let options = decodeOptions, decoder = decoder, work = Task { try await decoder.decode(url, options: options) }
+            opening = work
+            let photo = try await work.value
             guard ticket == self.ticket else { return }
-            self.preview = preview
-            let options = decodeOptions
-            let photo = try await decoder.decode(url, options: options)
-            guard ticket == self.ticket else { return }
+            opening = nil
+            watchFile()
             take(photo, decodedWith: options)
             if photo.isCutShort, notice == nil { notice = "This photo's file was cut short, so a part of the picture is missing. Copy the file again if you can." }
             phase = .ready
@@ -194,6 +213,7 @@ import Observation
         (isReadOnly, isDirty, isDragging, drafts) = (false, false, false, false)
         (original, stamp) = (nil, nil)
         otherReading = nil
+        (thumbnail, fileWatcher, isFileGone) = (nil, nil, false)
         hiddenSections = []
         viewport.showAll()
         peek = nil
@@ -282,6 +302,11 @@ import Observation
         }
     }
 
+    /// A thumbnail that wasn't there yet when the photo was asked for.
+    public func show(_ thumbnail: ThumbnailPicture, of id: PhotoID) {
+        if id == self.id, frame == nil { self.thumbnail = thumbnail }
+    }
+
     /// Its folder was renamed or moved, and the photo is there under another path.
     public func moved(to new: URL) async {
         guard let id, case .file(let old) = id, old != new, let original, Self.identity(of: new)?.isEqual(original) == true else { return }
@@ -292,6 +317,35 @@ import Observation
         (self.id, url) = (place, new)
         histories[place] = histories.removeValue(forKey: id)
         await store.move(id, to: place)
+        isFileGone = false
+        watchFile()
+    }
+
+    private func watchFile() {
+        guard case .file(let url) = id else { return }
+        fileWatcher = FileWatcher(url) { [weak self] in
+            Task { @MainActor in
+                // Other apps save by putting a new file in the place of the old one.
+                try? await Task.sleep(for: .milliseconds(300))
+                await self?.lookForFile()
+            }
+        }
+    }
+
+    /// Whether the photo's file is still there, or there again. Also to be called when a disk was connected or the app
+    /// becomes active.
+    public func lookForFile() async {
+        guard phase == .ready, let id, case .file(let url) = id else { return }
+        guard let there = Self.identity(of: url) else {
+            guard !isFileGone else { return }
+            isFileGone = true
+            saveLocation = .appData
+            notice = "The photo isn't at its place anymore. You can still export it, and its edits are kept in Retușor."
+            return
+        }
+        // It's the same file, or it was never known which one it is.
+        guard isFileGone || original?.isEqual(there) == false else { return }
+        await open(url, as: id)
     }
 
     // MARK: For the views
@@ -598,11 +652,11 @@ import Observation
         document.engine = EditDocument(seed: 0).engine
         document.decoder = photo?.decoderVersion ?? document.decoder
         document.photo = stamp
-        let document = document, previous = saving
+        let document = document, previous = saving, isGone = isFileGone
         let task = Task {
             await previous?.value
             do {
-                let location = try await store.save(document, for: id)
+                let location = try await store.save(document, for: id, isGone: isGone)
                 if id == self.id { saveLocation = location }
             } catch {
                 guard id == self.id else { return }

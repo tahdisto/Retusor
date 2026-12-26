@@ -57,8 +57,8 @@ public actor EditStore {
         return result
     }
 
-    /// Settings that change nothing remove the file.
-    @discardableResult public func save(_ document: EditDocument, for photo: PhotoID) throws -> SaveLocation {
+    /// Settings that change nothing remove the file. With the photo gone from its place, they're kept in the app's folder.
+    @discardableResult public func save(_ document: EditDocument, for photo: PhotoID, isGone: Bool = false) throws -> SaveLocation {
         for copy in copies(of: photo) {
             switch read(copy) {
             case .newerFormat(let format): throw EditStoreError.newerFormat(format)
@@ -70,7 +70,7 @@ public actor EditStore {
         // Read from an older file or not, it's written the way this version writes.
         var document = document
         document.format = EditDocument.currentFormat
-        let own = ownCopy(of: photo), beside = besideCopy(of: photo)
+        let own = ownCopy(of: photo), beside = isGone ? nil : besideCopy(of: photo)
         if document.settings.isIdentity {
             for copy in copies(of: photo) where copy != beside { try files.removeItem(at: copy) }
             guard let beside else { return .appData }

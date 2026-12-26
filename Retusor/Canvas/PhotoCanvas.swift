@@ -1,5 +1,6 @@
 import Editor
 import Engine
+import IOSurface
 import SwiftUI
 
 /// The photo in the window, going on under the toolbar and the panel.
@@ -11,7 +12,7 @@ struct PhotoCanvas: View {
         GeometryReader { room in
             // Read here, so that SwiftUI updates the canvas when any of it changes.
             Canvas(state: state, model: model, isShown: state.mode == .photo, frame: model.frame, viewport: model.viewport,
-                   hasPreview: model.preview != nil && model.frame == nil, picksWhite: state.picksWhite, isHandHeld: state.isHandHeld, cropFrame: state.tab == .crop ? state.crop.frame : nil,
+                   hasPreview: model.preview != nil && model.frame == nil, thumbnail: model.thumbnail?.surface, picksWhite: state.picksWhite, isHandHeld: state.isHandHeld, cropFrame: state.tab == .crop ? state.crop.frame : nil,
                    drawsGuides: state.crop.drawsGuides, isHDR: model.isShownInHDR, covered: covered(room.safeAreaInsets))
                 .ignoresSafeArea()
         }
@@ -34,6 +35,7 @@ struct PhotoCanvas: View {
         let frame: RenderedFrame?
         let viewport: Viewport
         let hasPreview: Bool
+        let thumbnail: IOSurface?
         let picksWhite: Bool
         let isHandHeld: Bool
         let cropFrame: CGRect?

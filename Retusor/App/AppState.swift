@@ -25,6 +25,9 @@ enum CenterMode { case grid, photo }
     let loader: ThumbnailLoader
     private(set) var mode = CenterMode.grid
     var showsSidebar = true
+    var showsFilmstrip = true
+    /// When the arrows were last used, to know whether photos are only being passed by.
+    @ObservationIgnored private var lastStep = ContinuousClock.now - .seconds(10)
     var tab = PanelTab.edit {
         didSet {
             guard tab != oldValue else { return }
@@ -58,6 +61,8 @@ enum CenterMode { case grid, photo }
     @ObservationIgnored private var request = 0
     /// The space bar is down: a drag moves the photo, whatever tool is active.
     var isHandHeld = false
+    /// Whether there are other photos to go to from the one that's open.
+    var hasNeighbors: Bool { browser.list.count > 1 && model.openID.flatMap { browser.list.index(of: $0) } != nil }
     /// Whether commands may change the photo: it's on screen, and nothing is asked over it. In the grid the last one stays
     /// open, unseen.
     var canEdit: Bool { mode == .photo && model.phase == .ready && !hasSheet }
@@ -117,8 +122,22 @@ enum CenterMode { case grid, photo }
         if model.openID == item.id, model.phase == .ready {
             mode = .photo
         } else {
-            openPhoto(url)
+            openPhoto(url, first: thumbnail(of: item))
         }
+    }
+
+    /// What there is, and a better one once it's there.
+    private func thumbnail(of item: PhotoItem) -> ThumbnailPicture? {
+        let picture = loader.picture(item)
+        if picture?.isDraft ?? true { loader.load(item) { [model] in model.show($0, of: item.id) } }
+        return picture
+    }
+
+    func step(by offset: Int) {
+        guard mode == .photo, !hasSheet, tab != .crop, let item = browser.step(by: offset), case .file(let url) = item.id else { return }
+        let now = ContinuousClock.now, isPassing = now - lastStep < .milliseconds(300)
+        lastStep = now
+        openPhoto(url, first: thumbnail(of: item), after: isPassing ? .milliseconds(150) : .zero)
     }
 
     /// To the grid. The photo stays open behind it.
@@ -179,16 +198,21 @@ enum CenterMode { case grid, photo }
         }
     }
 
-    private func openPhoto(_ url: URL) {
+    private func openPhoto(_ url: URL, first: ThumbnailPicture? = nil, after pause: Duration = .zero) {
         finishTyping()
         request += 1
         isCopying = false
         mode = .photo
         Task {
+            let earlier = model.openID
             title = url.lastPathComponent
-            NSDocumentController.shared.noteNewRecentDocumentURL(url)
             leaveTools()
-            await model.open(url, as: .file(url))
+            await model.open(url, as: .file(url), first: first, after: pause)
+            if let earlier { await browser.editsChanged(earlier) }
+            // Passed by for another one.
+            guard model.openID == .file(url) else { return }
+            // Going through a folder would leave nothing else in that menu.
+            if first == nil { NSDocumentController.shared.noteNewRecentDocumentURL(url) }
             await askForFolder()
             await showNeighbors(of: url)
         }
@@ -279,6 +303,11 @@ enum CenterMode { case grid, photo }
         }
         guard mode == .photo, !hasSheet else { return false }
         // Also while a photo is opening, or if it can't be.
+        if key == .previous || key == .next {
+            guard tab != .crop, hasNeighbors else { return false }
+            if isDown { step(by: key == .next ? 1 : -1) }
+            return true
+        }
         guard model.phase == .ready else {
             guard key == .cancel else { return false }
             if isDown { goBack() }

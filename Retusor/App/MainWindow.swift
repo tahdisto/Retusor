@@ -7,6 +7,8 @@ struct MainWindow: View {
     @Bindable var state: AppState
     let model: EditorModel
     @State private var isTargeted = false
+    /// The photo has been opening long enough to say so.
+    @State private var isSlow = false
 
     /// The panel as it is now. The system also reports it as closed when that was the app's doing, so what it says is taken
     /// as the person's choice only while the panel has a place.
@@ -54,6 +56,7 @@ struct MainWindow: View {
         ZStack {
             PhotoCanvas(state: state, model: model)
                 .overlay(alignment: .bottom) { if state.mode == .photo, model.phase == .ready, !state.photoOnly, state.tab != .crop { ZoomControl(state: state, model: model) } }
+                .safeAreaBar(edge: .bottom, spacing: 0) { if state.mode == .photo, state.showsFilmstrip, !state.photoOnly, state.hasNeighbors { Filmstrip(state: state, browser: state.browser) } }
                 .allowsHitTesting(state.mode == .photo)
                 .accessibilityHidden(state.mode != .photo)
             PhotoGrid(style: .grid, browser: state.browser, loader: state.loader, isShown: state.mode == .grid, selection: state.browser.selection, current: state.browser.current) { state.open($0) }
@@ -65,7 +68,7 @@ struct MainWindow: View {
         }
         .overlay(alignment: .top) { NoticeBanner(model: model) }
         .overlay {
-            if state.isCopying || (state.mode == .photo && model.phase == .loading) {
+            if state.isCopying || (state.mode == .photo && model.phase == .loading && isSlow) {
                 ProgressView().controlSize(.small).padding(10).glassEffect(in: .circle)
                     .accessibilityLabel(state.isCopying ? "Copying from Photos" : "Opening")
             }
@@ -81,6 +84,11 @@ struct MainWindow: View {
         }
         // A change that comes while the last one is still moving is lost, and then reported as the person's.
         .transaction(value: showsPanel.wrappedValue) { $0.disablesAnimations = true }
+        .task(id: model.visit) {
+            isSlow = false
+            try? await Task.sleep(for: .milliseconds(300))
+            if !Task.isCancelled { isSlow = true }
+        }
         .onChange(of: model.phase) { _, phase in
             if phase != .loading { state.staysOpen = phase == .ready }
             state.loader.isOpeningPhoto = phase == .loading

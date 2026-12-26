@@ -816,4 +816,87 @@ import UniformTypeIdentifiers
         await again.open(moved, as: .file(moved))
         #expect(again.settings.light.exposure == 1)
     }
+
+    // MARK: Going from photo to photo
+
+    @Test func theThumbnailIsShownFirst() async throws {
+        let url = try photo("a.png"), first = try #require(ThumbnailReader.decoded(url))
+        let opening = Task { await model.open(url, as: .file(url), first: first) }
+        while model.phase != .loading { await Task.yield() }
+        #expect(model.thumbnail?.surface === first.surface)
+        await opening.value
+        // The preview in the file would only have held things up.
+        #expect(model.phase == .ready && model.preview == nil)
+        await model.settle()
+        #expect(model.frame != nil)
+    }
+
+    @Test func aLateThumbnailIsStillOfUse() async throws {
+        let a = try photo("a.png"), b = try photo("b.png"), picture = try #require(ThumbnailReader.decoded(a))
+        let opening = Task { await model.open(a, as: .file(a), after: .milliseconds(100)) }
+        while model.phase != .loading { await Task.yield() }
+        model.show(picture, of: .file(b))
+        #expect(model.thumbnail == nil)
+        model.show(picture, of: .file(a))
+        #expect(model.thumbnail?.surface === picture.surface)
+        await opening.value
+    }
+
+    @Test func photosPassedByAreNotDecoded() async throws {
+        let urls = try (0..<5).map { try photo("\($0).png", size: PixelSize(width: 2000, height: 1500)) }
+        var opened: [Task<Void, Never>] = []
+        for url in urls {
+            opened.append(Task { await model.open(url, as: .file(url), first: ThumbnailReader.decoded(url), after: .milliseconds(150)) })
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        for task in opened { await task.value }
+        #expect(model.phase == .ready && model.url == urls[4])
+        #expect(await model.decoder.decodes == 1)
+        // Also when they come so close that they're waiting for the decoder already.
+        let again = urls.map { url in Task { await model.open(url, as: .file(url)) } }
+        for task in again { await task.value }
+        #expect(await model.decoder.decodes <= 4 && model.phase == .ready)
+    }
+
+    @Test func editsAreSavedWhileStepping() async throws {
+        let a = try photo("a.png"), b = try photo("b.png")
+        await model.open(a, as: .file(a))
+        model.change { $0.light.exposure = 1 }
+        await model.open(b, as: .file(b), after: .milliseconds(150))
+        #expect(exists(sidecar(a)))
+    }
+
+    @Test func aDeletedPhotoStaysOnScreen() async throws {
+        let url = try photo("a.png"), data = try Data(contentsOf: url)
+        await model.open(url, as: .file(url))
+        model.change { $0.light.exposure = 1 }
+        await model.flush()
+        try FileManager.default.removeItem(at: url)
+        try FileManager.default.removeItem(at: sidecar(url))
+        for _ in 0..<200 where !model.isFileGone { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(model.isFileGone && model.phase == .ready && model.notice != nil)
+        model.change { $0.light.contrast = 30 }
+        #expect(await model.flush() && model.saveLocation == .appData && !exists(sidecar(url)))
+        let out = folder.appending(path: "out.jpg")
+        try await model.export(ExportOptions(), to: out, replacing: false)
+        #expect(exists(out))
+        // Back again, as after a disk was connected.
+        try data.write(to: url)
+        await model.lookForFile()
+        #expect(!model.isFileGone && model.settings.light.contrast == 30 && model.saveLocation == .besidePhoto(sidecar(url)) && exists(sidecar(url)))
+    }
+
+    @Test func aReplacedPhotoIsReadAgain() async throws {
+        let url = try photo("a.png", gray: 0.2)
+        await model.open(url, as: .file(url))
+        model.change { $0.light.contrast = 10 }
+        let before = try #require(model.photo).source.id
+        let brighter = try photo("b.png", gray: 0.8)
+        _ = try FileManager.default.replaceItemAt(url, withItemAt: brighter)
+        for _ in 0..<300 where model.photo?.source.id == before || model.phase != .ready { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(model.photo?.source.id != before && !model.isFileGone && model.settings.light.contrast == 10)
+        #expect(try #require(model.photo).source.average(around: CGPoint(x: 100, y: 100), radius: 2)!.x > 0.3)
+        // Ours is to write beside it, never into it.
+        #expect(await model.flush() && exists(sidecar(url)))
+    }
 }

@@ -48,6 +48,8 @@ public struct DecodedPhoto: Sendable {
 /// Turns photo files into linear light. The files are only read.
 public actor PhotoDecoder {
     private let canvas: DecodeCanvas
+    /// Photos decoded so far, for tests.
+    public private(set) var decodes = 0
 
     public init(device: MTLDevice) { canvas = DecodeCanvas(device: device) }
 
@@ -60,7 +62,10 @@ public actor PhotoDecoder {
         return image
     }
 
+    /// Cancelled while others are still being decoded, it isn't begun.
     public func decode(_ url: URL, options: DecodeOptions = .init()) async throws -> DecodedPhoto {
+        try Task.checkCancellation()
+        decodes += 1
         let (source, type) = try Self.open(url)
         if type.conforms(to: .rawImage) { return try RawDecoder(url: url, options: options).decode(on: canvas) }
         let format: PhotoFormat = switch type {
