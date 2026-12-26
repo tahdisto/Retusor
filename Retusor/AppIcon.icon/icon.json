@@ -1,13 +1,31 @@
 {
-  "fill" : {
-    "solid" : "display-p3:0.17000,0.30000,0.93000,1.00000"
-  },
+  "fill-specializations" : [
+    {
+      "value" : {
+        "solid" : "display-p3:0.17000,0.30000,0.93000,1.00000"
+      }
+    },
+    {
+      "appearance" : "dark",
+      "value" : {
+        "solid" : "display-p3:0.05200,0.07400,0.20000,1.00000"
+      }
+    }
+  ],
   "groups" : [
     {
       "layers" : [
         {
           "glass" : false,
-          "image-name" : "curl.png",
+          "image-name-specializations" : [
+            {
+              "value" : "curl.png"
+            },
+            {
+              "appearance" : "dark",
+              "value" : "curl-dark.png"
+            }
+          ],
           "name" : "Curl"
         }
       ],
@@ -25,7 +43,15 @@
       "layers" : [
         {
           "glass" : false,
-          "image-name" : "film.png",
+          "image-name-specializations" : [
+            {
+              "value" : "film.png"
+            },
+            {
+              "appearance" : "dark",
+              "value" : "film-dark.png"
+            }
+          ],
           "name" : "Film"
         }
       ],
@@ -43,7 +69,15 @@
       "layers" : [
         {
           "glass" : false,
-          "image-name" : "ground.png",
+          "image-name-specializations" : [
+            {
+              "value" : "ground.png"
+            },
+            {
+              "appearance" : "dark",
+              "value" : "ground-dark.png"
+            }
+          ],
           "name" : "Ground"
         }
       ],

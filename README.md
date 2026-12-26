@@ -1,4 +1,7 @@
-<img src="docs/images/icon.png" width="128" alt="">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/icon-dark.png">
+  <img src="docs/images/icon.png" width="128" alt="">
+</picture>
 
 # Retușor
 

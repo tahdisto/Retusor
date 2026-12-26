@@ -15,6 +15,7 @@ code, paths and identifiers it is `Retusor`.
 - The user's photos in Apple Photos are never edited or deleted while developing. Live checks add items of their own.
 - Film data is made by [tools/film-profiles](tools/film-profiles), never edited by hand. Halation and grain follow from
   physical parameters: no textures, no glow, no "strength".
+- The app icon's layers are drawn by [tools/app-icon](tools/app-icon), the light and the dark ones from one drawing.
 - Pixels are linear Rec.2020 in 16-bit floats from decoding to the screen. Highlights brighter than white are kept.
 - The original photo is never written to. Tests use synthetic images in temporary folders.
 - Match the surrounding code: its naming, its comment style and density.
