@@ -2,8 +2,17 @@ import Edits
 import Export
 import Foundation
 import Testing
+import UniformTypeIdentifiers
 
 @Suite struct ExportOptionsTests {
+    /// Whatever was chosen for files: the library's copy must not lose its place because of it.
+    @Test func theLibrarysCopyKeepsEverything() {
+        for (type, format) in [(UTType.heic, ExportOptions.Format.heic), (.jpeg, .jpeg), (.png, .jpeg)] {
+            let options = ExportOptions.library(type)
+            #expect(options.format == format && options.quality == 0.9 && options.longSide == nil && options.profile == .displayP3 && options.keepsMetadata && options.keepsLocation)
+        }
+    }
+
     @Test func theLongSideSetsTheSizeButNeverEnlarges() {
         let photo = PixelSize(width: 4032, height: 3024)
         #expect(ExportOptions().size(of: photo) == photo)

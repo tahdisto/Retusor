@@ -67,6 +67,15 @@ struct MainWindow: View {
             if state.mode == .photo, case .failed(let reason) = model.phase { FailedPhoto(state: state, reason: reason) }
         }
         .overlay(alignment: .top) { NoticeBanner(state: state, model: model) }
+        .overlay(alignment: .bottomTrailing) {
+            if let progress = model.saveProgress {
+                HStack(spacing: 10) {
+                    ProgressView(value: progress) { Text("Saving to Photos").font(.callout) }.frame(width: 160)
+                    Button("Cancel") { model.cancelSave() }.buttonStyle(.glass).buttonBorderShape(.capsule).controlSize(.small)
+                }
+                .padding(12).glassEffect(in: .rect(cornerRadius: 16)).padding(EdgeInsets(top: 0, leading: 0, bottom: state.mode == .photo && state.hasNeighbors && state.showsFilmstrip ? 92 : 12, trailing: 12))
+            }
+        }
         .overlay {
             if state.isCopying || (state.mode == .photo && model.phase == .loading && isSlow) {
                 Group {
@@ -117,7 +126,7 @@ struct MainWindow: View {
         }
         guard model.phase == .ready else { return "" }
         let size = model.pictureSize
-        return ["\(size.width) × \(size.height)", model.isReadOnly ? "View only" : model.saveLocation == .appData ? "Edits stored in Retușor" : nil]
+        return ["\(size.width) × \(size.height)", model.isReadOnly ? "View only" : model.isFromFile ? (model.saveLocation == .appData ? "Edits stored in Retușor" : nil) : model.hasUnsavedEdits ? "Not saved to Photos" : nil]
             .compactMap(\.self).joined(separator: " · ")
     }
 
@@ -141,6 +150,12 @@ struct MainWindow: View {
                     .disabled(model.phase != .ready).help("Show or hide the panel (⌥⌘I)")
             }
             ToolbarSpacer(.fixed, placement: .primaryAction)
+            if !model.isFromFile {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Save to Photos", systemImage: "photo.badge.checkmark") { state.saveToPhotos() }
+                        .disabled(!model.canSaveToPhotos).help("Save the finished photo to Apple Photos (⌘S)")
+                }
+            }
             // The one that matters most, at the very end.
             ToolbarItem(placement: .primaryAction) {
                 Button("Export", systemImage: "square.and.arrow.up") { state.exports = true }

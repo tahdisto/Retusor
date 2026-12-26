@@ -35,6 +35,9 @@ private struct FileItems: View {
         Button("Show in Finder", systemImage: "finder") { if case .file(let url) = state.shownPhoto { NSWorkspace.shared.activateFileViewerSelecting([url]) } }
             .disabled({ if case .file = state.shownPhoto { false } else { true } }())
         Divider()
+        Button("Save to Photos", systemImage: "photo.badge.checkmark") { state.saveToPhotos() }
+            .keyboardShortcut("s")
+            .disabled(!state.canEdit || !model.canSaveToPhotos)
         Button("Export…", systemImage: "square.and.arrow.up") { state.exports = true }
             .keyboardShortcut("e", modifiers: [.command, .shift])
             .disabled(!state.canEdit)
@@ -81,6 +84,8 @@ private struct ImageItems: View {
                 .disabled(state.tab == .crop)
             Toggle("HDR", systemImage: "sun.max", isOn: Binding(get: { model.isHDR }, set: { model.setHDR($0) }))
                 .disabled(model.isOnFilm)
+            Button("Start from Original", systemImage: "arrow.counterclockwise.circle") { state.startFromOriginal() }
+                .disabled(!model.canStartFromOriginal)
             Divider()
             Button("Rotate Left", systemImage: "rotate.left") { state.crop.turn(clockwise: false) }
                 .keyboardShortcut("[")

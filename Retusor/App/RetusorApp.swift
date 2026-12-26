@@ -77,6 +77,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Saves, and asks what to do if that doesn't work.
     private func mayQuit() async -> Bool {
         let model = AppState.shared.model
+        // It can be cancelled in the window, which stays until then.
+        await model.finishSaving()
         while await !model.flush() {
             let alert = NSAlert()
             alert.alertStyle = .warning

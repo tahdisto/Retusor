@@ -119,7 +119,8 @@ extension EditorModel {
     }
 
     private func changedElsewhere(_ id: String, _ photo: LibraryPhoto?) {
-        guard self.id == .photos(id), phase == .ready, !isLeaving else { return }
+        // What's told while a photo is being saved is most likely that. It's looked at afterwards.
+        guard self.id == .photos(id), phase == .ready, !isLeaving, beingSaved != self.id else { return }
         guard let photo else {
             libraryPhoto?.canSave = false
             notice = "This photo was deleted from Apple Photos. You can still export it."
@@ -134,6 +135,99 @@ extension EditorModel {
         // With edits here it asks, and without them the library's are shown. Not from here: opening ends this watch.
         Task { await open(library: id, first: thumbnail) }
     }
+
+    // MARK: Saving
+
+    /// Whether the library holds edits of ours, by what's known of it here.
+    private var coversOurs: Bool { document.origin?.mark.format == StoredEdits.format }
+
+    public var canSaveToPhotos: Bool {
+        phase == .ready && !isReadOnly && !asksWhichEdits && saveProgress == nil && hasUnsavedEdits && libraryPhoto?.canSave == true && (canReset || coversOurs)
+    }
+
+    /// What a save would do to someone else's edits.
+    public enum SaveWarning: Sendable { case joins, replaces }
+    public var saveWarning: SaveWarning? {
+        guard libraryPhoto?.isEditedByPerson == true, !coversOurs else { return nil }
+        return document.origin?.base == .taken ? .replaces : .joins
+    }
+
+    /// Saves the finished photo with its settings, to go on from later. It goes on when another photo is opened.
+    public func saveToPhotos() async {
+        guard canSaveToPhotos, let library, let id, case .photos(let name) = id, var photo, var origin = document.origin else { return }
+        (saveProgress, beingSaved) = (0, id)
+        let settings = settings, title = libraryName ?? "The photo"
+        let work = Task {
+            do {
+                let needed = decodeOptions(showing: settings)
+                // What's on screen may be without the film.
+                if photo.format == .proRAW, needed != decodedWith, let url { photo = try await reading(needed, of: url) }
+                // Known here before the library changes: if the app is closed in between, this tells that the save went through.
+                let revision = UUID()
+                origin.revision = revision
+                if self.id == id { document.origin?.revision = revision }
+                var kept = document
+                (kept.settings, kept.origin) = (settings, origin)
+                if self.id == id {
+                    // By the usual way, so that no write that's still waiting comes after this one.
+                    isDirty = true
+                    guard await flush() else { throw CancellationError() }
+                } else {
+                    try await store.save(kept, for: id)
+                }
+                var stored = kept
+                stored.origin = nil
+                let finished = photo, exporter = exporter, seed = kept.seed
+                let save = PhotoSave(edits: StoredEdits(revision: revision, base: origin.base, document: stored), expected: origin.mark, content: .still { place, type in
+                    try await exporter.export(finished, settings: settings, options: .library(type), to: place, replacing: true, seed: seed) { progress in
+                        Task { @MainActor in if let shown = self.saveProgress { self.saveProgress = max(shown, progress * 0.9) } }
+                    }
+                })
+                let after = try await library.save(save, to: name) { _ in }
+                try? await store.noteSaved(id)
+                await saved(id, kept, after)
+            } catch {
+                await notSaved(id, title, error)
+            }
+        }
+        saveToLibrary = work
+        await work.value
+        (saveProgress, beingSaved, saveToLibrary) = (nil, nil, nil)
+        // Whatever was told meanwhile.
+        if self.id == id { changedElsewhere(name, await library.photo(name)) }
+    }
+
+    /// The library has them now, so they needn't be here. Unless there are newer ones by now.
+    private func saved(_ id: PhotoID, _ kept: EditDocument, _ after: LibraryPhoto) async {
+        let isOpen = self.id == id && phase == .ready && !asksWhichEdits
+        if isOpen {
+            libraryPhoto = after
+            document.origin?.mark = after.mark
+            document.origin?.revision = kept.origin?.revision
+            hasUnsavedEdits = settings != kept.settings
+            // Changed and changed back, there's nothing to write.
+            if !hasUnsavedEdits { isDirty = false }
+        }
+        do {
+            if try await !store.remove(id, ifStill: kept) { try await store.rebase(id, on: after.mark) }
+        } catch {
+            // Left here, they're told apart by their revision the next time.
+        }
+    }
+
+    private func notSaved(_ id: PhotoID, _ title: String, _ error: any Error) async {
+        switch error {
+        // The person's own choice.
+        case is CancellationError, PhotoLibraryError.declined, PhotoLibraryError.failed("CancellationError()"): break
+        case PhotoLibraryError.changedElsewhere where self.id == id: break
+        default: notice = "\(title) wasn't saved to Apple Photos. \(Self.words(error)) Its edits are kept in Retușor."
+        }
+    }
+
+    public func cancelSave() { saveToLibrary?.cancel() }
+
+    /// Before quitting.
+    public func finishSaving() async { await saveToLibrary?.value }
 
     // MARK: Which edits
 

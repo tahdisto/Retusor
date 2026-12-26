@@ -281,4 +281,198 @@ import UniformTypeIdentifiers
         model.undo()
         #expect(model.settings.isIdentity && !model.canUndo)
     }
+
+    // MARK: Saving
+
+    private func openedAndChanged(_ exposure: Double = 1) async {
+        await model.open(library: "one")
+        model.change { $0.light.exposure = exposure }
+    }
+
+    private func stored(_ id: String) -> StoredEdits? { if case .ours(let stored) = library.shown(id)?.edits { stored } else { nil } }
+
+    /// The picture the library shows, in sRGB.
+    private func shown(_ id: String) async throws -> Double {
+        let photo = try await PhotoDecoder(device: TestGPU.device).decode(#require(library.shown(id)?.picture))
+        let light = Double(try #require(photo.source.average(around: CGPoint(x: 100, y: 100), radius: 2)).x)
+        return 1.055 * pow(light, 1 / 2.4) - 0.055
+    }
+
+    @Test func aSaveRemovesTheUnsavedEdits() async throws {
+        await openedAndChanged()
+        #expect(model.canSaveToPhotos)
+        await model.saveToPhotos()
+        #expect(!model.hasUnsavedEdits && !model.canSaveToPhotos && model.notice == nil && model.saveProgress == nil && !model.asksWhichEdits)
+        #expect(await store.peek(.photos("one")) == nil)
+        #expect(await store.wasSaved(.photos("one")))
+        let bright = try await shown("one")
+        #expect(bright > 0.6 && stored("one")?.document.settings.light.exposure == 1)
+        let again = Self.make(folder, library)
+        await again.open(library: "one")
+        #expect(again.settings.light.exposure == 1 && isClose(gray(again), 0.5) && !again.hasUnsavedEdits)
+        // Once more, on the same original.
+        again.change { $0.light.exposure = 0 }
+        await again.saveToPhotos()
+        #expect(isClose(try await shown("one"), 0.5))
+    }
+
+    @Test func changesDuringASaveStay() async throws {
+        await openedAndChanged()
+        let model = model
+        library.hooks.onSave = { _ in
+            await MainActor.run { model.change { $0.light.exposure = -1 } }
+            await model.flush()
+        }
+        await model.saveToPhotos()
+        #expect(model.hasUnsavedEdits && model.settings.light.exposure == -1 && stored("one")?.document.settings.light.exposure == 1)
+        // Closed right away.
+        let again = Self.make(folder, library)
+        await again.open(library: "one")
+        #expect(!again.asksWhichEdits && again.settings.light.exposure == -1 && again.hasUnsavedEdits && isClose(gray(again), 0.5))
+    }
+
+    /// Closed after the library has changed and before anything could be tidied up, having been edited on.
+    @Test func aCrashAfterTheSaveIsNoConflict() async throws {
+        for goesOn in [false, true] {
+            let id = goesOn ? "two" : "three"
+            library.put(id, try photo("\(id).png", gray: 0.5))
+            await model.open(library: id)
+            model.change { $0.light.exposure = 1 }
+            await model.saveToPhotos()
+            let mark = try #require(model.document.origin), saved = try #require(stored(id))
+            var left = saved.document
+            left.origin = LibraryOrigin(base: mark.base, mark: EditMark(), revision: saved.revision)
+            if goesOn { left.settings.light.exposure = -1 }
+            try await store.save(left, for: .photos(id))
+            let again = Self.make(folder, library)
+            await again.open(library: id)
+            #expect(!again.asksWhichEdits && again.settings.light.exposure == (goesOn ? -1 : 1) && again.hasUnsavedEdits == goesOn && isClose(gray(again), 0.5))
+        }
+    }
+
+    @Test func aSaveGoesOnWithoutItsPhoto() async throws {
+        library.put("two", try photo("two.png", gray: 0.3))
+        await openedAndChanged()
+        let model = model
+        library.hooks.onSave = { _ in await model.open(library: "two") }
+        await model.saveToPhotos()
+        #expect(model.openID == .photos("two") && model.settings.isIdentity && !model.hasUnsavedEdits && isClose(gray(model), 0.3))
+        #expect(stored("one")?.document.settings.light.exposure == 1 && library.shown("two")?.edits == OpenedPhoto.Edits.none)
+        #expect(await store.peek(.photos("one")) == nil)
+        // And back again before it ends.
+        library.hooks.onSave = nil
+        await model.open(library: "one")
+        model.change { $0.light.exposure = 0.5 }
+        library.hooks.onSave = { _ in
+            await model.open(library: "two")
+            await model.open(library: "one")
+        }
+        await model.saveToPhotos()
+        #expect(model.openID == .photos("one") && model.settings.light.exposure == 0.5 && !model.hasUnsavedEdits && !model.asksWhichEdits && isClose(gray(model), 0.5))
+    }
+
+    @Test func ourOwnSaveIsNoChangeElsewhere() async throws {
+        await openedAndChanged()
+        let visit = model.visit
+        // Told before `save` returns, as the real library may.
+        library.hooks.onSaved = { _ in try await Task.sleep(for: .milliseconds(150)) }
+        await model.saveToPhotos()
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(model.visit == visit && !model.asksWhichEdits && model.canUndo && !model.hasUnsavedEdits)
+    }
+
+    @Test func aChangeWhileRenderingAsks() async throws {
+        await openedAndChanged()
+        let library = library, theirs = try photo("theirs.png", gray: 0.8)
+        library.hooks.onRendered = { id in
+            library.hooks.onRendered = nil
+            library.editElsewhere(id, picture: theirs)
+        }
+        await model.saveToPhotos()
+        #expect(library.shown("one")?.edits == .foreign)
+        #expect(await waits { model.asksWhichEdits })
+        #expect(await store.peek(.photos("one"))?.settings.light.exposure == 1)
+    }
+
+    @Test func editsAreNeverAppliedTwice() async throws {
+        await openedAndChanged()
+        await model.saveToPhotos()
+        let once = try await shown("one")
+        // Edited in Photos on top of ours, while there are newer edits here.
+        model.change { $0.light.contrast = 1 }
+        library.editElsewhere("one", picture: try photo("theirs.png", gray: 0.9))
+        #expect(await waits { model.asksWhichEdits })
+        await model.keepMine()
+        #expect(isClose(gray(model), 0.5) && model.settings.light.exposure == 1)
+        #expect(model.saveWarning == .replaces)
+        await model.saveToPhotos()
+        #expect(abs(try await shown("one") - once) < 0.03 && stored("one")?.base == .taken)
+        let again = Self.make(folder, library)
+        await again.open(library: "one")
+        #expect(isClose(gray(again), 0.5) && again.settings.light.exposure == 1 && !again.asksWhichEdits)
+    }
+
+    @Test func sayingNoChangesNothing() async throws {
+        await openedAndChanged()
+        library.hooks.onRendered = { _ in throw PhotoLibraryError.declined }
+        await model.saveToPhotos()
+        #expect(model.notice == nil && model.hasUnsavedEdits && model.canSaveToPhotos && library.shown("one")?.edits == OpenedPhoto.Edits.none)
+        #expect(await store.peek(.photos("one"))?.settings.light.exposure == 1)
+    }
+
+    @Test(arguments: [PhotoLibraryError.noSpace, .offline, .failed("no reason")]) func aFailedSaveKeepsTheEdits(error: PhotoLibraryError) async throws {
+        await openedAndChanged()
+        library.hooks.onSave = { _ in throw error }
+        await model.saveToPhotos()
+        #expect(model.notice?.contains("wasn't saved") == true && model.hasUnsavedEdits && model.saveProgress == nil)
+        #expect(await store.peek(.photos("one"))?.settings.light.exposure == 1)
+        library.hooks.onSave = nil
+        await model.saveToPhotos()
+        #expect(!model.hasUnsavedEdits)
+    }
+
+    @Test func aSaveCanBeCancelled() async throws {
+        await openedAndChanged()
+        library.hooks.onSave = { _ in try await Task.sleep(for: .seconds(20)) }
+        let saving = Task { await model.saveToPhotos() }
+        #expect(await waits { library.calls.contains("save") })
+        model.cancelSave()
+        await saving.value
+        #expect(model.notice == nil && model.hasUnsavedEdits && library.shown("one")?.edits == OpenedPhoto.Edits.none)
+    }
+
+    @Test func readOnlyPhotosCannotBeSaved() async throws {
+        library.put("locked", try photo("locked.png", gray: 0.5), canSave: false)
+        await model.open(library: "locked")
+        model.change { $0.light.exposure = 1 }
+        #expect(!model.canSaveToPhotos && model.hasUnsavedEdits)
+        await model.saveToPhotos()
+        #expect(!library.calls.contains("save"))
+    }
+
+    @Test func aResetIsSavedOnlyOverOurs() async throws {
+        await openedAndChanged()
+        model.resetAll()
+        #expect(!model.canSaveToPhotos)
+        model.change { $0.light.exposure = 1 }
+        await model.saveToPhotos()
+        model.resetAll()
+        #expect(model.canSaveToPhotos)
+        await model.saveToPhotos()
+        #expect(isClose(try await shown("one"), 0.5) && stored("one")?.document.settings.isIdentity == true)
+        let again = Self.make(folder, library)
+        await again.open(library: "one")
+        #expect(again.settings.isIdentity && !again.hasUnsavedEdits && !again.isReadOnly)
+    }
+
+    @Test func savingOverAnotherAppsEditWarns() async throws {
+        library.editElsewhere("one", picture: try photo("theirs.png", gray: 0.8))
+        await model.open(library: "one")
+        #expect(model.saveWarning == .joins)
+        await model.startFromOriginal()
+        #expect(model.saveWarning == .replaces)
+        model.change { $0.light.exposure = 0.5 }
+        await model.saveToPhotos()
+        #expect(model.saveWarning == nil && stored("one")?.base == .taken)
+    }
 }

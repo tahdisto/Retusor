@@ -190,6 +190,45 @@ enum CenterMode { case grid, photo }
         }
     }
 
+    // MARK: Saving to Apple Photos
+
+    func saveToPhotos() {
+        finishTyping()
+        guard canEdit, model.canSaveToPhotos else { return }
+        Task {
+            let left = model.changedPicture()
+            switch model.saveWarning {
+            case .joins:
+                guard await confirm("Save over the edits made in Photos?", "They become part of the picture and can't be adjusted in Photos anymore. Revert to Original there still brings back the photo as it was taken.", "Save") else { return }
+            case .replaces:
+                guard await confirm("Replace the edits made in Photos?", "You started from the original, so the photo is saved without them. Revert to Original in Photos still brings back the photo as it was taken.", "Replace") else { return }
+            case nil: break
+            }
+            await model.saveToPhotos()
+            if let left { await showEdits(left) }
+        }
+    }
+
+    func startFromOriginal() {
+        guard canEdit, model.canStartFromOriginal else { return }
+        Task {
+            if model.hasUnsavedEdits {
+                guard await confirm("Start over from the original?", "Your edits that aren't in Apple Photos yet are lost.", "Start Over") else { return }
+            }
+            await model.startFromOriginal()
+        }
+    }
+
+    private func confirm(_ question: String, _ consequence: String, _ yes: String) async -> Bool {
+        let alert = NSAlert()
+        alert.messageText = question
+        alert.informativeText = consequence
+        alert.addButton(withTitle: yes)
+        alert.addButton(withTitle: "Cancel")
+        guard let window = NSApp.mainWindow else { return alert.runModal() == .alertFirstButtonReturn }
+        return await alert.beginSheetModal(for: window) == .alertFirstButtonReturn
+    }
+
     /// The person has said which edits of a photo are to stay.
     func choose(mine: Bool) {
         Task {

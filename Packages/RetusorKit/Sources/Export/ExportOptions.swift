@@ -66,6 +66,9 @@ public struct ExportOptions: Codable, Equatable, Sendable {
         self.keepsLocation = keepsLocation
     }
 
+    /// For a photo in Apple Photos: all of it, whatever is chosen for files.
+    public static func library(_ type: UTType) -> ExportOptions { ExportOptions(format: type.conforms(to: .heic) ? .heic : .jpeg) }
+
     /// The file's, for a finished picture of this size.
     public func size(of picture: PixelSize) -> PixelSize {
         let whole = max(picture.width, picture.height)

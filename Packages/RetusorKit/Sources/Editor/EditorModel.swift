@@ -48,6 +48,11 @@ import Observation
     public internal(set) var asksWhichEdits = false
     /// There are edits here that Apple Photos doesn't have.
     public internal(set) var hasUnsavedEdits = false
+    /// 0…1 while a photo is being saved to Apple Photos, also after another one was opened.
+    public internal(set) var saveProgress: Double?
+    /// Which one that is.
+    @ObservationIgnored var beingSaved: PhotoID?
+    @ObservationIgnored var saveToLibrary: Task<Void, Never>?
     /// Goes up with every photo that's opened.
     public private(set) var visit = 0
     /// The photo that's open or being opened.
@@ -98,7 +103,7 @@ import Observation
     @ObservationIgnored let library: (any PhotoLibrary)?
     /// Where photos of the library are copied to while they're open.
     @ObservationIgnored let copies: URL
-    @ObservationIgnored private let exporter: PhotoExporter
+    @ObservationIgnored let exporter: PhotoExporter
     @ObservationIgnored private let folders: FolderAccess
 
     @ObservationIgnored var id: PhotoID? { didSet { set(\.openID, id) } }
@@ -115,7 +120,7 @@ import Observation
     @ObservationIgnored var ticket = 0
     @ObservationIgnored var download: Task<OpenedPhoto, any Error>?
     @ObservationIgnored var following: Task<Void, Never>?
-    @ObservationIgnored private var decodedWith = DecodeOptions()
+    @ObservationIgnored var decodedWith = DecodeOptions()
     /// Asked for and not possible, so not to be tried again at every step of a slider.
     @ObservationIgnored private var failedOptions: DecodeOptions?
     @ObservationIgnored private var decoding: Task<Void, Never>?
@@ -552,7 +557,7 @@ import Observation
 
     private var decodeOptions: DecodeOptions { decodeOptions(showing: shownSettings) }
 
-    private func decodeOptions(showing shown: EditSettings) -> DecodeOptions {
+    func decodeOptions(showing shown: EditSettings) -> DecodeOptions {
         .needed(for: settings, showing: shown, decoder: document.decoder, format: photo?.format)
     }
 
@@ -585,7 +590,7 @@ import Observation
         }
     }
 
-    private func reading(_ options: DecodeOptions, of url: URL) async throws -> DecodedPhoto {
+    func reading(_ options: DecodeOptions, of url: URL) async throws -> DecodedPhoto {
         if let otherReading, otherReading.options == options { return otherReading.photo }
         return try await decoder.decode(url, options: options)
     }

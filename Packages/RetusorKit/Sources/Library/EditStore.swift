@@ -102,6 +102,13 @@ public actor EditStore {
         return true
     }
 
+    /// Edits made while others were being saved to Apple Photos go on from what's there now.
+    public func rebase(_ photo: PhotoID, on mark: EditMark) throws {
+        guard var document = peek(photo), document.origin != nil else { return }
+        document.origin?.mark = mark
+        try save(document, for: photo)
+    }
+
     /// Moves edits kept in the app's folder to the photo's, once that may be written to. Of two copies the newer one
     /// stays; the other is set aside.
     @discardableResult public func moveBesidePhoto(_ photo: PhotoID) throws -> SaveLocation {
