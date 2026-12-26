@@ -336,7 +336,7 @@ Edits are a set of settings, not pixels. The original is never changed.
 - A file next to the photo requires access to the folder. When a single file is opened, the app offers once to grant access to its folder. Without access, on a read-only disk and for photos from Photos, edits are stored in the app's data, and the interface shows this. As soon as access appears, they move into a file next to the photo.
 - A damaged edit file is not overwritten: it is renamed to `.retusor.bak`, the photo opens without edits with a message.
 - A file of a newer, unknown version opens for viewing only. So does one that can't be read at the moment, such as a file iCloud has taken off the disk: writing would replace edits nobody has seen.
-- The file also remembers the photo's pixel size and capture date **[my decision]**. If another photo now has the name, it opens without the edits, which are renamed to `.retusor.bak`, with a message.
+- The file also remembers the photo's pixel size and capture date **[my decision]**. If another photo now has the name, it opens without the edits, which are renamed to `.retusor.bak`, with a message. Edits kept in the app's own folder wait there for their photo instead: another card may have one by the same name. They also hold the photo's path, so that they go along when its folder is renamed.
 - If a photo is renamed outside the app, the edits are not found automatically.
 
 ### Apple Photos

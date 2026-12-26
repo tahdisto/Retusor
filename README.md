@@ -59,24 +59,29 @@ On an M4 Pro, in milliseconds, for a 24 MP photo in a 3024 × 1964 view. Five ru
 
 | | Typical | Slowest | Target |
 | --- | ---: | ---: | ---: |
-| Light, color or effects slider | 2.6 | 3.8 | 16 |
-| Curve slider | 0.5 | 0.8 | 16 |
-| Film or halation slider | 11.1 | 14.5 | 16 |
-| Grain slider | 8.3 | 9.4 | 16 |
-| Print slider | 6.8 | 7.9 | 16 |
-| Light slider with film, halation and grain on | 10.8 | 14.8 | 16 |
-| Noise reduction slider | 10.3 | 13.6 | 50 |
-| Perspective slider | 6.1 | 7.5 | 50 |
-| HEIC, 24 MP: first image | 68 | 100 | 100 |
-| HEIC, 24 MP: full quality | 212 | 325 | 500 |
-| ProRAW, 12 MP: first image | 75 | 83 | 100 |
-| ProRAW, 12 MP: full quality | 112 | 119 | 2000 |
-| RAW, 48 MP: full quality | 107 | 120 | 2000 |
-| Export to JPEG, 24 MP, every tool of Edit in use | 199 | 216 | 3000 |
-| The same with film, halation and grain | 377 | 393 | 3000 |
+| Light, color or effects slider | 2.6 | 3.0 | 16 |
+| Curve slider | 0.5 | 0.7 | 16 |
+| Film or halation slider | 13.2 | 14.0 | 16 |
+| Grain slider | 8.4 | 9.2 | 16 |
+| Print slider | 6.8 | 7.1 | 16 |
+| Light slider with film, halation and grain on | 10.9 | 12.9 | 16 |
+| Light slider while thumbnails are made beside it | 2.7 | 4.7 | 16 |
+| Noise reduction slider | 10.4 | 11.8 | 50 |
+| Perspective slider | 6.3 | 7.6 | 50 |
+| HEIC, 24 MP: first image | 69 | 98 | 100 |
+| HEIC, 24 MP: full quality | 229 | 321 | 500 |
+| ProRAW, 12 MP: first image | 75 | 95 | 100 |
+| ProRAW, 12 MP: full quality | 113 | 123 | 2000 |
+| RAW, 48 MP: full quality | 105 | 115 | 2000 |
+| Folder of 2,000 HEIC: listed | 30 | 34 | 60 |
+| Folder of 2,000 HEIC: dates and sizes read, the first time | 476 | 523 | 1000 |
+| Export to JPEG, 24 MP, every tool of Edit in use | 202 | 223 | 3000 |
+| The same with film, halation and grain | 382 | 392 | 3000 |
+| Saving a Live Photo: each frame of its video, with film | 14.7 | 16.2 | 16 |
 
 "Typical" is the middle run's median, "slowest" the worst run's 95th percentile. While macOS scans files in the background,
-the first image of a HEIC can take a few milliseconds more than its target.
+the first image of a HEIC can take a few milliseconds more than its target. The frame of a video was over its
+target in one run of five, by 0.2 ms; nobody waits for a single one.
 
 ## Building
 
