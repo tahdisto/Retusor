@@ -113,6 +113,27 @@ public actor EditStore {
         return .besidePhoto(beside)
     }
 
+    // MARK: Looking
+
+    /// The edits as they are, for a thumbnail or a mark. Unlike `load`, it leaves every file where it is.
+    public func peek(_ photo: PhotoID) -> EditDocument? {
+        guard let copy = copies(of: photo).first, case .edits(let document) = read(copy) else { return nil }
+        return document
+    }
+
+    /// Another one whenever the edits may be others. Nil without any.
+    public func version(_ photo: PhotoID) -> String? {
+        guard let copy = copies(of: photo).first, let values = try? files.attributesOfItem(atPath: copy.path(percentEncoded: false)) else { return nil }
+        return "\(values[.size] as? Int ?? 0)-\((values[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)"
+    }
+
+    /// Those with edits in the app's own folder. The folder is read once for all of them.
+    public func edited(among photos: [PhotoID]) -> Set<PhotoID> {
+        guard let names = try? files.contentsOfDirectory(atPath: appData.path(percentEncoded: false)), !names.isEmpty else { return [] }
+        let there = Set(names)
+        return Set(photos.filter { there.contains(ownCopy(of: $0).lastPathComponent) })
+    }
+
     // MARK: Files
 
     private func besideCopy(of photo: PhotoID) -> URL? {

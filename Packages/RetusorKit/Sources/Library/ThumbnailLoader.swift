@@ -1,0 +1,191 @@
+import Edits
+import Foundation
+import os
+
+/// Thumbnails for what's on screen: from memory at once, from disk within a frame, and otherwise as fast as they can be
+/// made without holding up the open photo.
+@MainActor public final class ThumbnailLoader {
+    /// One photo asked for by one view.
+    @MainActor public final class Request {
+        fileprivate let item: PhotoItem
+        fileprivate let show: @MainActor (ThumbnailPicture) -> Void
+        fileprivate var operation: Operation?
+        fileprivate var key = ""
+        /// Of the photo without its edits, shown until those are drawn.
+        fileprivate var unedited: ThumbnailPicture?
+        fileprivate weak var loader: ThumbnailLoader?
+
+        fileprivate init(_ item: PhotoItem, _ loader: ThumbnailLoader, _ show: @escaping @MainActor (ThumbnailPicture) -> Void) { (self.item, self.loader, self.show) = (item, loader, show) }
+
+        /// Nothing more will be shown. What has begun to be decoded is kept for the next time.
+        public func cancel() {
+            operation?.cancel()
+            loader?.finish(self)
+        }
+    }
+
+    private final class Kept {
+        let picture: ThumbnailPicture, version: String, isEdited: Bool
+        init(_ picture: ThumbnailPicture, _ item: PhotoItem) { (self.picture, version, isEdited) = (picture, item.version, item.marks.contains(.edited)) }
+    }
+
+    private final class Key: NSObject {
+        let id: PhotoID
+        init(_ id: PhotoID) { self.id = id }
+        override var hash: Int { id.hashValue }
+        override func isEqual(_ object: Any?) -> Bool { (object as? Key)?.id == id }
+    }
+
+    /// Draws a photo with its edits. Nil if there are none that can be read.
+    public var edited: (@Sendable (PhotoItem) async -> ThumbnailPicture?)?
+    /// Holds back what would slow down a photo that's being opened.
+    public var isOpeningPhoto = false {
+        didSet {
+            slow.isSuspended = isOpeningPhoto
+            if !isOpeningPhoto { drawEdited() }
+        }
+    }
+
+    private let cache: ThumbnailCache
+    private let store: EditStore
+    private let memory = NSCache<Key, Kept>()
+    private let quick = OperationQueue()
+    /// HEIC goes through one decoder in the Mac, so more at a time would only wait for each other.
+    private let slow = OperationQueue()
+    private var active: Set<ObjectIdentifier> = []
+    private var waitingForEdits: [Request] = []
+    private var isDrawingEdited = false
+    private let decodes = OSAllocatedUnfairLock(initialState: 0)
+    /// Photos decoded so far, for tests.
+    var decoded: Int { decodes.withLock { $0 } }
+
+    public init(cache: ThumbnailCache, store: EditStore) {
+        (self.cache, self.store) = (cache, store)
+        memory.totalCostLimit = 256_000_000
+        quick.maxConcurrentOperationCount = 4
+        quick.qualityOfService = .userInitiated
+        slow.maxConcurrentOperationCount = 2
+        slow.qualityOfService = .utility
+    }
+
+    /// What's in memory. A draft if the photo or its edits have changed since.
+    public func picture(_ item: PhotoItem) -> ThumbnailPicture? {
+        guard let kept = memory.object(forKey: Key(item.id)) else { return nil }
+        return kept.picture.with(isDraft: kept.picture.isDraft || kept.version != item.version || kept.isEdited != item.marks.contains(.edited))
+    }
+
+    /// Shows drafts first, if there are any, and then the good one.
+    @discardableResult public func load(_ item: PhotoItem, _ show: @escaping @MainActor (ThumbnailPicture) -> Void) -> Request {
+        let request = Request(item, self, show)
+        active.insert(ObjectIdentifier(request))
+        Task {
+            // What the lister marks may be edits that can't be read.
+            let edits = item.marks.contains(.edited) ? await store.version(item.id) : nil
+            guard isActive(request) else { return }
+            request.key = ThumbnailCache.key(item, edits: edits)
+            read(request, isEdited: edits != nil && edited != nil)
+        }
+        return request
+    }
+
+    /// After a photo's edits have changed, with what it looks like now.
+    public func replace(_ item: PhotoItem, with picture: ThumbnailPicture) async {
+        keep(picture, item)
+        cache.write(picture, ThumbnailCache.key(item, edits: item.marks.contains(.edited) ? await store.version(item.id) : nil))
+    }
+
+    // MARK: Steps
+
+    private func read(_ request: Request, isEdited: Bool) {
+        guard case .file(let url) = request.item.id else { return finish(request) }
+        let cache = cache, key = request.key, isInCloud = request.item.marks.contains(.inCloud)
+        run(request, on: quick, priority: .high) {
+            if let picture = cache.read(key) { return (picture, true) }
+            // Reading it would bring the file back from iCloud.
+            return (isInCloud ? nil : ThumbnailReader.embedded(url), isInCloud)
+        } then: { [self] picture, isFinal in
+            if isFinal {
+                if let picture { deliver(picture, to: request) }
+                return finish(request)
+            }
+            if let picture {
+                if isEdited { request.unedited = picture }
+                deliver(picture.with(isDraft: picture.isDraft || isEdited), to: request)
+                if !picture.isDraft { return isEdited ? wait(request) : finish(request) }
+            }
+            decode(request, url, isEdited: isEdited)
+        }
+    }
+
+    private func decode(_ request: Request, _ url: URL, isEdited: Bool) {
+        let isHEIC = ["heic", "heif", "hif"].contains(url.pathExtension.lowercased()), decodes = decodes, cache = cache
+        let key = isEdited ? nil : request.key
+        run(request, on: isHEIC ? slow : quick, priority: .normal) {
+            decodes.withLock { $0 += 1 }
+            let picture = ThumbnailReader.decoded(url)
+            if let picture, let key { cache.write(picture, key) }
+            return (picture, true)
+        } then: { [self] picture, _ in
+            if let picture {
+                request.unedited = picture
+                deliver(picture.with(isDraft: isEdited), to: request)
+            }
+            if isEdited { wait(request) } else { finish(request) }
+        }
+    }
+
+    private func run(_ request: Request, on queue: OperationQueue, priority: Operation.QueuePriority, _ work: @escaping @Sendable () -> (ThumbnailPicture?, Bool),
+                     then: @escaping @MainActor (ThumbnailPicture?, Bool) -> Void) {
+        let operation = BlockOperation {
+            let (picture, isFinal) = autoreleasepool { work() }
+            Task { @MainActor in if self.isActive(request) { then(picture, isFinal) } }
+        }
+        operation.queuePriority = priority
+        request.operation = operation
+        queue.addOperation(operation)
+    }
+
+    private func wait(_ request: Request) {
+        waitingForEdits.append(request)
+        drawEdited()
+    }
+
+    /// One after the other.
+    private func drawEdited() {
+        guard !isDrawingEdited, !isOpeningPhoto, let edited else { return }
+        waitingForEdits.removeAll { !isActive($0) }
+        guard !waitingForEdits.isEmpty else { return }
+        let request = waitingForEdits.removeFirst()
+        isDrawingEdited = true
+        Task {
+            let picture = await edited(request.item)
+            isDrawingEdited = false
+            if let picture { cache.write(picture, request.key) }
+            if isActive(request) {
+                if let picture = picture ?? request.unedited { deliver(picture.with(isDraft: false), to: request) }
+                finish(request)
+            }
+            drawEdited()
+        }
+    }
+
+    private func deliver(_ picture: ThumbnailPicture, to request: Request) {
+        guard isActive(request) else { return }
+        keep(picture, request.item)
+        request.show(picture)
+    }
+
+    private func keep(_ picture: ThumbnailPicture, _ item: PhotoItem) { memory.setObject(Kept(picture, item), forKey: Key(item.id), cost: picture.surface.allocationSize) }
+
+    private func isActive(_ request: Request) -> Bool { active.contains(ObjectIdentifier(request)) }
+
+    fileprivate func finish(_ request: Request) {
+        request.operation = nil
+        active.remove(ObjectIdentifier(request))
+    }
+
+    /// Waits until nothing is asked for anymore, for tests.
+    func settle() async {
+        while !active.isEmpty || quick.operationCount > 0 || slow.operationCount > 0 { try? await Task.sleep(for: .milliseconds(5)) }
+    }
+}

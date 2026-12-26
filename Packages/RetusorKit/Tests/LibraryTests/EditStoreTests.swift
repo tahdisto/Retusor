@@ -189,4 +189,34 @@ import Testing
         defer { try? files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path(percentEncoded: false)) }
         #expect(try await store.load(.file(photo), stamp: PhotoStamp(width: 10, height: 10, date: nil)) == .anotherPhoto(backup: sidecar))
     }
+
+    // MARK: Looking without touching
+
+    @Test func peekingChangesNothing() async throws {
+        #expect(await store.peek(.file(photo)) == nil)
+        #expect(await store.version(.file(photo)) == nil)
+        for text in ["{", #"{"format":999,"seed":1}"#] {
+            try Data(text.utf8).write(to: sidecar)
+            #expect(await store.peek(.file(photo)) == nil)
+            #expect(try Data(contentsOf: sidecar) == Data(text.utf8) && contents(folder) == ["IMG_0001.HEIC", "IMG_0001.HEIC.retusor"])
+        }
+        try files.removeItem(at: sidecar)
+        try await store.save(document(exposure: 1), for: .file(photo))
+        let first = await store.version(.file(photo))
+        #expect(await store.peek(.file(photo))?.settings.light.exposure == 1)
+        #expect(first != nil)
+        try await store.save(document(exposure: 1.25), for: .file(photo))
+        #expect(await store.version(.file(photo)) != first)
+    }
+
+    @Test func editsInsideTheAppAreFound() async throws {
+        let locked = folder.appending(path: "Locked", directoryHint: .isDirectory), inside = locked.appending(path: "a.jpg"), other = locked.appending(path: "b.jpg")
+        try files.createDirectory(at: locked, withIntermediateDirectories: true)
+        try files.setAttributes([.posixPermissions: 0o555], ofItemAtPath: locked.path)
+        defer { try? files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked.path) }
+        #expect(await store.edited(among: [.file(inside)]).isEmpty)
+        #expect(try await store.save(document(exposure: 1), for: .file(inside)) == .appData)
+        #expect(try await store.save(document(exposure: 1), for: .photos("one")) == .appData)
+        #expect(await store.edited(among: [.file(inside), .file(other), .photos("one"), .photos("two")]) == [.file(inside), .photos("one")])
+    }
 }
