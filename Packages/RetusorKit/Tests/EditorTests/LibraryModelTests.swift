@@ -10,6 +10,7 @@ import os
 import Testing
 import TestSupport
 import UniformTypeIdentifiers
+@testable import Retouch
 @testable import Editor
 
 @MainActor @Suite struct LibraryModelTests {
@@ -30,7 +31,7 @@ import UniformTypeIdentifiers
     /// As after the app was closed and started again.
     private static func make(_ folder: URL, _ library: StubLibrary) -> EditorModel {
         let model = EditorModel(renderer: renderer, decoder: PhotoDecoder(device: TestGPU.device), store: EditStore(appData: folder.appending(path: "App")),
-                                exporter: PhotoExporter(renderer: renderer, device: TestGPU.device), folders: FolderAccess(storage: folder.appending(path: "folders.plist")), library: library,
+                                exporter: PhotoExporter(renderer: renderer, device: TestGPU.device, retoucher: try! Retoucher(device: TestGPU.device)), folders: FolderAccess(storage: folder.appending(path: "folders.plist")), library: library,
                                 copies: folder.appending(path: "Copies"))
         model.canvasSize = PixelSize(width: 320, height: 200)
         return model
@@ -502,6 +503,49 @@ import UniformTypeIdentifiers
         }
         await model.saveToPhotos()
         #expect(model.openID == .photos("one") && model.settings.light.exposure == 0.5 && !model.hasUnsavedEdits && !model.asksWhichEdits && isClose(gray(model), 0.5))
+    }
+
+    /// Saved right after painting, before the stroke is on screen, or with it hidden, or with another photo open by then.
+    @Test(arguments: 0..<3) func theLibraryHoldsTheSources(way: Int) async throws {
+        let url = folder.appending(path: "spot.png")
+        spottedPhoto(at: url)
+        library.put("spot", url)
+        library.put("two", try photo("two.png", gray: 0.3))
+        await model.open(library: "spot")
+        model.change { $0.retouch.strokes = [RetouchStroke(id: 1, points: [CGPoint(x: 100, y: 100)], diameter: 40, hardness: 100)] }
+        if way == 1 { model.hiddenSections = [.retouch] }
+        let saving = Task { await model.saveToPhotos() }
+        if way == 2 {
+            while model.saveProgress == nil { await Task.yield() }
+            await model.open(library: "two")
+        }
+        await saving.value
+        #expect(stored("spot")?.document.settings.retouch.strokes.first?.sources?.pieces.isEmpty == false)
+        #expect(try await shown("spot") < 0.3)
+        #expect(await store.peek(.photos("spot")) == nil)
+        #expect(!model.hasUnsavedEdits && model.notice == nil)
+    }
+
+    @Test func whatWasPastedDuringASaveIsKept() async throws {
+        library.put("two", try photo("two.png", gray: 0.3))
+        await openedAndChanged()
+        let gate = Gate()
+        await gate.close()
+        await model.exporter.retoucher.hold { _ in await gate.pass() }
+        model.change { $0.retouch.strokes = [RetouchStroke(id: 1, points: [CGPoint(x: 100, y: 100)], diameter: 40, hardness: 100)] }
+        let saving = Task { await model.saveToPhotos() }
+        while model.saveProgress == nil { await Task.yield() }
+        await model.open(library: "two")
+        var pasted = try #require(await store.peek(.photos("one")))
+        pasted.settings.light.contrast = 33
+        try await store.save(pasted, for: .photos("one"))
+        await gate.open()
+        await saving.value
+        #expect(stored("one")?.document.settings.light.contrast == 0)
+        #expect(await store.peek(.photos("one"))?.settings.light.contrast == 33)
+        // It goes on from what the library has now.
+        await model.open(library: "one")
+        #expect(!model.asksWhichEdits && model.settings.light.contrast == 33 && model.hasUnsavedEdits)
     }
 
     @Test func ourOwnSaveIsNoChangeElsewhere() async throws {

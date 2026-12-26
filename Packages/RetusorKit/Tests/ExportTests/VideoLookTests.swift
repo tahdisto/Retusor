@@ -9,6 +9,7 @@ import os
 import Testing
 import TestSupport
 import UniformTypeIdentifiers
+import Retouch
 @testable import Export
 
 @Suite struct VideoLookTests {
@@ -65,6 +66,15 @@ import UniformTypeIdentifiers
         var values = (0..<size.height).flatMap { y in (0..<size.width).map { picture[$0, y] } }
         let data = Data(bytes: &values, count: values.count * 16)
         return CIImage(bitmapData: data, bytesPerRow: size.width * 16, size: size.cgSize, format: .RGBAf, colorSpace: linear)
+    }
+
+    /// What was painted over moves in it.
+    @Test func aLivePhotosVideoIsNotRetouched() async throws {
+        var settings = EditSettings()
+        settings.light.exposure = 0.5
+        let frame = scene(400, 300), without = pixels(try await look(scene(1200, 900), settings).render(frame, seconds: 0, scale: 1.0 / 3)).values
+        settings.retouch.strokes = [RetouchStroke(id: 1, points: [CGPoint(x: 840, y: 270)], diameter: 80, hardness: 100)]
+        #expect(pixels(try await look(scene(1200, 900), settings).render(frame, seconds: 0, scale: 1.0 / 3)).values == without)
     }
 
     @Test func untouchedFramesStayUntouched() async throws {
@@ -148,7 +158,7 @@ import UniformTypeIdentifiers
 
     init() throws {
         folder = try FixtureFiles.folder()
-        exporter = PhotoExporter(renderer: try Renderer(device: TestGPU.device), device: TestGPU.device)
+        exporter = PhotoExporter(renderer: try Renderer(device: TestGPU.device), device: TestGPU.device, retoucher: try! Retoucher(device: TestGPU.device))
     }
 
     private func maker(_ url: URL) throws -> [String: Any] {

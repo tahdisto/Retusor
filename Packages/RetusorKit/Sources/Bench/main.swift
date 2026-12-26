@@ -6,6 +6,7 @@ import Engine
 import Export
 import Foundation
 import Library
+import Retouch
 import TestSupport
 
 // Measures what the spec sets targets for, and exits with 1 if one is missed. Run it on its own, in release:
@@ -130,12 +131,40 @@ if FileManager.default.fileExists(atPath: proRAW.path(percentEncoded: false)) {
     print("No iPhone ProRAW to measure: run scripts/fetch-samples.sh first.")
 }
 
-let decoded = try await decoder.decode(heicURL), exporter = PhotoExporter(renderer: renderer, device: device)
+let decoded = try await decoder.decode(heicURL), retoucher = try Retoucher(device: device), exporter = PhotoExporter(renderer: renderer, device: device, retoucher: retoucher)
 try await measure("Export JPEG 24 MP, every group", target: 3000, runs: 5) { _ in
     try await exporter.export(decoded, settings: everything, options: ExportOptions(), to: folder.appending(path: "out.jpg"), replacing: true)
 }
 try await measure("Export JPEG 24 MP with film", target: 3000, runs: 5) { _ in
     try await exporter.export(decoded, settings: onFilm, options: ExportOptions(), to: folder.appending(path: "film.jpg"), replacing: true)
+}
+
+/// Twenty spots all over the photo, and as many more as there's need for.
+func spot(_ number: Int, _ diameter: Double = 60) -> RetouchStroke {
+    RetouchStroke(id: number + 1, points: [CGPoint(x: 400 + number * 997 % (large.width - 800), y: 400 + number * 613 % (large.height - 800))], diameter: diameter, hardness: 70)
+}
+if filter.map({ "Retouch stroke 200 px, Light, strokes worked out beside it, 50 known strokes laid, HEIC 24 MP with 20 strokes, final".localizedCaseInsensitiveContains($0) }) ?? true {
+    let photo = decoded.source, twenty = try await retoucher.retouched(photo, (0..<20).map { spot($0) }).strokes
+    let model = EditorModel(renderer: try Renderer(device: device), decoder: decoder, store: EditStore(appData: folder.appending(path: "Edits")), exporter: exporter, folders: FolderAccess(storage: folder.appending(path: "Folders.plist")))
+    model.canvasSize = canvas
+    await model.open(heicURL, as: .file(heicURL))
+    model.change { $0.retouch.strokes = twenty }
+    while !model.strokesInWork.isEmpty { await Task.yield() }
+    // Until it's on screen, over twenty others.
+    try await measure("Retouch stroke 200 px", target: 300, runs: 20) { run in
+        model.change { $0.retouch.strokes = twenty + [spot(run + 40, 200)] }
+        while !model.strokesInWork.isEmpty { await Task.yield() }
+    }
+    let working = Task.detached {
+        var number = 0
+        while !Task.isCancelled { number += 1; _ = try? await retoucher.retouched(photo, twenty + [spot(number + 100, 200)]) }
+    }
+    try await slider("Light, strokes worked out beside it,", target: 16) { $0.light.exposure = $1 }
+    working.cancel()
+    await working.value
+    let fifty = try await retoucher.retouched(photo, (0..<50).map { spot($0) }).strokes
+    try await measure("50 known strokes laid", target: 60, runs: 10) { _ in _ = try await Retoucher(device: device).retouched(photo, fifty) }
+    try await measure("HEIC 24 MP with 20 strokes, final", target: 500, runs: 10) { _ in _ = try await Retoucher(device: device).retouched(decoder.decode(heicURL).source, twenty) }
 }
 
 // Copies share their contents on disk, so this takes no room.
@@ -154,7 +183,7 @@ let still = CIContext().createCGImage(videoFrame, from: videoFrame.extent)!, fra
 try await measure("Frame of a Live Photo's video, with film", target: 16, runs: 60, warmUp: 5) { run in _ = try await look.render(frameImage, seconds: Double(run) / 30, scale: 1920.0 / 5712) }
 
 /// What the open photo feels while thumbnails of edited ones are made beside it.
-let beside = EditedThumbnails(renderer: try Renderer(device: device), decoder: PhotoDecoder(device: device)), working = Task.detached {
+let beside = EditedThumbnails(renderer: try Renderer(device: device), decoder: PhotoDecoder(device: device), retoucher: retoucher), working = Task.detached {
     while !Task.isCancelled { _ = await beside.picture(heicURL, { var document = EditDocument(seed: 1); document.settings.light.exposure = 0.3; return document }()) }
 }
 try await slider("Light, thumbnails made beside it,", target: 16) { $0.light.exposure = $1 }

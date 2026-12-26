@@ -8,6 +8,7 @@ import ImageIO
 import TestSupport
 import Testing
 import simd
+import Retouch
 
 /// On real photos from iPhones, which `scripts/fetch-samples.sh` downloads. Without them there's nothing to test.
 private enum Samples {
@@ -107,7 +108,7 @@ private enum Samples {
                 try #require(pixel.x.isFinite && pixel.y.isFinite && pixel.z.isFinite, "\(x), \(y)")
             }
         }
-        let folder = try FixtureFiles.folder(), exporter = PhotoExporter(renderer: Self.renderer, device: TestGPU.device)
+        let folder = try FixtureFiles.folder(), exporter = PhotoExporter(renderer: Self.renderer, device: TestGPU.device, retoucher: try! Retoucher(device: TestGPU.device))
         defer { try? FileManager.default.removeItem(at: folder) }
         for format in ExportOptions.Format.allCases {
             let options = ExportOptions(format: format, longSide: 1200), url = folder.appending(path: options.fileName(for: "iphonexs-bayer.dng"))

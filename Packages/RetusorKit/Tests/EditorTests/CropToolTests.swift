@@ -7,6 +7,7 @@ import Foundation
 import Library
 import TestSupport
 import Testing
+import Retouch
 @testable import Editor
 
 /// On a 600 × 400 photo shown pixel for pixel in the middle of a 640 × 400 canvas, 20 pixels from its left.
@@ -19,7 +20,7 @@ import Testing
         let folder = try FixtureFiles.folder(), url = folder.appending(path: "a.png")
         try FixtureFiles.flat(at: url, type: .png, size: PixelSize(width: 600, height: 400), color: CGColor(gray: 0.5, alpha: 1), space: CGColorSpace.sRGB)
         model = EditorModel(renderer: Self.renderer, decoder: PhotoDecoder(device: TestGPU.device), store: EditStore(appData: folder.appending(path: "App")),
-                            exporter: PhotoExporter(renderer: Self.renderer, device: TestGPU.device), folders: FolderAccess(storage: folder.appending(path: "folders.plist")))
+                            exporter: PhotoExporter(renderer: Self.renderer, device: TestGPU.device, retoucher: try! Retoucher(device: TestGPU.device)), folders: FolderAccess(storage: folder.appending(path: "folders.plist")))
         model.canvasSize = PixelSize(width: 640, height: 400)
         tool = CropTool(model: model)
         await model.open(url, as: .file(url))

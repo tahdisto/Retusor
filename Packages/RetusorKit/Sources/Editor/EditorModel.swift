@@ -7,6 +7,7 @@ import Film
 import Foundation
 import Library
 import Observation
+import Retouch
 
 /// The open photo: its settings and their history, what's on the canvas, and keeping it all saved.
 @MainActor @Observable public final class EditorModel {
@@ -55,6 +56,10 @@ import Observation
     @ObservationIgnored var saveToLibrary: Task<Void, Never>?
     /// Goes up with every photo that's opened.
     public private(set) var visit = 0
+    /// Strokes of the brush that aren't on screen yet, by number.
+    public internal(set) var strokesInWork: Set<Int> = []
+    /// Of what the finished picture is made from: another one with every stroke that's there.
+    public internal(set) var sourceID: UUID?
     /// The photo that's open or being opened.
     public private(set) var openID: PhotoID?
     /// Not from the Photos library, whose photos are opened from a copy.
@@ -91,8 +96,10 @@ import Observation
 
     /// Frames drawn since launch, for tests.
     @ObservationIgnored private(set) var renders = 0
+    /// For tests: called with every frame that gets on screen and what it was drawn from.
+    @ObservationIgnored var onFrame: ((RenderedFrame, SourceImage) -> Void)?
 
-    private var history = EditHistory(EditSettings()) { didSet { publish() } }
+    var history = EditHistory(EditSettings()) { didSet { publish() } }
     /// The parts of the settings that views show.
     @ObservationIgnored private var watched: [PartialKeyPath<EditSettings>: any WatchedPart] = [:]
     /// The same as `settings`, to be read without observing them all.
@@ -130,6 +137,12 @@ import Observation
     @ObservationIgnored private var fileWatcher: FileWatcher?
     /// The same ProRAW read the other way, for film or for looking as in Photos, to go back to at once.
     @ObservationIgnored private var otherReading: (options: DecodeOptions, photo: DecodedPhoto)?
+
+    /// The photo with its strokes, as far as they're worked out, and those on screen now.
+    @ObservationIgnored var version: Version?
+    @ObservationIgnored var drawnStrokes: [RetouchStroke] = []
+    @ObservationIgnored var retouching: Task<Void, Never>?
+    @ObservationIgnored var failedStrokes: [RetouchStroke]?
 
     @ObservationIgnored private var rendering: Task<Void, Never>?
     @ObservationIgnored private var needsRender = false
@@ -239,10 +252,13 @@ import Observation
             let photo = try await work.value
             guard ticket == self.ticket else { return }
             opening = nil
+            let version = await laid(over: photo.source, within: Self.retouchPause)
+            guard ticket == self.ticket else { return }
             watchFile()
-            take(photo, decodedWith: options)
+            take(photo, version, decodedWith: options)
             if photo.isCutShort, notice == nil { notice = "This photo's file was cut short, so a part of the picture is missing. Copy the file again if you can." }
             phase = .ready
+            retouch()
         } catch {
             guard ticket == self.ticket else { return }
             close()
@@ -267,6 +283,8 @@ import Observation
         (isReadOnly, isDirty, isDragging, drafts, isPictureChanged) = (false, false, false, false, false)
         (original, stamp) = (nil, nil)
         otherReading = nil
+        retouching?.cancel()
+        (version, drawnStrokes, retouching, failedStrokes) = (nil, [], nil, nil)
         (libraryPhoto, libraryName, downloadProgress, asksWhichEdits, hasUnsavedEdits) = (nil, nil, nil, false, false)
         inLibrary = nil
         following?.cancel()
@@ -278,6 +296,7 @@ import Observation
         settingsVersion += 1
         phase = .empty
         publish()
+        noteWork()
         measure()
     }
 
@@ -314,11 +333,15 @@ import Observation
 
     /// Unless the edits were changed by someone else since, and the steps lead somewhere else.
     private func bringBackHistory(of settings: EditSettings) {
-        if let id, let earlier = histories[kept(id)], earlier.current == settings { history = earlier }
+        guard let id, let earlier = histories[kept(id)], earlier.current == settings else { return }
+        history = earlier
+        for stroke in settings.retouch.strokes { if let sources = stroke.sources { history.note(sources, of: stroke) } }
     }
 
-    private func take(_ photo: DecodedPhoto, decodedWith options: DecodeOptions) {
-        self.photo = photo
+    private func take(_ photo: DecodedPhoto, _ version: Version?, decodedWith options: DecodeOptions) {
+        (self.photo, self.version) = (photo, version)
+        if let version { note(version.strokes) }
+        noteWork()
         // From here on it's the version that was really used, or the first save would look like a change of it.
         document.decoder = photo.decoderVersion ?? document.decoder
         decodedWith = options
@@ -455,7 +478,7 @@ import Observation
     }
 
     /// Setting the same value again would still draw the views.
-    private func set<Value: Equatable>(_ path: ReferenceWritableKeyPath<EditorModel, Value>, _ value: Value) {
+    func set<Value: Equatable>(_ path: ReferenceWritableKeyPath<EditorModel, Value>, _ value: Value) {
         if self[keyPath: path] != value { self[keyPath: path] = value }
     }
 
@@ -532,15 +555,15 @@ import Observation
     }
 
     public func autoWhiteBalance() async {
-        guard let photo, let balance = try? await WhiteBalanceMath.auto(photo.source), photo.source.id == self.photo?.source.id else { return }
+        guard let photo, let source = finishedSource, let balance = try? await WhiteBalanceMath.auto(source), photo.source.id == self.photo?.source.id else { return }
         change { $0.color.whiteBalance = balance }
     }
 
     /// Makes what's at a point of the picture, in its pixels, neutral gray.
     public func pickWhite(at output: CGPoint) async {
-        guard let photo else { return }
+        guard let photo, let source = shownSource else { return }
         let point = transform(photo.source, shownSettings).sourcePoint(output)
-        guard let color = photo.source.average(around: point, radius: 2) else { return }
+        guard let color = source.average(around: point, radius: 2) else { return }
         change { $0.color.whiteBalance = WhiteBalanceMath.neutralizing(color, source: photo.source) }
     }
 
@@ -555,15 +578,19 @@ import Observation
     }
 
     private func edited() {
-        isDirty = true
         isPictureChanged = true
         noteUnsaved()
+        saveSoon()
+        settingsChanged()
+    }
+
+    func saveSoon() {
+        isDirty = true
         autosave?.cancel()
         autosave = Task {
             try? await Task.sleep(for: Self.autosaveDelay)
             if !Task.isCancelled { await save() }
         }
-        settingsChanged()
     }
 
     /// Of a photo in Apple Photos.
@@ -579,6 +606,13 @@ import Observation
             failedOptions = nil
             if decodeOptions != decodedWith { decodeAgain() }
         }
+        retouch()
+        refresh()
+    }
+
+    /// Without a change of the settings.
+    func pictureChanged() {
+        settingsVersion += 1
         refresh()
     }
 
@@ -602,15 +636,18 @@ import Observation
             do {
                 let reading = try await reading(options, of: url)
                 guard ticket == self.ticket else { return }
+                // Its strokes come with it, copied from the same places.
+                let version = await laid(over: reading.source)
+                guard ticket == self.ticket else { return }
                 guard options == decodeOptions else {
                     // Something else is wanted by now, and is either on its way or still here.
                     if reading.format == .proRAW { otherReading = (options, reading) }
                     return
                 }
                 if let photo, photo.format == .proRAW { otherReading = (decodedWith, photo) }
-                take(reading, decodedWith: options)
-                settingsVersion += 1
-                refresh()
+                take(reading, version, decodedWith: options)
+                retouch()
+                pictureChanged()
             } catch {
                 guard ticket == self.ticket else { return }
                 failedOptions = options
@@ -655,7 +692,7 @@ import Observation
         GeometryTransform(settings.geometry, distortion: settings.optics.distortion, source: source.size)
     }
 
-    private var shownSettings: EditSettings {
+    var shownSettings: EditSettings {
         var shown = settings
         if showsOriginal {
             shown = EditSettings()
@@ -682,7 +719,7 @@ import Observation
     }
 
     private func draw() async {
-        guard phase == .ready, let source = photo?.source else { return }
+        guard phase == .ready, let source = shownSource else { return }
         let picture = pictureSize, layout = viewport.layout(canvas: canvasSize, output: picture), isDraft = drafts, version = settingsVersion
         guard !layout.region.isEmpty else { return }
         var request = RenderRequest(settings: shownSettings, region: layout.region, scale: min(1, layout.scale) * (isDraft ? 0.5 : 1), overlay: overlay)
@@ -692,8 +729,11 @@ import Observation
         do {
             let frame = try await renderer.render(request, source: source)
             renders += 1
-            guard source.id == photo?.source.id else { return }
+            guard source.photo == photo?.source.id else { return }
             self.frame = frame
+            onFrame?(frame, source)
+            if let laid = self.version, laid.source.id == source.id { drawnStrokes = laid.strokes }
+            noteWork()
             framePictureSize = picture
             // The first frame after a pause is often slow, and the rest aren't.
             if isDragging, !isDraft { slowFrames = frame.milliseconds > frameBudget ? slowFrames + 1 : 0 }
@@ -710,11 +750,11 @@ import Observation
                 counted = try await renderer.render(small, source: source)
             }
             let histogram = try await renderer.histogram(counted)
-            guard source.id == photo?.source.id else { return }
+            guard source.photo == photo?.source.id else { return }
             self.histogram = histogram
             histogramVersion = version
         } catch {
-            if source.id == photo?.source.id { notice = "The photo couldn't be drawn. \(error.localizedDescription)" }
+            if source.photo == photo?.source.id { notice = "The photo couldn't be drawn. \(error.localizedDescription)" }
         }
     }
 
@@ -724,6 +764,8 @@ import Observation
             if let decoding {
                 await decoding.value
                 self.decoding = nil
+            } else if let retouching {
+                await retouching.value
             } else if let rendering {
                 await rendering.value
             } else {

@@ -9,6 +9,7 @@ import Library
 import TestSupport
 import Testing
 import UniformTypeIdentifiers
+import Retouch
 @testable import Editor
 
 @MainActor @Suite struct FilmModelTests {
@@ -21,7 +22,7 @@ import UniformTypeIdentifiers
     init() throws {
         folder = try FixtureFiles.folder()
         model = EditorModel(renderer: Self.renderer, decoder: PhotoDecoder(device: TestGPU.device), store: EditStore(appData: folder.appending(path: "App")),
-                            exporter: PhotoExporter(renderer: Self.renderer, device: TestGPU.device), folders: FolderAccess(storage: folder.appending(path: "folders.plist")))
+                            exporter: PhotoExporter(renderer: Self.renderer, device: TestGPU.device, retoucher: try! Retoucher(device: TestGPU.device)), folders: FolderAccess(storage: folder.appending(path: "folders.plist")))
         model.canvasSize = PixelSize(width: 640, height: 400)
     }
 

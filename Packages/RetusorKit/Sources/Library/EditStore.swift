@@ -92,6 +92,15 @@ public actor EditStore {
         return .appData
     }
 
+    /// `document` with the revision it's about to be saved to Apple Photos with, for a photo that isn't open anymore. If other
+    /// edits wait here by now, such as pasted ones, they stay, and only the revision is noted in them.
+    public func keep(_ document: EditDocument, for photo: PhotoID) throws {
+        guard var now = peek(photo), now.settings != document.settings else { return _ = try save(document, for: photo) }
+        guard now.origin != nil else { return }
+        now.origin?.revision = document.origin?.revision
+        try save(now, for: photo)
+    }
+
     /// Removes a photo's edits, unless they've changed. Whether they're gone.
     @discardableResult public func remove(_ photo: PhotoID, ifStill document: EditDocument? = nil) throws -> Bool {
         if let document {

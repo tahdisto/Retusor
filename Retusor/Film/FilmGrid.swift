@@ -72,7 +72,7 @@ private struct ThumbnailWatch: View {
             .onAppear { thumbnails.update(from: model) }
             .onDisappear { thumbnails.stop() }
             .onChange(of: model.value(\.self)) { thumbnails.update(from: model) }
-            .onChange(of: model.photo?.source.id) { thumbnails.update(from: model) }
+            .onChange(of: model.sourceID) { thumbnails.update(from: model) }
     }
 }
 

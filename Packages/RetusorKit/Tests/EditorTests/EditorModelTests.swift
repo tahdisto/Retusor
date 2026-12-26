@@ -9,6 +9,7 @@ import Observation
 import TestSupport
 import Testing
 import UniformTypeIdentifiers
+import Retouch
 @testable import Editor
 
 @MainActor @Suite struct EditorModelTests {
@@ -24,7 +25,7 @@ import UniformTypeIdentifiers
 
     private static func make(_ folder: URL) -> EditorModel {
         EditorModel(renderer: renderer, decoder: PhotoDecoder(device: TestGPU.device), store: EditStore(appData: folder.appending(path: "App")),
-                    exporter: PhotoExporter(renderer: renderer, device: TestGPU.device), folders: FolderAccess(storage: folder.appending(path: "folders.plist")))
+                    exporter: PhotoExporter(renderer: renderer, device: TestGPU.device, retoucher: try! Retoucher(device: TestGPU.device)), folders: FolderAccess(storage: folder.appending(path: "folders.plist")))
     }
 
     private func photo(_ name: String, gray: CGFloat = 0.5, size: PixelSize = PixelSize(width: 600, height: 400)) throws -> URL {
@@ -366,7 +367,7 @@ import UniformTypeIdentifiers
     @Test func editsMoveBesideThePhotoWhenItIsOpened() async throws {
         let url = try photo("a.png"), path = folder.path(percentEncoded: false), app = folder.deletingLastPathComponent().appending(path: "App-\(UUID().uuidString)")
         func make() -> EditorModel {
-            EditorModel(renderer: Self.renderer, decoder: PhotoDecoder(device: TestGPU.device), store: EditStore(appData: app), exporter: PhotoExporter(renderer: Self.renderer, device: TestGPU.device),
+            EditorModel(renderer: Self.renderer, decoder: PhotoDecoder(device: TestGPU.device), store: EditStore(appData: app), exporter: PhotoExporter(renderer: Self.renderer, device: TestGPU.device, retoucher: try! Retoucher(device: TestGPU.device)),
                         folders: FolderAccess(storage: app.appending(path: "folders.plist")))
         }
         try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: path)

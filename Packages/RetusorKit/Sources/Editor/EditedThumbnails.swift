@@ -6,6 +6,7 @@ import Engine
 import Film
 import Foundation
 import Library
+import Retouch
 
 extension DecodeOptions {
     /// How a RAW has to be read for these settings, or for what's shown of them.
@@ -23,9 +24,10 @@ extension DecodeOptions {
 public actor EditedThumbnails {
     private let renderer: Renderer
     private let decoder: PhotoDecoder
+    private let retoucher: Retoucher
     private let context = CIContext(options: [.cacheIntermediates: false])
 
-    public init(renderer: Renderer, decoder: PhotoDecoder) { (self.renderer, self.decoder) = (renderer, decoder) }
+    public init(renderer: Renderer, decoder: PhotoDecoder, retoucher: Retoucher) { (self.renderer, self.decoder, self.retoucher) = (renderer, decoder, retoucher) }
 
     /// Of a photo in a folder, with the edits kept for it. Nil without any.
     public func picture(of url: URL, from store: EditStore) async -> ThumbnailPicture? {
@@ -46,7 +48,7 @@ public actor EditedThumbnails {
         var request = RenderRequest(settings: document.settings, region: CGRect(origin: .zero, size: size.cgSize), scale: min(1, Double(ThumbnailReader.side) / Double(size.longSide)))
         request.caching = .none
         request.seed = document.seed
-        guard let frame = try? await renderer.render(request, source: photo.source),
+        guard let source = try? await retoucher.retouched(photo.source, document.settings.retouch.strokes).source, let frame = try? await renderer.render(request, source: source),
               let image = CIImage(mtlTexture: frame.texture, options: [.colorSpace: CGColorSpace(name: CGColorSpace.extendedLinearITUR_2020)!])?.oriented(.downMirrored).premultiplyingAlpha(),
               // The texture may be larger than what was drawn.
               let picture = context.createCGImage(image, from: image.extent, format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.displayP3)!) else { return nil }

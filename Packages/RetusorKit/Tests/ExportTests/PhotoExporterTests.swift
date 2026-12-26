@@ -8,12 +8,13 @@ import TestSupport
 import Testing
 import UniformTypeIdentifiers
 import simd
+import Retouch
 @testable import Export
 
 @Suite struct PhotoExporterTests {
     private static let renderer = try! Renderer(device: TestGPU.device)
     private let decoder = PhotoDecoder(device: TestGPU.device)
-    private let exporter = PhotoExporter(renderer: Self.renderer, device: TestGPU.device)
+    private let exporter = PhotoExporter(renderer: Self.renderer, device: TestGPU.device, retoucher: try! Retoucher(device: TestGPU.device))
     private let folder: URL
 
     init() throws { folder = try FixtureFiles.folder() }
@@ -301,7 +302,7 @@ import simd
     /// In a process of its own, whose files may not grow past a limit: writing fails as it does on a full disk.
     @Test func aFullDiskIsToldAndTheOldFileStays() async {
         await #expect(processExitsWith: .success) {
-            let renderer = try Renderer(device: TestGPU.device), exporter = PhotoExporter(renderer: renderer, device: TestGPU.device), folder = try FixtureFiles.folder()
+            let renderer = try Renderer(device: TestGPU.device), exporter = PhotoExporter(renderer: renderer, device: TestGPU.device, retoucher: try! Retoucher(device: TestGPU.device)), folder = try FixtureFiles.folder()
             defer { try? FileManager.default.removeItem(at: folder) }
             let url = folder.appending(path: "hdr.heic")
             try FixtureFiles.gainMapPhoto(at: url, type: .heic)

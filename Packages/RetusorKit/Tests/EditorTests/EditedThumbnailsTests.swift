@@ -8,6 +8,7 @@ import ImageIO
 import Library
 import Testing
 import TestSupport
+import Retouch
 @testable import Editor
 
 @Suite struct EditedThumbnailsTests {
@@ -19,7 +20,7 @@ import TestSupport
     init() throws {
         folder = try FixtureFiles.folder()
         renderer = try Renderer(device: TestGPU.device)
-        thumbnails = EditedThumbnails(renderer: renderer, decoder: decoder)
+        thumbnails = EditedThumbnails(renderer: renderer, decoder: decoder, retoucher: try Retoucher(device: TestGPU.device))
     }
 
     private func document(_ change: (inout EditSettings) -> Void) -> EditDocument {
@@ -67,7 +68,7 @@ import TestSupport
     @Test func itMatchesTheExport() async throws {
         let url = try photo(), document = document { $0.light.contrast = 30; $0.film.isOn = true }, out = folder.appending(path: "out.png")
         let picture = try #require(await thumbnails.picture(url, document))
-        try await PhotoExporter(renderer: renderer, device: TestGPU.device).export(try await decoder.decode(url), settings: document.settings,
+        try await PhotoExporter(renderer: renderer, device: TestGPU.device, retoucher: try! Retoucher(device: TestGPU.device)).export(try await decoder.decode(url), settings: document.settings,
             options: ExportOptions(format: .png, longSide: 512), to: out, seed: document.seed)
         let file = try #require(ThumbnailReader.decoded(out))
         #expect(file.size == picture.size)

@@ -35,10 +35,12 @@ import Observation
             work?.cancel()
             (images, shown, visit) = ([:], nil, model.visit)
         }
-        guard let source = model.photo?.source else { return }
+        guard let source = model.finishedSource else { return }
         var settings = model.settings
         // The film is what differs, and grain and halos are too small to see.
         (settings.halation, settings.grain) = (HalationSettings(), GrainSettings())
+        // Strokes are in the source already.
+        settings.retouch = RetouchSettings()
         (settings.film.isOn, settings.film.film, settings.film.format) = (true, "", .small)
         let wanted = Shown(source: source.id, settings: settings)
         guard wanted != shown else { return }

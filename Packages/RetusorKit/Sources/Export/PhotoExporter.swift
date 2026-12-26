@@ -5,6 +5,7 @@ import Engine
 import Foundation
 import ImageIO
 import Metal
+import Retouch
 
 /// Writes a finished photo to a file, from what's in memory: the original isn't read again.
 public actor PhotoExporter {
@@ -14,12 +15,15 @@ public actor PhotoExporter {
     private static let peak = 8.0
     private static let linear = CGColorSpace(name: CGColorSpace.extendedLinearITUR_2020)!
 
+    /// Lays strokes over the photo, for the screen as well.
+    public nonisolated let retoucher: Retoucher
     private let renderer: Renderer
     private let device: MTLDevice
     private let queue: MTLCommandQueue?
     private let context: CIContext
 
-    public init(renderer: Renderer, device: MTLDevice) {
+    public init(renderer: Renderer, device: MTLDevice, retoucher: Retoucher) {
+        self.retoucher = retoucher
         self.renderer = renderer
         self.device = device
         queue = device.makeCommandQueue()
@@ -31,10 +35,12 @@ public actor PhotoExporter {
     public func export(_ photo: DecodedPhoto, settings: EditSettings, options: ExportOptions, to url: URL,
                        replacing: Bool = false, seed: UInt32 = 0, livePhotoIdentifier: String? = nil, progress: @Sendable (Double) -> Void = { _ in }) async throws {
         guard replacing || !exists(url) else { throw ExportError.exists }
+        // From the settings, whatever is on screen: a stroke may still be on its way there.
+        let source = try await retoucher.retouched(photo.source, settings.retouch.strokes).source
         let isHDR = photo.source.isHDR(settings) && options.format.keepsHDR, share = isHDR ? 0.4 : 0.8
         let size = options.size(of: renderer.outputSize(settings, source: photo.source))
-        let picture = try finished(await render(photo.source, settings, size: size, peak: 1, seed: seed) { progress($0 * share) }, options)
-        let bright = isHDR ? try finished(await render(photo.source, settings, size: size, peak: Self.peak, seed: seed) { progress(share + $0 * share) }, options) : nil
+        let picture = try finished(await render(source, settings, size: size, peak: 1, seed: seed) { progress($0 * share) }, options)
+        let bright = isHDR ? try finished(await render(source, settings, size: size, peak: Self.peak, seed: seed) { progress(share + $0 * share) }, options) : nil
         try Task.checkCancellation()
         var metadata = Self.metadata(photo.metadata, options, size)
         // Of a photo that isn't live, the old one would tie it to a video that isn't there.

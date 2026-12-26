@@ -172,7 +172,8 @@ extension EditorModel {
     public func saveToPhotos() async {
         guard canSaveToPhotos, let library, let id, case .photos(let name) = id, var photo, var origin = document.origin else { return }
         (saveProgress, beingSaved) = (0, id)
-        let settings = settings, title = libraryName ?? "The photo", isLive = libraryPhoto?.isLive == true
+        var settings = settings
+        let title = libraryName ?? "The photo", isLive = libraryPhoto?.isLive == true
         // By the time it's needed another photo may be open.
         var kept = document
         kept.settings = settings
@@ -181,6 +182,9 @@ extension EditorModel {
                 let needed = decodeOptions(showing: settings)
                 // What's on screen may be without the film.
                 if photo.format == .proRAW, needed != decodedWith, let url { photo = try await reading(needed, of: url) }
+                // They may not be on screen yet, or never get there. With their sources, the library's edits are complete.
+                settings.retouch.strokes = try await exporter.retoucher.retouched(photo.source, settings.retouch.strokes).strokes
+                kept.settings = settings
                 // Known here before the library changes: if the app is closed in between, this tells that the save went through.
                 let revision = UUID()
                 origin.revision = revision
@@ -191,11 +195,11 @@ extension EditorModel {
                     isDirty = true
                     guard await flush() else { throw CancellationError() }
                 } else {
-                    try await store.save(kept, for: id)
+                    try await store.keep(kept, for: id)
                 }
                 var stored = kept
                 stored.origin = nil
-                let finished = photo, exporter = exporter, seed = kept.seed
+                let finished = photo, settings = settings, exporter = exporter, seed = kept.seed
                 let show: @Sendable (Double) -> Void = { progress in Task { @MainActor in if let shown = self.saveProgress { self.saveProgress = max(shown, progress) } } }
                 let content: PhotoSave.Content
                 if isLive {

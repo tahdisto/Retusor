@@ -4,6 +4,7 @@ import Editor
 import Engine
 import Export
 import Library
+import Retouch
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -92,17 +93,17 @@ enum CenterMode { case grid, photo }
         do {
             guard let device = MTLCreateSystemDefaultDevice() else { throw CocoaError(.featureUnsupported) }
             try files.createDirectory(at: support, withIntermediateDirectories: true)
-            let renderer = try Renderer(device: device)
+            let renderer = try Renderer(device: device), retoucher = try Retoucher(device: device)
             let store = EditStore(appData: support.appending(path: "Edits", directoryHint: .isDirectory)), folders = FolderAccess(storage: support.appending(path: "Folders.plist"))
             let library = ApplePhotos(), copies = URL.cachesDirectory.appending(path: "OpenPhotos", directoryHint: .isDirectory)
             let thumbnails = ThumbnailCache(folder: URL.cachesDirectory.appending(path: "Thumbnails", directoryHint: .isDirectory))
-            model = EditorModel(renderer: renderer, decoder: PhotoDecoder(device: device), store: store, exporter: PhotoExporter(renderer: renderer, device: device), folders: folders,
+            model = EditorModel(renderer: renderer, decoder: PhotoDecoder(device: device), store: store, exporter: PhotoExporter(renderer: renderer, device: device, retoucher: retoucher), folders: folders,
                                 library: library, copies: copies)
             crop = CropTool(model: model)
             browser = PhotoBrowser(folders: folders, lister: FolderLister(cache: URL.cachesDirectory.appending(path: "Headers", directoryHint: .isDirectory)), store: store,
                                    storage: support.appending(path: "Browser.json"), library: library)
             loader = ThumbnailLoader(cache: thumbnails, store: store, library: library)
-            edited = EditedThumbnails(renderer: try Renderer(device: device), decoder: PhotoDecoder(device: device))
+            edited = EditedThumbnails(renderer: try Renderer(device: device), decoder: PhotoDecoder(device: device), retoucher: retoucher)
             loader.edited = { [edited] item in
                 guard case .file(let url) = item.id else { return nil }
                 return await edited.picture(of: url, from: store)
