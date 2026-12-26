@@ -259,6 +259,28 @@ struct Noise {
     }
 
     /// A lamp's glow goes from the gain map with the lamp.
+    /// Waves are never quite like other waves, and a clear sky must not win by being like nothing.
+    @Test func wavesAreCopiedFromWaves() throws {
+        var noise = Noise(21)
+        let photo = TestImages.source(PixelSize(width: 900, height: 600), encoding: .sceneNeutral) { x, y in
+            // A dark boat on the water, right under the horizon.
+            if (200..<400).contains(x), (212..<248).contains(y) { return SIMD4(0.005, 0.005, 0.005, 1) }
+            let value: Float = y < 200 ? 0.35 : 0.2 * exp(noise.next(-0.8, 0.8))
+            return SIMD4(value, value, value, 1)
+        }
+        for diameter in [44.0, 52] {
+            let stroke = RetouchStroke(id: 1, points: [CGPoint(x: 205, y: 230), CGPoint(x: 395, y: 230)], diameter: diameter, hardness: 100), (patch, _) = try #require(Healing.heal(stroke, in: photo, below: []))
+            var sum: Float = 0, steps: Float = 0, count: Float = 0
+            for y in 212..<248 { for x in 205..<395 {
+                let p = (y - patch.box.y0) * patch.box.width + x - patch.box.x0, value = Float(patch.color[p].x)
+                sum += value
+                steps += abs(Float(patch.color[p + 1].x) - value)
+                count += 1
+            } }
+            #expect(abs(sum / count - 0.22) < 0.04 && steps / count > 0.05, "\(diameter): \(sum / count), \(steps / count)")
+        }
+    }
+
     @Test func theGainMapIsHealedToo() {
         // Half the photo's size on each side, brighter over the horizon.
         let photo = TestImages.source(PixelSize(width: 700, height: 500), headroom: 8, gain: { x, y in hypot(Double(x - 350), Double(y - 296)) < 26 ? 3 : y < 300 ? 1 : 0.2 }) { x, y in

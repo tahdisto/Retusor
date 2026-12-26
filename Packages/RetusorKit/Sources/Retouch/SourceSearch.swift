@@ -113,6 +113,9 @@ private final class Field: @unchecked Sendable {
 private enum Weights {
     static let gray: Float = 1, tint: Float = 3, step: Float = 1, inside: Float = 0.1, outlier: Float = 10, object: Float = 100
     static let busy: Float = 3, far: Float = 0.3, same: Float = 8
+    /// For a place smoother than what's around the hole. Two places of the same waves differ more from each other than waves do
+    /// from a clear sky, which would win.
+    static let smooth: Float = 4
 }
 
 /// Pixels of a field that are looked at, by their place in it.
@@ -408,7 +411,7 @@ private struct Comparison: @unchecked Sendable {
         guard bounds.x0 + dx >= 0, bounds.y0 + dy >= 0, bounds.x1 + dx <= w, bounds.y1 + dy <= h else { return .infinity }
         return ring.at.withUnsafeBufferPointer { at in ring.weight.withUnsafeBufferPointer { weight in hole.at.withUnsafeBufferPointer { inner in
             for p in inner where !isFree[Int(p) + move] { return .infinity }
-            var sum = SIMD4<Float>.zero, squares = SIMD4<Float>.zero, steps = SIMD4<Float>.zero, counted: Float = 0, lost: Float = 0, there = Tones()
+            var sum = SIMD4<Float>.zero, squares = SIMD4<Float>.zero, steps = SIMD4<Float>.zero, counted: Float = 0, lost: Float = 0, smoother: Float = 0, there = Tones()
             for i in 0..<at.count {
                 let p = Int(at[i]), x = p % w + dx, y = p / w + dy, share = weight[i]
                 guard x >= 0, y >= 0, x < w, y < h, isFree[p + move] else { lost += share; continue }
@@ -417,6 +420,7 @@ private struct Comparison: @unchecked Sendable {
                 sum += difference * share
                 squares += difference * difference * share
                 counted += share
+                smoother += max(0, tone[p].w * tone[p].w - other.w * other.w) * share
                 // Whether edges go on.
                 if x + 1 < w, p % w + 1 < w, isFree[p + move + 1], role[p + 1] != Healing.Role.hole { let step = tone[p + 1] - tone[p + move + 1] - difference; steps += step * step * share }
                 if y + 1 < h, p + w < w * h, isFree[p + move + w], role[p + w] != Healing.Role.hole { let step = tone[p + w] - tone[p + move + w] - difference; steps += step * step * share }
@@ -424,7 +428,7 @@ private struct Comparison: @unchecked Sendable {
             guard counted > 0, lost <= 0.3 * (counted + lost) else { return .infinity }
             var mean = sum / counted
             let spread = squares / counted - mean * mean, gray = (mean.x + mean.y + mean.z) / 3, tint = mean - gray, distance = 1 + Weights.far * Float(dx * dx + dy * dy).squareRoot() / far
-            var cost = spread.x + spread.y + spread.z + Weights.step * (steps.x + steps.y + steps.z) / counted + Weights.gray * 3 * gray * gray + Weights.tint * Membrane.square(tint) + spread.w + mean.w * mean.w
+            var cost = spread.x + spread.y + spread.z + Weights.step * (steps.x + steps.y + steps.z) / counted + Weights.gray * 3 * gray * gray + Weights.tint * Membrane.square(tint) + spread.w + mean.w * mean.w + Weights.smooth * smoother / counted
             if cost >= giveUp { return .infinity }
             if ringOnly { return (cost + 1) * distance }
             let count = Float(inner.count)
