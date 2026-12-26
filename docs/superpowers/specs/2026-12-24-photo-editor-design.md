@@ -82,7 +82,7 @@ Starting point: commit `17e0b7f`.
 | Camera Raw panels: sliders, colored tracks, curves, mixer, color wheels, histogram, clipping indicators | Appearance and behavior are kept, the binding changes from `EditorSession` to the new edit model |
 | Camera Raw settings models | Ranges and default values are kept |
 | Crop: frame, aspect ratios, snapping, perspective guides | Geometry without being tied to layers |
-| Retouching: `PatchPixels.c`, `HealPixels.c` | The algorithm is ported from 8 bits to floating point |
+| Retouching: `HealPixels.c` | Its idea is kept, copying from the best place nearby and fitting the tone; written anew for floating point |
 | RAW detection, as-shot white balance, JPEG, TIFF and PNG encoding | Almost unchanged |
 | Sliders, number entry by dragging, keyboard shortcuts | As is, extra commands are removed |
 | Tests for everything listed | Moved together with the code |
@@ -176,7 +176,15 @@ The whole frame is shown and the crop stays inside it: what perspective pushes o
 
 ### The Retouch tab (Retouch)
 
-One brush: size and hardness. Paint over a spot and it is restored from its surroundings. Each stroke is a separate point on the photo, it can be selected and deleted. The app chooses the algorithm itself by the size of the area **[my decision]**.
+One brush: size and hardness. Paint over a spot and it is restored from its surroundings. Each stroke is a separate point on the photo, it can be selected and deleted, and is one undo step. There is no Done or Cancel.
+
+**[my decisions, 2026-12-26]**
+- The painted place is copied from the place around it that fits best, and its tone is fitted to its edge. Long thin strokes are done in pieces, each from its own place.
+- A stroke remembers where its texture came from. Repeating it on opening, in a thumbnail or in a file only copies, and gives the same pixels every time.
+- The brush's size is in points on the screen, 4 to 200: zooming in paints finer. Shift paints a straight line.
+- Strokes outside the crop are kept and counted, not shown.
+- The tab says that only the still of a Live Photo is retouched.
+- Keys: Q opens and leaves the tab, `[` and `]` change the size, with Shift the hardness, H hides the marks, Delete deletes the selected stroke, Option with the arrows goes from stroke to stroke.
 
 ## 7. Processing pipeline
 
@@ -220,6 +228,7 @@ Working space: linear Rec.2020, 16-bit floating point, highlights brighter than 
 - **RAW from other cameras** opens if macOS supports it, but nothing is specifically tuned for it.
 - **The decoder version** is the newest available for the file and is remembered in the edits. If it needs an Apple model that is not on disk, the previous version is used, and the app offers a download button.
 - **The lens profile** is applied by the decoder, before retouching, and only as "on/off". Switching decodes the frame again and recomputes the patches in their previous places. No profile in the file — no toggle.
+- **Retouched places** are laid into a second copy of the decoded photo, so nothing after decoding has to know about them. The copy takes 283 MB for 24 MP and 556 MB for 48 MP while a photo with strokes is open.
 - **White balance** is computed in the core, without decoding again. If on real photos the difference from the decoder is visible to the eye, after the slider is released the frame is decoded again with the exact value.
 - **Immutability:** HEIC, JPEG, PNG and TIFF without edits are displayed and exported with a deviation of no more than 1/255 per channel. Neutral development is applied only to RAW.
 - **Film for HEIC, JPEG and PNG:** before stage 7 the camera tone curve is approximately removed, otherwise contrast would stack twice. iPhone local processing cannot be fully undone, so film from RAW will be more accurate.
@@ -365,6 +374,15 @@ Edits are a set of settings, not pixels. The original is never changed.
 - `⌘C` copies a photo's edits, `⌘V` pastes onto one or several selected ones. `⇧⌘C` opens group selection; by default crop and retouching are off.
 - Pasting onto several photos is undone in one action.
 - Several example presets with films are shipped.
+
+**[my decisions, 2026-12-26]**
+- The chosen groups replace those of the other photo, also where they are at their defaults. White balance is a group of its own, apart from Color; HDR goes with Light. A preset holds neither optics, crop nor retouching.
+- A white balance in kelvins stays one between RAW files. On other photos it becomes the same shift from the light the photo was taken in.
+- Retouch strokes are pasted only onto photos of the same shape, and look for their sources there.
+- The copy is forgotten when the app quits; presets are for keeping.
+- Undo in the grid takes back the last paste or preset made in the folder or album on screen, group by group: what was changed since stays. It lasts until the app quits.
+- Photos that can only be viewed, or were also edited elsewhere and wait for an answer, are left alone, and a message says how many. For Apple Photos the edits stay in the app until Save to Photos.
+- Presets are in the sidebar under Folders, by name. Resting the pointer on one shows it on the photo without changing anything. The examples are ordinary presets that can be changed and deleted.
 
 ## 10. Export
 
