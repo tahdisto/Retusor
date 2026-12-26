@@ -121,8 +121,9 @@ private struct Points {
     var weight: [Float] = []
     /// What a smooth fill from the ring would put there.
     var guess: [SIMD4<Float>] = []
-    /// How far what was painted over is from that.
-    var unwanted: Float = 0
+    /// How far each pixel is from that: what was painted over stands out. Then their mean, and the mean of those that stand out.
+    var unwanted: [Float] = []
+    var mean: Float = 0, standing: Float = 0
 }
 
 private struct Candidate { var cost: Float; var dx, dy: Int }
@@ -262,9 +263,9 @@ extension Healing.Work {
                 continue
             }
             discount(field, &ring, hole)
-            if level > 0 || fields.count == 1 { guess(field, box, ringWidth, for: &hole) }
+            guess(field, box, ringWidth, for: &hole)
             let test = Comparison(field: field, ring: ring, hole: hole, tones: ring.at.reduce(into: Tones()) { $0.add(Tones.withWarmth(field.tone[Int($1)])) }, bounds: bounds,
-                                  far: Float(reach), object: level + scaled.base >= 2 ? Weights.object : Weights.outlier)
+                                  far: Float(reach), object: level + scaled.base >= 2 ? Weights.object : Weights.outlier, fitsInside: level > 0 || fields.count == 1)
             kept = isTop ? everywhere(test, reach) : refined(kept, test)
             if kept.isEmpty { return nil }
         }
@@ -378,7 +379,10 @@ extension Healing.Work {
         for p in all.at { first.role[place(p)] = Membrane.filled }
         Membrane.spread(levels)
         hole.guess = hole.at.map { first.value[place($0)] }
-        hole.unwanted = zip(hole.at, hole.guess).reduce(0) { $0 + Membrane.square(field.tone[Int($1.0)] - $1.1) } / Float(max(1, hole.at.count))
+        hole.unwanted = zip(hole.at, hole.guess).map { Membrane.square(field.tone[Int($0)] - $1) }
+        let sum = hole.unwanted.reduce(0, +)
+        hole.mean = sum / Float(max(1, hole.at.count))
+        hole.standing = max(1e-6, hole.unwanted.reduce(0) { $0 + $1 * $1 } / max(1e-6, sum))
     }
 
     /// What's left of the painted-over thing beside the hole says little about what belongs there.
@@ -396,6 +400,8 @@ private struct Comparison: @unchecked Sendable {
     let tones: Tones
     let bounds: PixelBox
     let far, object: Float
+    /// At the finest size what's inside was looked at already, a size smaller.
+    let fitsInside: Bool
 
     func cost(_ dx: Int, _ dy: Int, giveUp: Float = .infinity, ringOnly: Bool = false) -> Float {
         let w = field.width, h = field.height, move = dy * w + dx, tone = field.tone, role = field.role, isFree = field.isFree
@@ -422,18 +428,23 @@ private struct Comparison: @unchecked Sendable {
             if cost >= giveUp { return .infinity }
             if ringOnly { return (cost + 1) * distance }
             let count = Float(inner.count)
-            if !hole.guess.isEmpty {
-                mean.w = 0
-                var off = SIMD4<Float>.zero, again: Float = 0
-                hole.guess.withUnsafeBufferPointer { guess in
-                    for i in 0..<inner.count {
-                        let other = tone[Int(inner[i]) + move] + mean, difference = other - guess[i]
-                        off += difference * difference
-                        again += Membrane.square(other - tone[Int(inner[i])])
-                    }
+            mean.w = 0
+            var inside = SIMD4<Float>.zero, other: Float = 0
+            hole.guess.withUnsafeBufferPointer { guess in hole.unwanted.withUnsafeBufferPointer { unwanted in
+                for i in 0..<inner.count {
+                    let there = tone[Int(inner[i]) + move] + mean, difference = there - guess[i]
+                    inside += difference * difference
+                    other += Membrane.square(there - tone[Int(inner[i])]) * unwanted[i]
                 }
-                // What was painted over is there to go: another one like it is no source.
-                cost += Weights.inside * off.sum() / count + Weights.same * max(0, 0.5 * hole.unwanted - again / count)
+            } }
+            // What was painted over is there to go: another one like it is no source, also when it lies a little to the side. By
+            // the pixels that stood out alone, as the others are much the same everywhere.
+            let unlike = other / max(1e-6, hole.mean * count * hole.standing)
+            if fitsInside {
+                cost += Weights.inside * inside.sum() / count + Weights.same * hole.mean * max(0, 0.5 - unlike)
+            } else if unlike < 0.35 {
+                // Here it's only kept from coming back: a cost would pull a seam to the side by a pixel.
+                return .infinity
             }
             // Nothing in the copy may stand out more than what's around the spot, or around the source.
             mean.w = mean.x - mean.z

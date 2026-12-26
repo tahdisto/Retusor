@@ -15,7 +15,7 @@ public struct WhitePoint: Codable, Hashable, Sendable {
     }
 }
 
-/// A photo as decoded, on the GPU. It never changes.
+/// A photo as decoded, on the GPU. It never changes: retouched, it's another one.
 public final class SourceImage: @unchecked Sendable {
     public enum Encoding: Sendable {
         /// Already rendered for a screen, as HEIC, JPEG and PNG are: white is 1.
@@ -27,6 +27,10 @@ public final class SourceImage: @unchecked Sendable {
     }
 
     public let id = UUID()
+    /// The photo as decoded that this one is a version of. Nil for that one itself.
+    public let untouched: SourceImage?
+    /// The same for every version of a photo.
+    public var photo: UUID { (untouched ?? self).id }
     /// Linear Rec.2020 multiplied by alpha, upright, with mipmaps.
     public let color: MTLTexture
     /// log2 of HDR over SDR, upright, with mipmaps. It may be smaller than `color`.
@@ -61,6 +65,7 @@ public final class SourceImage: @unchecked Sendable {
     public init(color: MTLTexture, gain: MTLTexture? = nil, colorGain: MTLTexture? = nil, headroom: Float = 1, encoding: Encoding, asShot: WhitePoint? = nil,
                 toneCurve: [Float]? = nil, hasAlpha: Bool = false, filmLift: Float? = nil) throws {
         precondition(toneCurve?.count ?? ToneCurves.apple.count == ToneCurves.apple.count)
+        untouched = nil
         self.color = color
         self.gain = gain
         self.colorGain = colorGain
@@ -77,6 +82,13 @@ public final class SourceImage: @unchecked Sendable {
         commands.commit()
         commands.waitUntilCompleted()
         if let error = commands.error { throw EngineError.failed(error.localizedDescription) }
+    }
+
+    /// The same photo with other pixels, whose mipmaps are made already.
+    public init(retouching other: SourceImage, color: MTLTexture, gain: MTLTexture?, colorGain: MTLTexture?) {
+        untouched = other.untouched ?? other
+        (self.color, self.gain, self.colorGain) = (color, gain, colorGain)
+        (headroom, encoding, asShot, toneCurve, hasAlpha, filmLift) = (other.headroom, other.encoding, other.asShot, other.toneCurve, other.hasAlpha, other.filmLift)
     }
 
     /// From numbers in memory: four for each pixel of `pixels`, one for each of `gain`.

@@ -125,9 +125,10 @@ public actor Renderer {
 
     private func aberration(_ plan: RenderPlan) -> ChromaticAberration {
         guard plan.settings.optics.removeChromaticAberration else { return .none }
-        if let measured = aberrations.first(where: { $0.photo == plan.source.id }) { return measured.value }
-        let value = ChromaticAberration.measure(plan.source)
-        aberrations.append((plan.source.id, value))
+        // It's the lens's, whatever was painted over.
+        if let measured = aberrations.first(where: { $0.photo == plan.source.photo }) { return measured.value }
+        let value = ChromaticAberration.measure(plan.source.untouched ?? plan.source)
+        aberrations.append((plan.source.photo, value))
         if aberrations.count > StageCache.photos { aberrations.removeFirst() }
         return value
     }
