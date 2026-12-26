@@ -140,7 +140,7 @@ private struct Tones {
 
 extension Healing.Work {
     /// Where each piece is best copied from, in the order they were healed. They are when this returns.
-    func search(_ others: [RetouchStroke]) -> [RetouchSources.Piece] {
+    func search(_ others: [RetouchStroke]) throws -> [RetouchSources.Piece] {
         let size = photo.size, box = coverage.box, longSide = max(box.width, box.height)
         var region = box.grown(shape.ring + shape.reach).clipped(size.width, size.height)
         // Large pieces are looked for at a smaller size first.
@@ -170,9 +170,9 @@ extension Healing.Work {
         while min(shape.side, longSide) >> (base + fields.count - 1) > (shape.cells > 1 ? 24 : 48) { fields.append(fields.last!.halved()) }
 
         let scaled = Scaled(region: region, base: base)
-        var left = Array(0..<shape.cells), found: [RetouchSources.Piece] = []
-        while !left.isEmpty {
-            guard let next = nextPiece(&left, fields.last!, scaled, fields.count - 1) else { break }
+        var left = piecesToHeal(fields.last!, scaled, fields.count - 1), found: [RetouchSources.Piece] = []
+        while let next = nextPiece(&left) {
+            try Task.checkCancellation()
             guard let best = source(for: shape.cell(next), fields, scaled) else { continue }
             var piece = RetouchSources.Piece(index: next, dx: best.dx << base, dy: best.dy << base)
             if base > 0 { piece = settled(piece, base) }
@@ -180,6 +180,13 @@ extension Healing.Work {
             copy(piece)
             if left.isEmpty { break }
             note(piece, in: fields, scaled)
+            // More is known around its neighbors now.
+            for row in -1...1 {
+                for column in -1...1 {
+                    let x = next % shape.columns + column, y = next / shape.columns + row, cell = y * shape.columns + x
+                    if x >= 0, x < shape.columns, y >= 0, left[cell] != nil { left[cell] = worth(of: cell, fields.last!, scaled, fields.count - 1) }
+                }
+            }
         }
         return found
     }
@@ -195,27 +202,36 @@ extension Healing.Work {
         func length(_ length: Int, _ level: Int) -> Int { box(PixelBox(x0: 0, y0: 0, x1: length, y1: 0), level).x1 - box(PixelBox(x0: 0, y0: 0, x1: 0, y1: 0), level).x1 }
     }
 
-    /// The piece that most is known around goes first. Those with nothing to heal in them are dropped.
-    private func nextPiece(_ left: inout [Int], _ field: Field, _ scaled: Scaled, _ level: Int) -> Int? {
-        guard shape.cells > 1 else { return left.removeFirst() }
-        func isKnown(_ p: Int) -> Bool { field.role[p] == Healing.Role.open || field.role[p] == Healing.Role.healed }
-        left.removeAll { cell in
+    /// Those with something to heal in them, and how much is known around each.
+    private func piecesToHeal(_ field: Field, _ scaled: Scaled, _ level: Int) -> [Int: Float] {
+        guard shape.cells > 1 else { return [0: 1] }
+        var left: [Int: Float] = [:]
+        for cell in 0..<shape.cells {
             let box = scaled.box(shape.cell(cell), level).clipped(field.width, field.height)
-            for y in box.y0..<max(box.y0, box.y1) { for x in box.x0..<max(box.x0, box.x1) where field.role[y * field.width + x] == Healing.Role.hole { return false } }
-            return true
+            let isNeeded = (box.y0..<max(box.y0, box.y1)).contains { y in (box.x0..<max(box.x0, box.x1)).contains { field.role[y * field.width + $0] == Healing.Role.hole } }
+            if isNeeded { left[cell] = worth(of: cell, field, scaled, level) }
         }
-        var pick: Int?, best: Float = -1
-        for (index, cell) in left.enumerated() {
-            let box = scaled.box(shape.cell(cell), level).grown(2).clipped(field.width, field.height)
-            var known: Float = 0, mean = SIMD4<Float>.zero, energy: Float = 0
-            for y in box.y0..<box.y1 { for x in box.x0..<box.x1 where isKnown(y * field.width + x) { known += 1; mean += field.tone[y * field.width + x] } }
-            guard known > 0 else { continue }
-            mean /= known
-            for y in box.y0..<box.y1 { for x in box.x0..<box.x1 where isKnown(y * field.width + x) { energy += Membrane.square(field.tone[y * field.width + x] - mean) } }
-            let value = known / Float(box.width * box.height) * (1 + 0.02 * (energy / known).squareRoot())
-            if value > best { (best, pick) = (value, index) }
-        }
-        return pick.map { left.remove(at: $0) }
+        return left
+    }
+
+    /// More if more is known around it, and if there's more to see in that. Below zero if there's nothing.
+    private func worth(of cell: Int, _ field: Field, _ scaled: Scaled, _ level: Int) -> Float {
+        func isKnown(_ p: Int) -> Bool { field.role[p] == Healing.Role.open || field.role[p] == Healing.Role.healed }
+        let box = scaled.box(shape.cell(cell), level).grown(2).clipped(field.width, field.height)
+        var known: Float = 0, mean = SIMD4<Float>.zero, energy: Float = 0
+        for y in box.y0..<box.y1 { for x in box.x0..<box.x1 where isKnown(y * field.width + x) { known += 1; mean += field.tone[y * field.width + x] } }
+        guard known > 0 else { return -1 }
+        mean /= known
+        for y in box.y0..<box.y1 { for x in box.x0..<box.x1 where isKnown(y * field.width + x) { energy += Membrane.square(field.tone[y * field.width + x] - mean) } }
+        return known / Float(box.width * box.height) * (1 + 0.02 * (energy / known).squareRoot())
+    }
+
+    /// The piece that's worth most goes first, and of two alike the one with the lower number. Nil when nothing is known around
+    /// any that's left.
+    private func nextPiece(_ left: inout [Int: Float]) -> Int? {
+        guard let best = left.max(by: { ($0.value, $1.key) < ($1.value, $0.key) }), best.value >= 0 else { return nil }
+        left[best.key] = nil
+        return best.key
     }
 
     /// The next pieces have to meet this one.
@@ -315,16 +331,17 @@ extension Healing.Work {
 
     /// The last steps of a search that ended at a smaller size, on the photo's own pixels.
     private func settled(_ piece: RetouchSources.Piece, _ base: Int) -> RetouchSources.Piece {
-        let reach = 1 << base, from = area.moved(piece.dx, piece.dy).grown(reach), inside = from.clipped(photo.size.width, photo.size.height)
+        // Around the piece alone: a long stroke has many.
+        let window = shape.cell(piece.index).grown(shape.ring).within(area), reach = 1 << base, from = window.moved(piece.dx, piece.dy).grown(reach), inside = from.clipped(photo.size.width, photo.size.height)
         guard !inside.isEmpty else { return piece }
         let there = Plane<SIMD4<Float16>>(inside.width, inside.height, .zero)
         Healing.read(photo.color, inside, level: 0, into: there.at)
         var spots: [(x: Int, y: Int, tone: SIMD4<Float>)] = []
-        let distance = distances(to: shape.cell(piece.index), in: area), every = max(1, 2 * 14 * (area.width + area.height) / 6000)
-        for y in 0..<area.height {
-            for x in 0..<area.width where (x + y * (every / 2 + 1)) % every == 0 {
-                let p = y * area.width + x
-                guard distance.at[p] > 0, distance.at[p] <= 3 * shape.ring, role.at[p] == Healing.Role.open || role.at[p] == Healing.Role.healed else { continue }
+        let distance = distances(to: shape.cell(piece.index), in: window), every = max(1, 2 * 14 * (window.width + window.height) / 6000)
+        for y in 0..<window.height {
+            for x in 0..<window.width where (x + y * (every / 2 + 1)) % every == 0 {
+                let away = distance.at[y * window.width + x], p = place(x + window.x0, y + window.y0)
+                guard away > 0, away <= 3 * shape.ring, role.at[p] == Healing.Role.open || role.at[p] == Healing.Role.healed else { continue }
                 spots.append((x, y, HealTone.encode(SIMD4<Float>(canvas.at[p]))))
             }
         }
@@ -333,7 +350,7 @@ extension Healing.Work {
             let i = index % side - reach, j = index / side - reach
             var sum = SIMD4<Float>.zero, squares = SIMD4<Float>.zero, count: Float = 0
             for spot in spots {
-                let x = spot.x + area.x0 + piece.dx + i - inside.x0, y = spot.y + area.y0 + piece.dy + j - inside.y0
+                let x = spot.x + window.x0 + piece.dx + i - inside.x0, y = spot.y + window.y0 + piece.dy + j - inside.y0
                 guard x >= 0, y >= 0, x < inside.width, y < inside.height else { continue }
                 let difference = spot.tone - HealTone.encode(SIMD4<Float>(there.at[y * inside.width + x]))
                 sum += difference

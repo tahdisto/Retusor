@@ -297,4 +297,57 @@ func spottedPhoto(at url: URL) {
         model.undo()
         #expect(model.settings.light.contrast == 30 && model.settings.retouch.strokes.isEmpty)
     }
+
+    // MARK: Strokes that take long
+
+    @Test func aPhotoOpensThoughAStrokeTakesLong() async throws {
+        let first = await open("a.png")
+        await gate.close()
+        model.change { $0.retouch.strokes = [spot] }
+        _ = await open("b.png")
+        let start = ContinuousClock.now
+        await model.open(first, as: .file(first))
+        #expect(model.phase == .ready && ContinuousClock.now - start < .seconds(1.5) && model.strokesInWork == [1])
+        await gate.open()
+        await model.settle()
+        #expect(shown < 0.1 && model.strokesInWork.isEmpty)
+    }
+
+    @Test func anUndoneStrokeHoldsUpNothing() async throws {
+        _ = await open()
+        await retoucher.hold { [gate, spot] stroke in if stroke.points == spot.points { await gate.pass() } }
+        await gate.close()
+        paint(spot)
+        while await gate.arrivals == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        model.undo()
+        paint(other)
+        for _ in 0..<200 where !model.strokesInWork.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(model.strokesInWork.isEmpty && model.settings.retouch.strokes == [other])
+        await gate.open()
+        await model.settle()
+    }
+
+    @Test func anExportCanBeCancelledWhileAStrokeIsWorkedOut() async throws {
+        _ = await open()
+        await gate.close()
+        paint(spot)
+        let exporting = Task { [model, folder] in try await model.export(ExportOptions(format: .png), to: folder.appending(path: "out.png"), replacing: true) }
+        try await Task.sleep(for: .milliseconds(50))
+        let start = ContinuousClock.now
+        exporting.cancel()
+        await #expect(throws: CancellationError.self) { try await exporting.value }
+        #expect(ContinuousClock.now - start < .milliseconds(500) && model.exportProgress == nil)
+        await gate.open()
+        await model.settle()
+    }
+
+    /// Painting over it would need a number above the largest.
+    @Test func aHostileNumberIsLeftOut() async throws {
+        let url = folder.appending(path: "a.png")
+        spottedPhoto(at: url)
+        try Data(#"{"format": 5, "engine": 1, "seed": 1, "settings": {"retouch": {"strokes": [{"id": 9223372036854775807, "path": "1000 1000", "diameter": 40, "hardness": 75}, {"id": -9223372036854775808, "path": "1000 1000", "diameter": 40, "hardness": 75}]}}}"#.utf8)
+            .write(to: URL(filePath: url.path(percentEncoded: false) + ".retusor"))
+        await model.open(url, as: .file(url))
+        #expect(model.phase == .ready && model.settings.retouch.strokes.isEmpty && model.settings.retouch.nextID == 1)
+    }
 }

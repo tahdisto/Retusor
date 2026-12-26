@@ -28,12 +28,17 @@ extension EditorModel {
     /// Has strokes worked out that aren't yet, and those that were taken back left out.
     func retouch() {
         noteWork()
+        // One that was taken back needn't be waited for.
+        if retouching != nil, !settings.retouch.strokes.starts(with: strokesAsked) { stopRetouching() }
         guard retouching == nil, let photo, phase == .ready, isRetouchDue else { return }
         let ticket = ticket
+        retouchRound += 1
+        let round = retouchRound
         func isCurrent() -> Bool { !Task.isCancelled && ticket == self.ticket && photo.source.id == self.photo?.source.id }
         retouching = Task {
             while isCurrent(), isRetouchDue {
                 let strokes = settings.retouch.strokes
+                strokesAsked = strokes
                 do {
                     let result = try await exporter.retoucher.retouched(photo.source, strokes, within: Self.retouchPause)
                     guard isCurrent() else { break }
@@ -50,18 +55,24 @@ extension EditorModel {
                     noteWork()
                 }
             }
-            guard ticket == self.ticket else { return }
+            guard ticket == self.ticket, round == retouchRound else { return }
             retouching = nil
             // A ProRAW may have been read the other way meanwhile.
             retouch()
         }
     }
 
-    /// For a photo that isn't on screen yet: without its strokes it would have its spots back for a moment. Nil if that fails,
-    /// to be tried again and told of once it's there.
-    func laid(over source: SourceImage, within limit: Duration? = nil) async -> Version? {
+    func stopRetouching() {
+        retouching?.cancel()
+        (retouching, strokesAsked) = (nil, [])
+        retouchRound += 1
+    }
+
+    /// For a photo that isn't on screen yet: without its strokes it would have its spots back for a moment. Those that take long
+    /// to find come later. Nil if that fails, to be tried again and told of once it's there.
+    func laid(over source: SourceImage) async -> Version? {
         let strokes = settings.retouch.strokes
-        guard !strokes.isEmpty, let result = try? await exporter.retoucher.retouched(source, strokes, within: limit) else { return nil }
+        guard !strokes.isEmpty, let result = try? await exporter.retoucher.retouched(source, strokes, within: Self.retouchPause, waitsForOne: false) else { return nil }
         return Version(strokes: result.strokes, source: result.source)
     }
 

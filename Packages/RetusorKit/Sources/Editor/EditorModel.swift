@@ -146,6 +146,9 @@ import Retouch
     @ObservationIgnored var version: Version?
     @ObservationIgnored var drawnStrokes: [RetouchStroke] = []
     @ObservationIgnored var retouching: Task<Void, Never>?
+    /// What it was asked for, and which one it is.
+    @ObservationIgnored var strokesAsked: [RetouchStroke] = []
+    @ObservationIgnored var retouchRound = 0
     @ObservationIgnored var failedStrokes: [RetouchStroke]?
 
     /// Asked for at every move of the brush, while finding the largest crop under perspective takes a while.
@@ -260,7 +263,7 @@ import Retouch
             let photo = try await work.value
             guard ticket == self.ticket else { return }
             opening = nil
-            let version = await laid(over: photo.source, within: Self.retouchPause)
+            let version = await laid(over: photo.source)
             guard ticket == self.ticket else { return }
             watchFile()
             take(photo, version, decodedWith: options)
@@ -300,8 +303,8 @@ import Retouch
         (isReadOnly, isDirty, isDragging, drafts, isPictureChanged) = (false, false, false, false, false)
         (original, stamp) = (nil, nil)
         otherReading = nil
-        retouching?.cancel()
-        (version, drawnStrokes, retouching, failedStrokes) = (nil, [], nil, nil)
+        stopRetouching()
+        (version, drawnStrokes, failedStrokes) = (nil, [], nil)
         (libraryPhoto, libraryName, downloadProgress, asksWhichEdits, hasUnsavedEdits) = (nil, nil, nil, false, false)
         inLibrary = nil
         following?.cancel()

@@ -44,7 +44,8 @@ public struct RetouchStroke: Sendable, Identifiable {
     private static func tenths(_ value: Double) -> Double { value.isFinite && abs(value) < 1e6 ? (value * 10).rounded() / 10 + 0 : .nan }
 
     var isUsable: Bool {
-        !points.isEmpty && points.allSatisfy { $0.x.isFinite && $0.y.isFinite } && Self.diameters.contains(diameter) && (0...100).contains(hardness)
+        // Room for the ones that come after it.
+        (0..<1_000_000_000).contains(id) && !points.isEmpty && points.allSatisfy { $0.x.isFinite && $0.y.isFinite } && Self.diameters.contains(diameter) && (0...100).contains(hardness)
     }
 
     /// Everything it can change.

@@ -1,4 +1,5 @@
 import CoreGraphics
+import Darwin
 import Edits
 import simd
 
@@ -24,17 +25,31 @@ final class Plane<Value>: @unchecked Sendable {
 
     init(_ width: Int, _ height: Int, _ value: Value) {
         (self.width, self.height) = (width, height)
-        at = .allocate(capacity: max(1, width * height))
+        at = malloc(max(1, width * height) * MemoryLayout<Value>.stride)!.assumingMemoryBound(to: Value.self)
         at.initialize(repeating: value, count: max(1, width * height))
     }
 
-    deinit { at.deallocate() }
+    /// All zeros. What's never touched takes no memory, however large the box is.
+    init(empty width: Int, _ height: Int) where Value: BitwiseCopyable {
+        (self.width, self.height) = (width, height)
+        at = calloc(max(1, width * height), MemoryLayout<Value>.stride)!.assumingMemoryBound(to: Value.self)
+    }
+
+    deinit { free(at) }
 }
 
 /// How much of each pixel a stroke restores, 0…1, over the part of the photo it touches.
 struct StrokeCoverage {
+    /// The side of the parts below.
+    static let tile = 128
+
     let box: PixelBox
     let plane: Plane<Float>
+    /// The parts of the box, laid out from its corner, that the stroke touches. Of a wire across the photo they're few, and only
+    /// there is anything read, worked out or kept.
+    let tiles: [PixelBox]
+    /// For each row of them, the columns of the box they take.
+    private let spans: [[Range<Int>]]
 
     static func box(_ stroke: RetouchStroke, in size: PixelSize) -> PixelBox {
         let points = stroke.points.map { SIMD2(Float($0.x), Float($0.y)) }, reach = Float(stroke.diameter / 2) + 1
@@ -46,8 +61,13 @@ struct StrokeCoverage {
     /// From the distance to the line. Dabs along it would show as beads.
     init(_ stroke: RetouchStroke, in size: PixelSize) {
         box = Self.box(stroke, in: size)
-        plane = Plane(max(0, box.width), max(0, box.height), 0)
-        guard !box.isEmpty else { return }
+        plane = Plane(empty: max(0, box.width), max(0, box.height))
+        guard !box.isEmpty else {
+            (tiles, spans) = ([], [])
+            return
+        }
+        let across = (box.width + Self.tile - 1) / Self.tile, down = (box.height + Self.tile - 1) / Self.tile
+        var touched = [Bool](repeating: false, count: across * down)
         let points = stroke.points.map { SIMD2(Float($0.x), Float($0.y)) }, radius = Float(stroke.diameter / 2)
         let soft = max(1, radius * (1 - Float(stroke.hardness / 100)))
         for index in 0..<max(1, points.count - 1) {
@@ -55,6 +75,16 @@ struct StrokeCoverage {
             let left = max(box.x0, Int(min(start.x, end.x) - radius - 1)), right = max(left, min(box.x1, Int(max(start.x, end.x) + radius + 2)))
             let top = max(box.y0, Int(min(start.y, end.y) - radius - 1)), bottom = max(top, min(box.y1, Int(max(start.y, end.y) + radius + 2)))
             for y in top..<bottom {
+                // Only as far as the brush reaches from the part of the line that's near this row.
+                var (low, high) = (start.x, end.x)
+                if abs(line.y) > 1e-3 {
+                    let t0 = (Float(y) - radius - 1 - start.y) / line.y, t1 = (Float(y) + radius + 2 - start.y) / line.y
+                    let from = min(1, max(0, min(t0, t1))), to = min(1, max(0, max(t0, t1)))
+                    (low, high) = (start.x + from * line.x, start.x + to * line.x)
+                }
+                let left = max(left, Int(min(low, high) - radius - 1)), right = min(right, Int(max(low, high) + radius + 2))
+                guard left < right else { continue }
+                for column in (left - box.x0) / Self.tile...(right - 1 - box.x0) / Self.tile { touched[(y - box.y0) / Self.tile * across + column] = true }
                 for x in left..<right {
                     let from = SIMD2(Float(x) + 0.5, Float(y) + 0.5) - start, t = min(1, max(0, simd_dot(from, line) / length))
                     let u = min(1, max(0, (radius + 0.5 - simd_length(from - t * line)) / soft)), place = (y - box.y0) * box.width + x - box.x0
@@ -62,7 +92,23 @@ struct StrokeCoverage {
                 }
             }
         }
+        let box = box
+        tiles = touched.indices.filter { touched[$0] }.map { index in
+            let x = box.x0 + index % across * Self.tile, y = box.y0 + index / across * Self.tile
+            return PixelBox(x0: x, y0: y, x1: min(box.x1, x + Self.tile), y1: min(box.y1, y + Self.tile))
+        }
+        spans = (0..<down).map { row in
+            var ranges: [Range<Int>] = []
+            for column in 0..<across where touched[row * across + column] {
+                let from = column * Self.tile, to = min(box.width, from + Self.tile)
+                if let last = ranges.last, last.upperBound == from { ranges[ranges.count - 1] = last.lowerBound..<to } else { ranges.append(from..<to) }
+            }
+            return ranges
+        }
     }
+
+    /// The columns to look at in a row, both counted from the box's corner.
+    func columns(_ row: Int) -> [Range<Int>] { spans[row / Self.tile] }
 
     subscript(x: Int, y: Int) -> Float {
         x >= box.x0 && y >= box.y0 && x < box.x1 && y < box.y1 ? plane.at[(y - box.y0) * box.width + x - box.x0] : 0
@@ -81,10 +127,13 @@ struct StrokeShape {
     let side: Int
     /// How far around a piece it's compared with other places, and how far away these may be.
     let ring, reach: Int
+    /// Across the thickest part.
+    let thickness: Int
 
     init(_ coverage: StrokeCoverage, side wanted: Int = 0) {
         box = coverage.box
-        let size = max(box.width, box.height), thickness = Self.thickness(coverage.plane)
+        thickness = Self.thickness(coverage)
+        let size = max(box.width, box.height)
         let isLong = wanted == Self.smallSide || (size > Self.usualSide && size > 4 * thickness)
         side = wanted == Self.smallSide ? wanted : isLong ? Self.usualSide : size
         ring = min(14, max(5, (isLong ? min(side, 4 * thickness) : size) / 6))
@@ -99,19 +148,34 @@ struct StrokeShape {
         return PixelBox(x0: x, y0: y, x1: min(box.x1, x + side), y1: min(box.y1, y + side))
     }
 
-    /// Across the thickest part, by a coarse distance to the edge.
-    private static func thickness(_ coverage: Plane<Float>) -> Int {
-        let w = coverage.width, h = coverage.height
-        var distance = [Int32](repeating: 0, count: coverage.count), most: Int32 = 0
-        distance.withUnsafeMutableBufferPointer { d in
-            for y in 0..<h {
-                for x in 0..<w where coverage.at[y * w + x] > 0 {
+    /// Whether sources can lie within these pieces of a stroke with this box. Told without working out what it covers.
+    static func fits(_ sources: RetouchSources, _ box: PixelBox, in size: PixelSize) -> Bool {
+        let side = sources.side == 0 ? max(1, box.width, box.height) : sources.side, columns = (box.width + side - 1) / side, cells = columns * ((box.height + side - 1) / side)
+        return sources.pieces.allSatisfy { piece in
+            guard piece.index < cells else { return false }
+            let x = box.x0 + piece.index % columns * side, y = box.y0 + piece.index / columns * side
+            return !PixelBox(x0: x, y0: y, x1: min(box.x1, x + side), y1: min(box.y1, y + side)).moved(piece.dx, piece.dy).clipped(size.width, size.height).isEmpty
+        }
+    }
+
+    /// Whether a piece in the middle can find anything that isn't under the stroke itself, at best from corner to corner.
+    var isWithinReach: Bool { cells == 1 || Double(thickness) < 2.8 * Double(reach) - 1.4 * Double(side) }
+
+    /// By a coarse distance to the edge.
+    private static func thickness(_ coverage: StrokeCoverage) -> Int {
+        let w = coverage.plane.width, h = coverage.plane.height, covered = coverage.plane.at, distance = Plane<Int16>(empty: w, h), d = distance.at
+        var most: Int16 = 0
+        for y in 0..<h {
+            for columns in coverage.columns(y) {
+                for x in columns where covered[y * w + x] > 0 {
                     let p = y * w + x
                     d[p] = min(x > 0 ? d[p - 1] : 0, y > 0 ? d[p - w] : 0, x > 0 && y > 0 ? d[p - w - 1] + 1 : 0) + 3
                 }
             }
-            for y in stride(from: h - 1, through: 0, by: -1) {
-                for x in stride(from: w - 1, through: 0, by: -1) {
+        }
+        for y in stride(from: h - 1, through: 0, by: -1) {
+            for columns in coverage.columns(y).reversed() {
+                for x in columns.reversed() {
                     let p = y * w + x
                     guard d[p] > 0 else { continue }
                     d[p] = min(d[p], x + 1 < w ? d[p + 1] + 3 : 3, y + 1 < h ? d[p + w] + 3 : 3)

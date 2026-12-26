@@ -13,10 +13,13 @@ struct HealedPatch: Sendable {
     }
 
     let box: PixelBox
-    /// Alpha multiplied in, as in the photo.
-    let color: [SIMD4<Float16>]
-    let gain: Part<Float16>?
-    let colorGain: Part<SIMD4<Float16>>?
+    /// Alpha multiplied in, as in the photo. Only the parts of the box that the stroke touches.
+    let color: [Part<SIMD4<Float16>>]
+    /// In the maps' own pixels. Neighbors may share a few, which are the same in both.
+    let gain: [Part<Float16>]
+    let colorGain: [Part<SIMD4<Float16>>]
+
+    var bytes: Int { color.reduce(0) { $0 + $1.pixels.count * 8 } + gain.reduce(0) { $0 + $1.pixels.count * 2 } + colorGain.reduce(0) { $0 + $1.pixels.count * 8 } }
 }
 
 /// Restores a painted place by copying the best place around it, and fitting the copy's tone to the edge.
@@ -63,32 +66,33 @@ enum Healing {
     /// Whether sources have to be looked for: there are none yet, or they're of another photo.
     static func hasToSearch(_ stroke: RetouchStroke, in size: PixelSize) -> Bool {
         guard let sources = stroke.sources else { return true }
-        let shape = StrokeShape(StrokeCoverage(stroke, in: size), side: sources.side)
-        return !sources.pieces.allSatisfy { $0.index < shape.cells && !shape.cell($0.index).moved($0.dx, $0.dy).clipped(size.width, size.height).isEmpty }
+        return !StrokeShape.fits(sources, StrokeCoverage.box(stroke, in: size), in: size)
     }
 
     /// `below` are earlier strokes with their patches, in order. They're met, but never copied from. Those that meet `reads` are
     /// enough for a stroke with known sources; a search looks much further and needs them all. Nil when there's nothing to copy.
-    static func heal(_ stroke: RetouchStroke, in photo: SourceImage, below: [(stroke: RetouchStroke, patch: HealedPatch)]) -> (patch: HealedPatch, sources: RetouchSources)? {
+    /// Between two pieces it looks whether its task was cancelled.
+    static func heal(_ stroke: RetouchStroke, in photo: SourceImage, below: [(stroke: RetouchStroke, patch: HealedPatch)]) throws -> (patch: HealedPatch, sources: RetouchSources)? {
         let coverage = StrokeCoverage(stroke, in: photo.size)
         guard !coverage.box.isEmpty else { return nil }
         if let sources = stroke.sources, !hasToSearch(stroke, in: photo.size) {
             guard !sources.pieces.isEmpty else { return nil }
             let work = Work(photo, coverage, StrokeShape(coverage, side: sources.side), below)
-            for piece in sources.pieces { work.copy(piece) }
-            return (work.patch(sources), sources)
+            for piece in sources.pieces {
+                try Task.checkCancellation()
+                work.copy(piece)
+            }
+            return (try work.patch(sources), sources)
         }
-        let shape = StrokeShape(coverage), work = Work(photo, coverage, shape, below)
-        let found = work.search(below.map(\.stroke))
-        if !found.isEmpty {
+        // Too large to be copied from one place, smaller pieces may find one.
+        for shape in [StrokeShape(coverage), StrokeShape(coverage, side: StrokeShape.smallSide)] where shape.isWithinReach {
+            let work = Work(photo, coverage, shape, below), found = try work.search(below.map(\.stroke))
+            // Most of it restored and the rest not would be worse than nothing.
+            guard !found.isEmpty, work.leftOver < 0.1 else { continue }
             let sources = RetouchSources(side: shape.cells > 1 ? shape.side : 0, pieces: found)
-            return (work.patch(sources), sources)
+            return (try work.patch(sources), sources)
         }
-        // Too large to be copied from one place: smaller pieces may find one.
-        let small = Work(photo, coverage, StrokeShape(coverage, side: StrokeShape.smallSide), below), pieces = small.search(below.map(\.stroke))
-        guard !pieces.isEmpty else { return nil }
-        let sources = RetouchSources(side: StrokeShape.smallSide, pieces: pieces)
-        return (small.patch(sources), sources)
+        return nil
     }
 
     /// A stroke while it's being healed.
@@ -100,53 +104,75 @@ enum Healing {
         /// The stroke's box with the ring around it.
         let area: PixelBox
         /// The photo there, alpha divided out, with the pieces healed so far; and what each pixel is.
+        /// Filled in where the stroke is, and around that.
         let canvas: Plane<SIMD4<Float16>>
         let role: Plane<UInt8>
-        /// As the strokes below left it, and as it was decoded, alpha multiplied in.
-        private let before, decoded: Plane<SIMD4<Float16>>
 
         init(_ photo: SourceImage, _ coverage: StrokeCoverage, _ shape: StrokeShape, _ below: [(stroke: RetouchStroke, patch: HealedPatch)]) {
             (self.photo, self.coverage, self.shape, self.below) = (photo, coverage, shape, below.map(\.patch))
             area = coverage.box.grown(shape.ring).clipped(photo.size.width, photo.size.height)
-            canvas = Plane(area.width, area.height, .zero)
-            before = Plane(area.width, area.height, .zero)
-            role = Plane(area.width, area.height, Role.open)
-            decoded = Plane(area.width, area.height, .zero)
-            Healing.read(photo.color, area, level: 0, into: decoded.at)
-            before.at.update(from: decoded.at, count: decoded.count)
-            for patch in self.below { Healing.lay(patch.color, patch.box, over: before, area) }
-            for p in 0..<canvas.count {
-                var color = SIMD4<Float>(before.at[p])
-                let alpha = color.w
-                if alpha < 0.999 { role.at[p] = Role.barred }
-                if alpha < 0.999, alpha > 0.001 {
-                    color /= alpha
-                    color.w = alpha
+            canvas = Plane(empty: area.width, area.height)
+            // Zero is `Role.open`.
+            role = Plane(empty: area.width, area.height)
+            for tile in coverage.tiles {
+                let box = tile.grown(shape.ring).within(area), before = underneath(box)
+                for y in 0..<box.height {
+                    for x in 0..<box.width {
+                        var color = SIMD4<Float>(before[y * box.width + x])
+                        let alpha = color.w, p = place(x + box.x0, y + box.y0)
+                        if alpha < 0.999 { role.at[p] = Role.barred }
+                        if alpha < 0.999, alpha > 0.001 {
+                            color /= alpha
+                            color.w = alpha
+                        }
+                        canvas.at[p] = SIMD4<Float16>(color)
+                    }
                 }
-                canvas.at[p] = SIMD4<Float16>(color)
             }
-            let box = coverage.box
-            for y in 0..<box.height { for x in 0..<box.width where coverage.plane.at[y * box.width + x] > 0 { role.at[place(x + box.x0, y + box.y0)] = Role.hole } }
+            for tile in coverage.tiles { for y in tile.y0..<tile.y1 { for x in tile.x0..<tile.x1 where coverage[x, y] > 0 { role.at[place(x, y)] = Role.hole } } }
+        }
+
+        /// As the strokes below left it, alpha multiplied in.
+        private func underneath(_ box: PixelBox) -> [SIMD4<Float16>] {
+            var pixels = Healing.read(photo.color, box)
+            for patch in below where patch.box.meets(box) { for part in patch.color { Healing.lay(part, over: &pixels, box) } }
+            return pixels
+        }
+
+        /// The share of the stroke that nothing was found for.
+        var leftOver: Double {
+            var all = 0, left = 0
+            for tile in coverage.tiles {
+                for y in tile.y0..<tile.y1 {
+                    for x in tile.x0..<tile.x1 where coverage[x, y] > 0 {
+                        all += 1
+                        if role.at[place(x, y)] == Role.hole { left += 1 }
+                    }
+                }
+            }
+            return Double(left) / Double(max(1, all))
         }
 
         @inline(__always) func place(_ x: Int, _ y: Int) -> Int { (y - area.y0) * area.width + x - area.x0 }
 
         /// Mixed with what was there by how much the brush covers. Alpha stays as it is.
-        func patch(_ sources: RetouchSources) -> HealedPatch {
-            let box = coverage.box
-            var color = [SIMD4<Float16>]()
-            color.reserveCapacity(box.width * box.height)
-            for y in box.y0..<box.y1 {
-                for x in box.x0..<box.x1 {
-                    let p = place(x, y), covered = coverage[x, y]
-                    guard covered > 0, role.at[p] == Role.healed else { color.append(before.at[p]); continue }
-                    let was = SIMD4<Float>(before.at[p])
-                    var now = SIMD4<Float>(canvas.at[p]) * was.w
-                    now.w = was.w
-                    color.append(SIMD4<Float16>(was + (now - was) * covered))
+        func patch(_ sources: RetouchSources) throws -> HealedPatch {
+            let color = coverage.tiles.map { tile in
+                var pixels = underneath(tile), index = 0
+                for y in tile.y0..<tile.y1 {
+                    for x in tile.x0..<tile.x1 {
+                        defer { index += 1 }
+                        let p = place(x, y), covered = coverage[x, y]
+                        guard covered > 0, role.at[p] == Role.healed else { continue }
+                        let was = SIMD4<Float>(pixels[index])
+                        var now = SIMD4<Float>(canvas.at[p]) * was.w
+                        now.w = was.w
+                        pixels[index] = SIMD4<Float16>(was + (now - was) * covered)
+                    }
                 }
+                return HealedPatch.Part(box: tile, pixels: pixels)
             }
-            return HealedPatch(box: box, color: color, gain: photo.gain.flatMap { gain($0, sources) }, colorGain: photo.colorGain.flatMap { colorGain($0, sources) })
+            return HealedPatch(box: coverage.box, color: color, gain: try photo.gain.map { try gain($0, sources) } ?? [], colorGain: try photo.colorGain.map { try colorGain($0, sources) } ?? [])
         }
 
         // MARK: Copying
@@ -194,10 +220,11 @@ enum Healing {
         /// What's left of the painted-over thing beside the hole mustn't color it. What that was is told by the photo as it was
         /// decoded: a stroke before this one may have restored a part of it.
         private func discount(_ level: Membrane.Level, _ distance: Plane<Int32>, _ box: PixelBox) {
-            func tone(_ p: Int, _ of: Plane<SIMD4<Float16>>) -> SIMD4<Float> { HealTone.encode(SIMD4<Float>(of.at[place(p % box.width + box.x0, p / box.width + box.y0)])) }
+            func tone(_ p: Int) -> SIMD4<Float> { HealTone.encode(SIMD4<Float>(canvas.at[place(p % box.width + box.x0, p / box.width + box.y0)])) }
+            let decoded = Healing.read(photo.color, box)
             var around = SIMD4<Float>.zero, outside: Float = 0
             for p in 0..<distance.count where distance.at[p] != 0 && level.role[p] == Membrane.known {
-                around += tone(p, canvas)
+                around += tone(p)
                 outside += 1
             }
             guard outside > 0 else { return }
@@ -205,7 +232,7 @@ enum Healing {
             // By the pixels that stand out: a brush much larger than the thing covers more of what's around it.
             var content = SIMD4<Float>.zero, inside: Float = 0
             for p in 0..<distance.count where distance.at[p] == 0 {
-                let value = tone(p, decoded), share = Membrane.square(value - around)
+                let value = HealTone.encode(SIMD4<Float>(decoded[p])), share = Membrane.square(value - around)
                 content += value * share
                 inside += share
             }
@@ -213,7 +240,7 @@ enum Healing {
             content /= inside
             // Not a little of it either: where there's nothing else, that adds up from size to size.
             let near = 0.25 * Membrane.square(content - around)
-            for p in 0..<distance.count where level.role[p] == Membrane.known && Membrane.square(tone(p, canvas) - content) < near { level.trust[p] = 0 }
+            for p in 0..<distance.count where level.role[p] == Membrane.known && Membrane.square(tone(p) - content) < near { level.trust[p] = 0 }
         }
 
         /// To a piece's own unhealed pixels: 3 for a step to the side, 4 for one to a corner.
@@ -228,87 +255,103 @@ enum Healing {
 
         // MARK: Gain maps
 
-        private func gain(_ map: MTLTexture, _ sources: RetouchSources) -> HealedPatch.Part<Float16>? {
-            healedMap(map, sources, { box in
+        private func gain(_ map: MTLTexture, _ sources: RetouchSources) throws -> [HealedPatch.Part<Float16>] {
+            try healedMap(map, sources, { box in
                 var values = [Float16](repeating: 0, count: box.width * box.height)
                 map.getBytes(&values, bytesPerRow: box.width * 2, from: MTLRegionMake2D(box.x0, box.y0, box.width, box.height), mipmapLevel: 0)
                 return values.map { SIMD4<Float>(Float($0), 0, 0, 0) }
             }, \.gain, { SIMD4<Float>(Float($0), 0, 0, 0) }, { Float16($0.x) })
         }
 
-        private func colorGain(_ map: MTLTexture, _ sources: RetouchSources) -> HealedPatch.Part<SIMD4<Float16>>? {
-            healedMap(map, sources, { Healing.read(map, $0).map { SIMD4<Float>($0) } }, \.colorGain, { SIMD4<Float>($0) }, { SIMD4<Float16>($0) })
+        private func colorGain(_ map: MTLTexture, _ sources: RetouchSources) throws -> [HealedPatch.Part<SIMD4<Float16>>] {
+            try healedMap(map, sources, { Healing.read(map, $0).map { SIMD4<Float>($0) } }, \.colorGain, { SIMD4<Float>($0) }, { SIMD4<Float16>($0) })
         }
 
         /// Copied from the same places as the color. What's around a map's pixel is in it as well, so the hole is a pixel wider.
-        private func healedMap<Pixel>(_ map: MTLTexture, _ sources: RetouchSources, _ read: (PixelBox) -> [SIMD4<Float>], _ part: KeyPath<HealedPatch, HealedPatch.Part<Pixel>?>,
-                                      _ open: (Pixel) -> SIMD4<Float>, _ close: (SIMD4<Float>) -> Pixel) -> HealedPatch.Part<Pixel>? {
+        private func healedMap<Pixel>(_ map: MTLTexture, _ sources: RetouchSources, _ read: (PixelBox) -> [SIMD4<Float>], _ part: KeyPath<HealedPatch, [HealedPatch.Part<Pixel>]>,
+                                      _ open: (Pixel) -> SIMD4<Float>, _ close: (SIMD4<Float>) -> Pixel) throws -> [HealedPatch.Part<Pixel>] {
             let ring = 3, across = Float(photo.size.width) / Float(map.width), down = Float(photo.size.height) / Float(map.height), hole = coverage.box
             func inMap(_ box: PixelBox, _ more: Int) -> PixelBox {
                 PixelBox(x0: Int(Float(box.x0) / across) - more, y0: Int(Float(box.y0) / down) - more, x1: Int(Float(box.x1) / across) + more + 1, y1: Int(Float(box.y1) / down) + more + 1).clipped(map.width, map.height)
             }
-            let box = inMap(hole, 2), around = box.grown(ring).clipped(map.width, map.height), w = around.width, h = around.height
-            guard !box.isEmpty else { return nil }
-            var values = read(around), state = [UInt8](repeating: Membrane.known, count: w * h)
-            for patch in below {
-                guard let part = patch[keyPath: part] else { continue }
-                let shared = part.box.within(around)
-                for y in shared.y0..<max(shared.y0, shared.y1) { for x in shared.x0..<max(shared.x0, shared.x1) { values[(y - around.y0) * w + x - around.x0] = open(part.pixels[(y - part.box.y0) * part.box.width + x - part.box.x0]) } }
+            let tiles = coverage.tiles.map { inMap($0, 2) }.filter { !$0.isEmpty }, around = inMap(hole, 2).grown(ring).clipped(map.width, map.height), w = around.width, h = around.height
+            guard !tiles.isEmpty else { return [] }
+            // Zero is `Membrane.outside`: what isn't looked at, and later the hole. In `piece` it's none, and one is the first.
+            let values = Plane<SIMD4<Float>>(empty: w, h), state = Plane<UInt8>(empty: w, h), piece = Plane<Int32>(empty: w, h)
+            func place(_ x: Int, _ y: Int) -> Int { (y - around.y0) * w + x - around.x0 }
+            for tile in tiles {
+                let box = tile.grown(ring).within(around)
+                var pixels = read(box)
+                for patch in below {
+                    for part in patch[keyPath: part] {
+                        let shared = part.box.within(box)
+                        guard !shared.isEmpty else { continue }
+                        for y in shared.y0..<shared.y1 { for x in shared.x0..<shared.x1 { pixels[(y - box.y0) * box.width + x - box.x0] = open(part.pixels[(y - part.box.y0) * part.box.width + x - part.box.x0]) } }
+                    }
+                }
+                for y in box.y0..<box.y1 { for x in box.x0..<box.x1 { (values.at[place(x, y)], state.at[place(x, y)]) = (pixels[(y - box.y0) * box.width + x - box.x0], Membrane.known) } }
             }
             // The piece each of the hole's pixels belongs to.
-            var piece = [Int](repeating: -1, count: w * h)
-            for y in 0..<h {
-                for x in 0..<w {
-                    let left = Int(Float(x + around.x0 - 1) * across), right = Int(Float(x + around.x0 + 2) * across), top = Int(Float(y + around.y0 - 1) * down), bottom = Int(Float(y + around.y0 + 2) * down)
-                    guard (max(top, hole.y0)..<max(top, hole.y0, min(bottom, hole.y1))).contains(where: { row in (max(left, hole.x0)..<max(left, hole.x0, min(right, hole.x1))).contains { coverage[$0, row] > 0 } }) else { continue }
-                    let px = min(hole.x1 - 1, max(hole.x0, Int((Float(x + around.x0) + 0.5) * across))), py = min(hole.y1 - 1, max(hole.y0, Int((Float(y + around.y0) + 0.5) * down)))
-                    piece[y * w + x] = shape.cells > 1 ? (py - hole.y0) / shape.side * shape.columns + (px - hole.x0) / shape.side : 0
-                    state[y * w + x] = Membrane.outside
+            for tile in tiles {
+                for y in tile.y0..<tile.y1 {
+                    for x in tile.x0..<tile.x1 where piece.at[place(x, y)] == 0 {
+                        let left = Int(Float(x - 1) * across), right = Int(Float(x + 2) * across), top = Int(Float(y - 1) * down), bottom = Int(Float(y + 2) * down)
+                        guard (max(top, hole.y0)..<max(top, hole.y0, min(bottom, hole.y1))).contains(where: { row in (max(left, hole.x0)..<max(left, hole.x0, min(right, hole.x1))).contains { coverage[$0, row] > 0 } }) else { continue }
+                        let px = min(hole.x1 - 1, max(hole.x0, Int((Float(x) + 0.5) * across))), py = min(hole.y1 - 1, max(hole.y0, Int((Float(y) + 0.5) * down)))
+                        piece.at[place(x, y)] = Int32(shape.cells > 1 ? (py - hole.y0) / shape.side * shape.columns + (px - hole.x0) / shape.side : 0) + 1
+                        state.at[place(x, y)] = Membrane.outside
+                    }
                 }
             }
             for source in sources.pieces {
-                let dx = Float(source.dx) / across, dy = Float(source.dy) / down, levels = Membrane.levels(w, h), first = levels[0]
+                try Task.checkCancellation()
+                let window = inMap(shape.cell(source.index), 2).grown(ring).within(around), columns = window.width, rows = window.height
+                guard !window.isEmpty else { continue }
+                let dx = Float(source.dx) / across, dy = Float(source.dy) / down, levels = Membrane.levels(columns, rows), first = levels[0]
                 // Bilinear, as the source needn't fall on the map's pixels.
-                let needed = around.moved(Int(dx.rounded(.down)), Int(dy.rounded(.down))).grown(1).clipped(map.width, map.height)
+                let needed = window.moved(Int(dx.rounded(.down)), Int(dy.rounded(.down))).grown(1).clipped(map.width, map.height)
                 guard !needed.isEmpty else { continue }
                 let there = read(needed)
                 func sample(_ x: Int, _ y: Int) -> SIMD4<Float> {
-                    let fx = min(Float(needed.width) - 1, max(0, Float(x + around.x0 - needed.x0) + dx)), fy = min(Float(needed.height) - 1, max(0, Float(y + around.y0 - needed.y0) + dy))
+                    let fx = min(Float(needed.width) - 1, max(0, Float(x - needed.x0) + dx)), fy = min(Float(needed.height) - 1, max(0, Float(y - needed.y0) + dy))
                     let i = min(needed.width - 1, Int(fx)), j = min(needed.height - 1, Int(fy)), i1 = min(needed.width - 1, i + 1), j1 = min(needed.height - 1, j + 1), u = fx - Float(i), v = fy - Float(j)
                     let upper = there[j * needed.width + i] * (1 - u) + there[j * needed.width + i1] * u, lower = there[j1 * needed.width + i] * (1 - u) + there[j1 * needed.width + i1] * u
                     return upper * (1 - v) + lower * v
                 }
-                var copied = [SIMD4<Float>](repeating: .zero, count: w * h), low = SIMD4<Float>(repeating: .infinity)
-                for y in 0..<h {
-                    for x in 0..<w {
-                        let p = y * w + x
-                        copied[p] = sample(x, y)
-                        if piece[p] == source.index, state[p] == Membrane.outside {
+                var copied = [SIMD4<Float>](repeating: .zero, count: columns * rows), low = SIMD4<Float>(repeating: .infinity)
+                for y in 0..<rows {
+                    for x in 0..<columns {
+                        let p = y * columns + x, q = place(x + window.x0, y + window.y0)
+                        copied[p] = sample(x + window.x0, y + window.y0)
+                        if piece.at[q] == Int32(source.index) + 1, state.at[q] == Membrane.outside {
                             first.role[p] = Membrane.filled
-                        } else if state[p] == Membrane.known {
-                            (first.role[p], first.trust[p], first.value[p]) = (Membrane.known, 1, values[p] - copied[p])
-                            low = simd_min(low, simd_min(values[p], copied[p]))
+                        } else if state.at[q] == Membrane.known {
+                            (first.role[p], first.trust[p], first.value[p]) = (Membrane.known, 1, values.at[q] - copied[p])
+                            low = simd_min(low, simd_min(values.at[q], copied[p]))
                         }
                     }
                 }
                 Membrane.spread(levels)
-                for p in 0..<w * h where first.role[p] == Membrane.filled {
-                    values[p] = simd_max(low, copied[p] + first.value[p])
-                    state[p] = Membrane.known
+                for p in 0..<columns * rows where first.role[p] == Membrane.filled {
+                    let q = place(p % columns + window.x0, p / columns + window.y0)
+                    values.at[q] = simd_max(low, copied[p] + first.value[p])
+                    state.at[q] = Membrane.known
                 }
             }
-            var pixels: [Pixel] = []
-            pixels.reserveCapacity(box.width * box.height)
-            for y in box.y0..<box.y1 { for x in box.x0..<box.x1 { pixels.append(close(values[(y - around.y0) * w + x - around.x0])) } }
-            return .init(box: box, pixels: pixels)
+            return tiles.map { tile in
+                var pixels: [Pixel] = []
+                pixels.reserveCapacity(tile.width * tile.height)
+                for y in tile.y0..<tile.y1 { for x in tile.x0..<tile.x1 { pixels.append(close(values.at[place(x, y)])) } }
+                return .init(box: tile, pixels: pixels)
+            }
         }
     }
 
     /// Where two boxes meet.
-    static func lay(_ pixels: [SIMD4<Float16>], _ box: PixelBox, over plane: Plane<SIMD4<Float16>>, _ area: PixelBox) {
-        let shared = box.within(area)
+    static func lay(_ part: HealedPatch.Part<SIMD4<Float16>>, over pixels: inout [SIMD4<Float16>], _ box: PixelBox) {
+        let shared = part.box.within(box)
         guard !shared.isEmpty else { return }
-        for y in shared.y0..<shared.y1 { for x in shared.x0..<shared.x1 { plane.at[(y - area.y0) * area.width + x - area.x0] = pixels[(y - box.y0) * box.width + x - box.x0] } }
+        for y in shared.y0..<shared.y1 { for x in shared.x0..<shared.x1 { pixels[(y - box.y0) * box.width + x - box.x0] = part.pixels[(y - part.box.y0) * part.box.width + x - part.box.x0] } }
     }
 }
 

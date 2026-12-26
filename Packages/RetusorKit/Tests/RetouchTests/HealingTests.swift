@@ -7,6 +7,16 @@ import TestSupport
 @testable import Retouch
 
 /// A picture in memory that strokes are healed on one after the other, as `Retoucher` does it.
+extension HealedPatch {
+    func put(into pixels: inout [SIMD4<Float16>], width: Int) {
+        for part in color { for y in 0..<part.box.height { for x in 0..<part.box.width { pixels[(y + part.box.y0) * width + x + part.box.x0] = part.pixels[y * part.box.width + x] } } }
+    }
+    /// One pixel of the photo's, where the patch has it.
+    subscript(x: Int, y: Int) -> SIMD4<Float16>? {
+        color.first { x >= $0.box.x0 && y >= $0.box.y0 && x < $0.box.x1 && y < $0.box.y1 }.map { $0.pixels[(y - $0.box.y0) * $0.box.width + x - $0.box.x0] }
+    }
+}
+
 struct Scene {
     let photo: SourceImage
     var done: [(stroke: RetouchStroke, patch: HealedPatch)] = []
@@ -18,7 +28,7 @@ struct Scene {
     }
 
     @discardableResult mutating func heal(_ stroke: RetouchStroke) -> RetouchSources? {
-        guard let (patch, sources) = Healing.heal(stroke, in: photo, below: done) else { return nil }
+        guard let (patch, sources) = try! Healing.heal(stroke, in: photo, below: done) else { return nil }
         done.append((stroke, patch))
         return sources
     }
@@ -27,7 +37,7 @@ struct Scene {
     var pixels: [SIMD4<Float>] { raw.map { let c = SIMD4<Float>($0); return c.w > 0 ? SIMD4(c.x / c.w, c.y / c.w, c.z / c.w, c.w) : c } }
     var raw: [SIMD4<Float16>] {
         var all = Healing.read(photo.color, PixelBox(x0: 0, y0: 0, x1: width, y1: height))
-        for (_, patch) in done { for y in 0..<patch.box.height { for x in 0..<patch.box.width { all[(y + patch.box.y0) * width + x + patch.box.x0] = patch.color[y * patch.box.width + x] } } }
+        for (_, patch) in done { patch.put(into: &all, width: width) }
         return all
     }
 }
@@ -104,7 +114,7 @@ struct Noise {
         var third = texture()
         for stroke in found {
             let reads = Healing.reads(stroke, in: third.photo.size), near = third.done.filter { $0.patch.box.meets(reads) }
-            let (patch, sources) = Healing.heal(stroke, in: third.photo, below: near)!
+            let (patch, sources) = try! Healing.heal(stroke, in: third.photo, below: near)!
             #expect(sources == stroke.sources)
             third.done.append((stroke, patch))
         }
@@ -238,14 +248,14 @@ struct Noise {
         #expect(pieces([CGPoint(x: 900, y: 900), CGPoint(x: 1054, y: 900)], 94) == 1)
     }
 
-    @Test func nothingToCopyFrom() {
+    @Test func nothingToCopyFrom() throws {
         var scene = spotted([(350, 250, 215)])
-        #expect(Healing.heal(dot(1, 350, 250, 2000), in: scene.photo, below: []) == nil)
+        #expect(try Healing.heal(dot(1, 350, 250, 2000), in: scene.photo, below: []) == nil)
         #expect(scene.heal(dot(2, 350, 250, 440))?.side == 64)
         // It was looked for before, and there was nothing.
         var known = dot(3, 100, 100, 40)
         known.sources = RetouchSources(side: 0, pieces: [])
-        #expect(Healing.heal(known, in: scene.photo, below: []) == nil)
+        #expect(try Healing.heal(known, in: scene.photo, below: []) == nil)
     }
 
     @Test func sourcesOutsideThePhotoAreLookedForAgain() {
@@ -276,29 +286,29 @@ struct Noise {
             return SIMD4(value, value, value, 1)
         }
         for diameter in [44.0, 52] {
-            let stroke = RetouchStroke(id: 1, points: [CGPoint(x: 205, y: 230), CGPoint(x: 395, y: 230)], diameter: diameter, hardness: 100), (patch, _) = try #require(Healing.heal(stroke, in: photo, below: []))
+            let stroke = RetouchStroke(id: 1, points: [CGPoint(x: 205, y: 230), CGPoint(x: 395, y: 230)], diameter: diameter, hardness: 100), (patch, _) = try #require(try Healing.heal(stroke, in: photo, below: []))
             var sum: Float = 0, steps: Float = 0, count: Float = 0
             for y in 212..<248 { for x in 205..<395 {
-                let p = (y - patch.box.y0) * patch.box.width + x - patch.box.x0, value = Float(patch.color[p].x)
+                let value = Float(try #require(patch[x, y]).x)
                 sum += value
-                steps += abs(Float(patch.color[p + 1].x) - value)
+                steps += abs(Float(try #require(patch[x + 1, y]).x) - value)
                 count += 1
             } }
             #expect(abs(sum / count - 0.22) < 0.05 && steps / count > 0.01, "\(diameter): \(sum / count), \(steps / count)")
         }
     }
 
-    @Test func theGainMapIsHealedToo() {
+    @Test func theGainMapIsHealedToo() throws {
         // Half the photo's size on each side, brighter over the horizon.
         let photo = TestImages.source(PixelSize(width: 700, height: 500), headroom: 8, gain: { x, y in hypot(Double(x - 350), Double(y - 296)) < 26 ? 3 : y < 300 ? 1 : 0.2 }) { x, y in
             hypot(Double(x) + 0.5 - 350, Double(y) + 0.5 - 296) < 24 ? SIMD4(1, 1, 1, 1) : SIMD4(Self.known(y), 1)
         }
-        let (patch, _) = Healing.heal(dot(1, 350, 296, 60), in: photo, below: [])!
-        let gain = patch.gain!
+        let (patch, _) = try Healing.heal(dot(1, 350, 296, 60), in: photo, below: [])!
+        let gain = patch.gain[0]
         for y in gain.box.y0..<gain.box.y1 { for x in gain.box.x0..<gain.box.x1 where abs(y - 300) > 2 {
             #expect(abs(Float(gain.pixels[(y - gain.box.y0) * gain.box.width + x - gain.box.x0]) - (y < 300 ? 1 : 0.2)) < 0.1, "\(x) \(y)")
         } }
-        #expect(patch.colorGain == nil)
+        #expect(patch.gain.count == 1 && patch.colorGain.isEmpty)
     }
 }
 
@@ -311,5 +321,45 @@ struct Noise {
         // White is about six stops up, and light goes on above it.
         #expect(abs(HealTone.encode(SIMD4(repeating: 1)).x - 6.02) < 0.01 && HealTone.encode(SIMD4(repeating: 8)).x > 9)
     }
-}
 
+    // MARK: Long strokes
+
+    /// A wire across a photo costs what lies under it, not what lies between its ends.
+    @Test(.timeLimit(.minutes(1))) func aLongSlantedStrokeIsQuick() throws {
+        let size = PixelSize(width: 4032, height: 3024), half = PixelSize(width: 2016, height: 1512)
+        var pixels = [Float16](repeating: 1, count: size.width * size.height * 4)
+        for y in 0..<size.height { for x in 0..<size.width where abs(Double(x) * 0.7 + 60 - Double(y)) < 8 { for c in 0..<3 { pixels[(y * size.width + x) * 4 + c] = 0.05 } } }
+        let photo = try SourceImage(device: TestGPU.device, size: size, pixels: pixels, gain: [Float16](repeating: 0.5, count: half.width * half.height), gainSize: half, headroom: 4, encoding: .display)
+        let wire = RetouchStroke(id: 1, points: [CGPoint(x: 100, y: 130), CGPoint(x: 3900, y: 2790)], diameter: 30, hardness: 75), clock = ContinuousClock()
+        var found: (patch: HealedPatch, sources: RetouchSources)?
+        let looking = try clock.measure { found = try Healing.heal(wire, in: photo, below: []) }
+        let (patch, sources) = try #require(found)
+        #expect(sources.pieces.count > 40 && looking < .seconds(2), "\(looking)")
+        var known = wire
+        known.sources = sources
+        let repeating = try clock.measure { _ = try Healing.heal(known, in: photo, below: []) }
+        #expect(repeating < .milliseconds(600), "\(repeating)")
+        // Twelve million pixels lie between its ends.
+        #expect(patch.color.reduce(0) { $0 + $1.pixels.count } < 3_000_000 && patch.gain.reduce(0) { $0 + $1.pixels.count } < 1_500_000)
+        for step in 1..<20 {
+            let x = 100 + 190 * step, y = Int(Double(x) * 0.7 + 60)
+            #expect(try #require(patch[x, y]).x > 0.95, "\(x), \(y)")
+        }
+    }
+
+    /// Nothing within reach of its middle: it says so at once, and doesn't restore only its rim.
+    @Test(.timeLimit(.minutes(1))) func aScribbleOverMostOfThePhotoIsRefused() throws {
+        let photo = TestImages.source(PixelSize(width: 3000, height: 2400), encoding: .sceneNeutral) { x, y in SIMD4(Float(x % 7) * 0.01 + 0.3, 0.3, 0.3, 1) }
+        let scribble = RetouchStroke(id: 1, points: (0..<30).map { CGPoint(x: 700 + 1600 * abs(sin(Double($0) * 0.31)), y: 600 + 40 * Double($0)) }, diameter: 1000, hardness: 75)
+        let start = ContinuousClock.now
+        #expect(try Healing.heal(scribble, in: photo, below: []) == nil)
+        #expect(ContinuousClock.now - start < .seconds(2))
+    }
+
+    @Test func aStrokeCanBeStopped() async throws {
+        let photo = TestImages.source(PixelSize(width: 2400, height: 1800), encoding: .sceneNeutral) { x, y in SIMD4(Float((x * 7 + y * 3) % 11) * 0.02 + 0.3, 0.3, 0.3, 1) }
+        let work = Task.detached { try Healing.heal(RetouchStroke(id: 1, points: [CGPoint(x: 100, y: 100), CGPoint(x: 2300, y: 1700)], diameter: 30, hardness: 75), in: photo, below: []) }
+        work.cancel()
+        await #expect(throws: CancellationError.self) { _ = try await work.value }
+    }
+}

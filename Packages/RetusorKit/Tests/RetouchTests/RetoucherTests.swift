@@ -101,15 +101,42 @@ private func whole(_ image: SourceImage) -> [SIMD4<Float16>] { Healing.read(imag
         #expect(try await retoucher.retouched(photo, strokes).strokes.count == 5)
     }
 
+    /// A photo that's being opened can't wait for a stroke that takes long. What was begun goes on, for whoever asks next.
+    @Test func aSlowStrokeIsNotWaitedFor() async throws {
+        await retoucher.hold { stroke in if stroke.id == 2 { try await Task.sleep(for: .milliseconds(1200)) } }
+        let photo = photo(), strokes = [stroke(1, 100, 80), stroke(2, 300, 200)]
+        _ = try await retoucher.retouched(photo, [strokes[0]])
+        let start = ContinuousClock.now, some = try await retoucher.retouched(photo, strokes, within: .milliseconds(100), waitsForOne: false)
+        #expect(ContinuousClock.now - start < .milliseconds(1000) && some.strokes == [strokes[0]] && some.source !== photo)
+        #expect(try await retoucher.retouched(photo, strokes).strokes.count == 2)
+        #expect(await retoucher.counts.searched == 2)
+    }
+
+    /// Nobody wants it anymore: the wait ends at once, and soon the work does too.
+    @Test func whoeverIsCancelledWaitsNoLonger() async throws {
+        let stopped = OSAllocatedUnfairLock(initialState: false)
+        await retoucher.hold { _ in do { try await Task.sleep(for: .seconds(20)) } catch { stopped.withLock { $0 = true }; throw error } }
+        let photo = photo(), one = stroke(1, 100, 80), waiting = Task { try await retoucher.retouched(photo, [one]) }
+        try await Task.sleep(for: .milliseconds(50))
+        let start = ContinuousClock.now
+        waiting.cancel()
+        await #expect(throws: CancellationError.self) { _ = try await waiting.value }
+        #expect(ContinuousClock.now - start < .milliseconds(200))
+        try await Task.sleep(for: .milliseconds(900))
+        #expect(stopped.withLock { $0 })
+        await retoucher.hold(nil)
+        #expect(try await retoucher.retouched(photo, [one]).strokes.count == 1)
+    }
+
     /// Those that don't meet are repeated at the same time.
     @Test func sideBySideIsTheSameAsInOrder() async throws {
         let large = PixelSize(width: 1600, height: 1200), photo = photo(large), strokes = (0..<50).map { stroke($0 + 1, 80 + Double($0 % 10) * 155, 120 + Double($0 / 10) * 230, 20 + Double($0 % 7) * 9) }
         let known = try await retoucher.retouched(photo, strokes), many = try Retoucher(device: TestGPU.device)
         var done: [(stroke: RetouchStroke, patch: HealedPatch)] = [], pixels = whole(photo)
         for stroke in known.strokes {
-            let patch = try #require(Healing.heal(stroke, in: photo, below: done)).patch
+            let patch = try #require(try Healing.heal(stroke, in: photo, below: done)).patch
             done.append((stroke, patch))
-            for y in 0..<patch.box.height { for x in 0..<patch.box.width { pixels[(y + patch.box.y0) * large.width + x + patch.box.x0] = patch.color[y * patch.box.width + x] } }
+            patch.put(into: &pixels, width: large.width)
         }
         #expect(try await whole(many.retouched(photo, known.strokes).source) == pixels)
     }
