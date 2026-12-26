@@ -5,7 +5,8 @@ public struct EditDocument: Codable, Equatable, Sendable {
     /// Goes up when a file written by this version could be misread by an older one.
     /// 2: whether the photo is in HDR, and which photo it is.
     /// 3: film, halation and grain.
-    public static let currentFormat = 3
+    /// 4: what edits of a photo in Apple Photos were made on.
+    public static let currentFormat = 4
 
     public var format = Self.currentFormat
     /// The version of the formulas the photo was last edited with.
@@ -16,6 +17,8 @@ public struct EditDocument: Codable, Equatable, Sendable {
     public var decoder: String?
     /// The photo these edits were made for.
     public var photo: PhotoStamp?
+    /// For a photo in Apple Photos.
+    public var origin: LibraryOrigin?
     public var settings = EditSettings()
 
     public init(seed: UInt32 = .random(in: .min ... .max)) { self.seed = seed }

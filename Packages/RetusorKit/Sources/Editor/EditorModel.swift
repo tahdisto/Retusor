@@ -16,12 +16,12 @@ import Observation
         case failed(String)
     }
 
-    public private(set) var phase = Phase.empty
+    public internal(set) var phase = Phase.empty
     public private(set) var photo: DecodedPhoto?
     /// The picture saved in the file, to look at until the photo is decoded.
-    public private(set) var preview: CGImage?
+    public internal(set) var preview: CGImage?
     /// From the grid, to look at even sooner.
-    public private(set) var thumbnail: ThumbnailPicture?
+    public internal(set) var thumbnail: ThumbnailPicture?
     /// The photo isn't at its place anymore. It can still be edited and exported, from memory.
     public private(set) var isFileGone = false
     public private(set) var frame: RenderedFrame?
@@ -30,11 +30,21 @@ import Observation
     public private(set) var histogram: Histogram?
     /// Something the person should know, until they dismiss it.
     public var notice: String?
-    public private(set) var isReadOnly = false
-    public private(set) var saveLocation: SaveLocation?
+    public internal(set) var isReadOnly = false
+    public internal(set) var saveLocation: SaveLocation?
     /// 0…1 while a file is being written.
     public private(set) var exportProgress: Double?
-    public private(set) var url: URL?
+    public internal(set) var url: URL?
+    /// The photo in Apple Photos that's open, as the library has it now.
+    public internal(set) var libraryPhoto: LibraryPhoto?
+    /// What it's called there.
+    public internal(set) var libraryName: String?
+    /// 0…1 while the photo comes from iCloud.
+    public internal(set) var downloadProgress: Double?
+    /// The photo was edited both here and elsewhere, and the person has to choose. Nothing can be changed until then.
+    public internal(set) var asksWhichEdits = false
+    /// There are edits here that Apple Photos doesn't have.
+    public internal(set) var hasUnsavedEdits = false
     /// Goes up with every photo that's opened.
     public private(set) var visit = 0
     /// The photo that's open or being opened.
@@ -81,24 +91,32 @@ import Observation
     @ObservationIgnored private var published = EditSettings()
     @ObservationIgnored let renderer: Renderer
     @ObservationIgnored let decoder: PhotoDecoder
-    @ObservationIgnored private let store: EditStore
+    @ObservationIgnored let store: EditStore
+    @ObservationIgnored let library: (any PhotoLibrary)?
+    /// Where photos of the library are copied to while they're open.
+    @ObservationIgnored let copies: URL
     @ObservationIgnored private let exporter: PhotoExporter
     @ObservationIgnored private let folders: FolderAccess
 
-    @ObservationIgnored private var id: PhotoID? { didSet { set(\.openID, id) } }
+    @ObservationIgnored var id: PhotoID? { didSet { set(\.openID, id) } }
     /// What the photo's file is on disk, whatever it's called by now.
     @ObservationIgnored private var original: (any NSObjectProtocol)?
     @ObservationIgnored private var stamp: PhotoStamp?
-    @ObservationIgnored private var document = EditDocument()
+    @ObservationIgnored var document = EditDocument()
     /// Of every photo opened since launch.
-    @ObservationIgnored private var histories: [PhotoID: EditHistory] = [:]
+    @ObservationIgnored private var histories: [Kept: EditHistory] = [:]
+    /// Steps made on other pixels lead somewhere else.
+    private struct Kept: Hashable { var id: PhotoID, base: EditBase? }
+    private func kept(_ id: PhotoID) -> Kept { Kept(id: id, base: document.origin?.base) }
     /// Goes up with every photo asked for, so work for an earlier one knows that it's late.
-    @ObservationIgnored private var ticket = 0
+    @ObservationIgnored var ticket = 0
+    @ObservationIgnored var download: Task<OpenedPhoto, any Error>?
+    @ObservationIgnored var following: Task<Void, Never>?
     @ObservationIgnored private var decodedWith = DecodeOptions()
     /// Asked for and not possible, so not to be tried again at every step of a slider.
     @ObservationIgnored private var failedOptions: DecodeOptions?
     @ObservationIgnored private var decoding: Task<Void, Never>?
-    @ObservationIgnored private var opening: Task<DecodedPhoto, any Error>?
+    @ObservationIgnored var opening: Task<DecodedPhoto, any Error>?
     @ObservationIgnored private var fileWatcher: FileWatcher?
     /// The same ProRAW read the other way, for film or for looking as in Photos, to go back to at once.
     @ObservationIgnored private var otherReading: (options: DecodeOptions, photo: DecodedPhoto)?
@@ -109,14 +127,14 @@ import Observation
     /// A control is still held from the photo before this one.
     @ObservationIgnored private var isDragLeftOver = false
     /// Another photo has been asked for, and this one's edits are being written.
-    @ObservationIgnored private var isLeaving = false
+    @ObservationIgnored var isLeaving = false
     /// Half as many pixels until the drag ends, once a full frame has taken too long.
     @ObservationIgnored private var drafts = false
     /// Goes up when the picture changes, but not when it's only moved.
     @ObservationIgnored private var settingsVersion = 0
     @ObservationIgnored private var histogramVersion = -1
 
-    @ObservationIgnored private var isDirty = false
+    @ObservationIgnored var isDirty = false
     /// Its picture isn't what it was when the photo was opened, or when that was last asked.
     @ObservationIgnored private var isPictureChanged = false
     @ObservationIgnored private var saveFailed = false
@@ -129,7 +147,9 @@ import Observation
     @ObservationIgnored private var slowFrames = 0
     private static let autosaveDelay = Duration.milliseconds(500)
 
-    public init(renderer: Renderer, decoder: PhotoDecoder, store: EditStore, exporter: PhotoExporter, folders: FolderAccess) {
+    public init(renderer: Renderer, decoder: PhotoDecoder, store: EditStore, exporter: PhotoExporter, folders: FolderAccess, library: (any PhotoLibrary)? = nil,
+                copies: URL = URL.temporaryDirectory.appending(path: "Photos", directoryHint: .isDirectory)) {
+        (self.library, self.copies) = (library, copies)
         self.renderer = renderer
         self.decoder = decoder
         self.store = store
@@ -170,14 +190,19 @@ import Observation
         }
         guard ticket == self.ticket else { return }
         self.stamp = stamp
+        await load(url, id, ticket: ticket, unsaved: unsaved) { [store] in (try await store.load(id, stamp: stamp), await store.location(of: id)) }
+    }
+
+    /// What's the same for every photo, once its file is here: its edits, something to look at, and the photo itself.
+    func load(_ url: URL, _ id: PhotoID, ticket: Int, unsaved: String?, edits: () async throws -> (LoadedEdits, SaveLocation)) async {
         do {
-            let edits = try await store.load(id, stamp: stamp), location = await store.location(of: id)
+            let (edits, location) = try await edits()
             guard ticket == self.ticket else { return }
             take(edits)
             saveLocation = location
             // One after the other: side by side the photo would be there a little sooner, and something to look at later.
             // With a thumbnail on screen it's only worth it for a RAW, which takes longer.
-            if first == nil || PhotoTypes.isRaw(url.lastPathComponent) {
+            if thumbnail == nil || PhotoTypes.isRaw(url.lastPathComponent) {
                 let preview = try? await decoder.preview(url, maxPixel: 2048)
                 guard ticket == self.ticket else { return }
                 self.preview = preview
@@ -200,10 +225,10 @@ import Observation
         refresh()
     }
 
-    private func close() {
+    func close() {
         if let id, history.canUndo || history.canRedo {
             history.end()
-            histories[id] = history
+            histories[kept(id)] = history
         }
         failedOptions = nil
         history = EditHistory(EditSettings())
@@ -215,6 +240,9 @@ import Observation
         (isReadOnly, isDirty, isDragging, drafts, isPictureChanged) = (false, false, false, false, false)
         (original, stamp) = (nil, nil)
         otherReading = nil
+        (libraryPhoto, libraryName, downloadProgress, asksWhichEdits, hasUnsavedEdits) = (nil, nil, nil, false, false)
+        following?.cancel()
+        following = nil
         (thumbnail, fileWatcher, isFileGone) = (nil, nil, false)
         hiddenSections = []
         viewport.showAll()
@@ -225,7 +253,7 @@ import Observation
         measure()
     }
 
-    private func take(_ edits: LoadedEdits) {
+    func take(_ edits: LoadedEdits) {
         switch edits {
         case .none: bringBackHistory(of: EditSettings())
         case .edits(let saved):
@@ -256,7 +284,7 @@ import Observation
 
     /// Unless the edits were changed by someone else since, and the steps lead somewhere else.
     private func bringBackHistory(of settings: EditSettings) {
-        if let id, let earlier = histories[id], earlier.current == settings { history = earlier }
+        if let id, let earlier = histories[kept(id)], earlier.current == settings { history = earlier }
     }
 
     private func take(_ photo: DecodedPhoto, decodedWith options: DecodeOptions) {
@@ -317,7 +345,7 @@ import Observation
         guard id == self.id else { return }
         let place = PhotoID.file(new)
         (self.id, url) = (place, new)
-        histories[place] = histories.removeValue(forKey: id)
+        histories[kept(place)] = histories.removeValue(forKey: kept(id))
         await store.move(id, to: place)
         isFileGone = false
         watchFile()
@@ -440,6 +468,9 @@ import Observation
         hiddenSections.formIntersection(changedSections)
     }
 
+    /// Steps made before belong to other edits.
+    func forgetHistory(of id: PhotoID) { histories = histories.filter { $0.key.id != id } }
+
     public func resetAll() { change { $0 = EditSettings() } }
     public func reset(_ section: EditSection) { change { section.reset(&$0) } }
 
@@ -482,6 +513,7 @@ import Observation
     private func edited() {
         isDirty = true
         isPictureChanged = true
+        if libraryPhoto != nil, !hasUnsavedEdits { hasUnsavedEdits = true }
         autosave?.cancel()
         autosave = Task {
             try? await Task.sleep(for: Self.autosaveDelay)
@@ -733,6 +765,15 @@ import Observation
         case DecodeError.missing: "The photo isn't there anymore. It may have been moved or deleted."
         case DecodeError.tooLarge(let size):
             "This photo is \(size.width.formatted()) × \(size.height.formatted()) pixels. Retușor opens photos of up to \(SourceImage.largestSide.formatted()) pixels on a side."
+        case PhotoLibraryError.gone: "This photo isn't in Apple Photos anymore."
+        case PhotoLibraryError.offline: "This photo is in iCloud and can't be downloaded now. Try again when you're online."
+        case PhotoLibraryError.noAccess: "Retușor may not see your photos. Allow it in System Settings, under Privacy & Security."
+        case PhotoLibraryError.readOnly: "Apple Photos doesn't let this photo be changed. You can export it instead."
+        case PhotoLibraryError.declined: "The photo wasn't saved."
+        case PhotoLibraryError.changedElsewhere: "The photo was changed elsewhere in the meantime."
+        case PhotoLibraryError.noSpace: "There isn't enough space left on the disk."
+        case PhotoLibraryError.unavailable: "Apple Photos can't be reached. Quit Retușor and open it again."
+        case PhotoLibraryError.failed(let reason): "Apple Photos says: \(reason)"
         case ExportError.isOriginal: "That's the photo itself, which Retușor never changes. Choose another name or folder."
         case ExportError.busy: "Another photo is still being exported. Try again when it's done."
         case ExportError.exists: "There's already a file by that name."

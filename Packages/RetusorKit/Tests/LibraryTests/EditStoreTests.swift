@@ -75,15 +75,15 @@ import Testing
         #expect(read.settings.light.exposure == 1 && read.settings.film == FilmSettings() && read.seed == 7)
         read.settings.film.isOn = true
         try await store.save(read, for: .file(photo))
-        #expect(try String(contentsOf: sidecar, encoding: .utf8).contains("\"format\" : 3") || String(contentsOf: sidecar, encoding: .utf8).contains("\"format\":3"))
+        #expect(try String(contentsOf: sidecar, encoding: .utf8).contains("\"format\" : 4") || String(contentsOf: sidecar, encoding: .utf8).contains("\"format\":4"))
     }
 
     @Test func newerFormatIsNotOverwritten() async throws {
-        let newer = Data(#"{"format":4,"something":"else"}"#.utf8)
+        let newer = Data(#"{"format":\#(EditDocument.currentFormat + 1),"something":"else"}"#.utf8)
         try newer.write(to: sidecar)
-        #expect(try await store.load(.file(photo)) == .newerFormat(4))
-        await #expect(throws: EditStoreError.newerFormat(4)) { try await store.save(document(exposure: 1), for: .file(photo)) }
-        await #expect(throws: EditStoreError.newerFormat(4)) { try await store.save(EditDocument(seed: 1), for: .file(photo)) }
+        #expect(try await store.load(.file(photo)) == .newerFormat(EditDocument.currentFormat + 1))
+        await #expect(throws: EditStoreError.newerFormat(EditDocument.currentFormat + 1)) { try await store.save(document(exposure: 1), for: .file(photo)) }
+        await #expect(throws: EditStoreError.newerFormat(EditDocument.currentFormat + 1)) { try await store.save(EditDocument(seed: 1), for: .file(photo)) }
         #expect(try Data(contentsOf: sidecar) == newer)
     }
 
@@ -218,5 +218,38 @@ import Testing
         #expect(try await store.save(document(exposure: 1), for: .file(inside)) == .appData)
         #expect(try await store.save(document(exposure: 1), for: .photos("one")) == .appData)
         #expect(await store.edited(among: [.file(inside), .file(other), .photos("one"), .photos("two")]) == [.file(inside), .photos("one")])
+    }
+
+    // MARK: Photos of the library
+
+    @Test func formatThreeStillOpens() async throws {
+        try files.createDirectory(at: appData, withIntermediateDirectories: true)
+        try await store.save(document(exposure: 1), for: .photos("one"))
+        let file = try #require(try files.contentsOfDirectory(at: appData, includingPropertiesForKeys: nil).first)
+        try Data(#"{"format":3,"engine":1,"seed":7,"settings":\#(String(decoding: JSONEncoder().encode(document(exposure: 2).settings), as: UTF8.self))}"#.utf8).write(to: file)
+        guard case .edits(let old) = try await store.load(.photos("one")) else { Issue.record("not read"); return }
+        #expect(old.settings.light.exposure == 2 && old.origin == nil)
+        try await store.save(old, for: .photos("one"))
+        #expect(await store.peek(.photos("one"))?.format == 4)
+    }
+
+    @Test func aResetOverTheLibrarysEditsIsKept() async throws {
+        var reset = EditDocument(seed: 1)
+        reset.origin = LibraryOrigin(base: .underOurs, mark: EditMark(date: .now, format: StoredEdits.format))
+        try await store.save(reset, for: .photos("one"))
+        #expect(await store.peek(.photos("one"))?.settings.isIdentity == true)
+        reset.origin?.mark = EditMark()
+        try await store.save(reset, for: .photos("one"))
+        #expect(await store.peek(.photos("one")) == nil)
+    }
+
+    @Test func onlyWhatWasSavedIsRemoved() async throws {
+        let one = document(exposure: 1)
+        try await store.save(one, for: .photos("one"))
+        #expect(try await !store.remove(.photos("one"), ifStill: document(exposure: 2)))
+        #expect(await store.peek(.photos("one")) != nil)
+        #expect(try await store.remove(.photos("one"), ifStill: one))
+        #expect(await store.peek(.photos("one")) == nil)
+        #expect(try await store.remove(.photos("one"), ifStill: one))
     }
 }

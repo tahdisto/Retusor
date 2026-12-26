@@ -71,7 +71,9 @@ public actor EditStore {
         var document = document
         document.format = EditDocument.currentFormat
         let own = ownCopy(of: photo), beside = isGone ? nil : besideCopy(of: photo)
-        if document.settings.isIdentity {
+        // Without a file, the library's edits would come back. This one says that they were taken away.
+        let coversLibrary = document.origin?.mark.format == StoredEdits.format
+        if document.settings.isIdentity, !coversLibrary {
             for copy in copies(of: photo) where copy != beside { try files.removeItem(at: copy) }
             guard let beside else { return .appData }
             guard exists(beside) else { return .besidePhoto(beside) }
@@ -88,6 +90,16 @@ public actor EditStore {
         try files.createDirectory(at: appData, withIntermediateDirectories: true)
         try data.write(to: own, options: .atomic)
         return .appData
+    }
+
+    /// Removes a photo's edits, unless they've changed. Whether they're gone.
+    @discardableResult public func remove(_ photo: PhotoID, ifStill document: EditDocument? = nil) throws -> Bool {
+        if let document {
+            guard let now = peek(photo) else { return copies(of: photo).isEmpty }
+            guard now.settings == document.settings, now.origin == document.origin else { return false }
+        }
+        for copy in copies(of: photo) { try files.removeItem(at: copy) }
+        return true
     }
 
     /// Moves edits kept in the app's folder to the photo's, once that may be written to. Of two copies the newer one
