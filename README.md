@@ -2,8 +2,8 @@
 
 # Retușor
 
-A native photo editor for macOS, made for iPhone photos. Open a photo, develop it, export it. The original is never
-changed: edits are kept in a small file beside it, `IMG_0001.HEIC.retusor`.
+A native photo editor for macOS, made for iPhone photos. Go through your folders and Apple Photos, develop a photo, export
+it or save it back. The original is never changed: edits are kept in a small file beside it, `IMG_0001.HEIC.retusor`.
 
 ![Retușor with a ProRAW photo of a lake on Kodak Gold 200](docs/images/window.jpg)
 
@@ -12,11 +12,17 @@ It needs macOS 27 and a Mac with Apple silicon.
 ## What it does
 
 - **Opens** HEIC, JPEG, PNG, TIFF, WebP, ProRAW and other RAW files, from disk or from Apple Photos.
+- **Browses** folders and Apple Photos in a grid, and goes from photo to photo with the arrows and a filmstrip. Thumbnails
+  show your edits, and folders follow what happens on the disk. A RAW and its JPEG are one photo.
+- **Saves to Apple Photos** with ⌘S: the finished photo together with its settings, to go on from next time. Live Photos stay
+  live, with the same look on the still and on the video. Photos can always revert to the original.
 - **HDR**, switched on or off for each photo. The screen shows as much of it as it can, and HEIC and JPEG files keep it.
 - **Light and color:** exposure and tones, white balance in kelvins for RAW, curves, an eight-color mixer, color grading.
 - **Effects and detail:** texture, clarity, dehaze, vignette, sharpening, noise reduction, lens corrections.
 - **Crop:** aspect ratios, rotation, straightening, perspective, and guides that straighten the photo by its walls.
 - **Export** to JPEG, HEIC, TIFF and PNG with metadata and location kept, unless they're switched off.
+
+![A folder in the grid, with photos on different films](docs/images/grid.jpg)
 
 ## Film
 
@@ -42,7 +48,7 @@ Work goes in four stages, each with its own plan in [docs/superpowers/plans](doc
 
 1. Engine, Edit and Crop tabs, edits file, HDR, export (done)
 2. Film, halation, grain (done)
-3. Folders, writing back to Apple Photos, Live Photos
+3. Folders, writing back to Apple Photos, Live Photos (done)
 4. Retouch, presets, copying edits
 
 ## Speed
@@ -92,5 +98,5 @@ swift run --package-path Packages/RetusorKit -c release retusor-bench
 
 Retușor started as a fork of [Compositor](https://github.com/robbietilton/Compositor), a layered image editor, and
 keeps some of its controls and crop math. Both are under the MIT license: see [LICENSE](LICENSE) and
-[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). The photo in the picture above is from
-[raw.pixls.us](https://raw.pixls.us), CC0.
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). The photos in the pictures above are
+from [raw.pixls.us](https://raw.pixls.us), CC0, and [apple-hdr-heic](https://github.com/johncf/apple-hdr-heic), MIT.

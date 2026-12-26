@@ -9,6 +9,10 @@ code, paths and identifiers it is `Retusor`.
   window; the app target holds views only.
 - Module boundaries: `Edits` knows no Metal, `Film` turns datasheets into numbers for the shaders, `Engine` knows no files,
   `Decode` turns files into `SourceImage`, `Library` and `Export` know no interface.
+- Only `ApplePhotos.swift` imports Photos, and only the app makes one: tests use `StubLibrary`, as the system ends a process
+  that asks for the library without saying what for. Callbacks of Photos belong in the package, never in the app target,
+  where everything is on the main actor by default.
+- The user's photos in Apple Photos are never edited or deleted while developing. Live checks add items of their own.
 - Film data is made by [tools/film-profiles](tools/film-profiles), never edited by hand. Halation and grain follow from
   physical parameters: no textures, no glow, no "strength".
 - Pixels are linear Rec.2020 in 16-bit floats from decoding to the screen. Highlights brighter than white are kept.
