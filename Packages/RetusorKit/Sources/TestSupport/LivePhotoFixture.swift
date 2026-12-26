@@ -38,23 +38,31 @@ extension FixtureFiles {
         var written = 0, format = AudioStreamBasicDescription(mSampleRate: 44100, mFormatID: kAudioFormatLinearPCM, mFormatFlags: kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked,
             mBytesPerPacket: 2, mFramesPerPacket: 1, mBytesPerFrame: 2, mChannelsPerFrame: 1, mBitsPerChannel: 16, mReserved: 0), kind: CMAudioFormatDescription?
         CMAudioFormatDescriptionCreate(allocator: nil, asbd: &format, layoutSize: 0, layout: nil, magicCookieSize: 0, magicCookie: nil, extensions: nil, formatDescriptionOut: &kind)
-        // By turns, as the writer waits until it has as much of the one as of the other.
-        for frame in 0..<frames {
-            while !video.isReadyForMoreMediaData || !sound.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(1)) }
-            var buffer: CVPixelBuffer?
-            CVPixelBufferPoolCreatePixelBuffer(nil, pictures.pixelBufferPool!, &buffer)
-            context.render(picture, to: buffer!, bounds: CGRect(x: 0, y: 0, width: width, height: height), colorSpace: space)
-            pictures.append(buffer!, withPresentationTime: CMTime(value: CMTimeValue(frame), timescale: 30))
-            let count = 1470
-            var samples = (0..<count).map { Int16(4000 * sin(Double(written + $0) * 440 * 2 * .pi / 44100)) }, block: CMBlockBuffer?, piece: CMSampleBuffer?
-            CMBlockBufferCreateWithMemoryBlock(allocator: nil, memoryBlock: nil, blockLength: count * 2, blockAllocator: nil, customBlockSource: nil, offsetToData: 0, dataLength: count * 2, flags: kCMBlockBufferAssureMemoryNowFlag, blockBufferOut: &block)
-            CMBlockBufferReplaceDataBytes(with: &samples, blockBuffer: block!, offsetIntoDestination: 0, dataLength: count * 2)
-            CMAudioSampleBufferCreateReadyWithPacketDescriptions(allocator: nil, dataBuffer: block!, formatDescription: kind!, sampleCount: count, presentationTimeStamp: CMTime(value: CMTimeValue(written), timescale: 44100), packetDescriptions: nil, sampleBufferOut: &piece)
-            sound.append(piece!)
-            written += count
+        // Whichever it asks for: the writer waits until it has as much of the one as of the other.
+        var shown = 0, heard = 0
+        while shown < frames || heard < frames {
+            guard writer.status == .writing else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
+            if shown < frames, video.isReadyForMoreMediaData {
+                var buffer: CVPixelBuffer?
+                CVPixelBufferPoolCreatePixelBuffer(nil, pictures.pixelBufferPool!, &buffer)
+                context.render(picture, to: buffer!, bounds: CGRect(x: 0, y: 0, width: width, height: height), colorSpace: space)
+                pictures.append(buffer!, withPresentationTime: CMTime(value: CMTimeValue(shown), timescale: 30))
+                shown += 1
+                if shown == frames { video.markAsFinished() }
+            } else if heard < frames, sound.isReadyForMoreMediaData {
+                let count = 1470
+                var samples = (0..<count).map { Int16(4000 * sin(Double(written + $0) * 440 * 2 * .pi / 44100)) }, block: CMBlockBuffer?, piece: CMSampleBuffer?
+                CMBlockBufferCreateWithMemoryBlock(allocator: nil, memoryBlock: nil, blockLength: count * 2, blockAllocator: nil, customBlockSource: nil, offsetToData: 0, dataLength: count * 2, flags: kCMBlockBufferAssureMemoryNowFlag, blockBufferOut: &block)
+                CMBlockBufferReplaceDataBytes(with: &samples, blockBuffer: block!, offsetIntoDestination: 0, dataLength: count * 2)
+                CMAudioSampleBufferCreateReadyWithPacketDescriptions(allocator: nil, dataBuffer: block!, formatDescription: kind!, sampleCount: count, presentationTimeStamp: CMTime(value: CMTimeValue(written), timescale: 44100), packetDescriptions: nil, sampleBufferOut: &piece)
+                sound.append(piece!)
+                written += count
+                heard += 1
+                if heard == frames { sound.markAsFinished() }
+            } else {
+                try await Task.sleep(for: .milliseconds(1))
+            }
         }
-        video.markAsFinished()
-        sound.markAsFinished()
         await writer.finishWriting()
         if writer.status != .completed { throw writer.error ?? CocoaError(.fileWriteUnknown) }
     }
