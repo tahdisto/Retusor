@@ -3,7 +3,7 @@ import Edits
 /// The sections of the panel, each a group of the settings.
 public enum EditSection: String, CaseIterable, Identifiable, Sendable {
     case light = "Light", color = "Color", curve = "Curve", mixer = "Color Mixer", grading = "Color Grading"
-    case effects = "Effects", detail = "Detail", optics = "Optics", geometry = "Crop"
+    case effects = "Effects", detail = "Detail", optics = "Optics", geometry = "Crop", retouch = "Retouch"
     case film = "Film", halation = "Halation", grain = "Grain"
 
     /// The ones on the Edit tab, and on the Film tab.
@@ -27,6 +27,7 @@ public enum EditSection: String, CaseIterable, Identifiable, Sendable {
         case .detail: settings.detail = .init()
         case .optics: settings.optics = .init()
         case .geometry: settings.geometry = .init()
+        case .retouch: settings.retouch = .init()
         case .film:
             let format = settings.film.format
             settings.film = .init()

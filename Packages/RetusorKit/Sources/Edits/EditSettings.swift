@@ -11,6 +11,7 @@ public struct EditSettings: Hashable, Sendable {
     public var detail = DetailSettings()
     public var optics = OpticsSettings()
     public var geometry = GeometrySettings()
+    public var retouch = RetouchSettings()
     public var film = FilmSettings()
     public var halation = HalationSettings()
     public var grain = GrainSettings()
@@ -25,6 +26,7 @@ public struct EditSettings: Hashable, Sendable {
     public var forVideo: Self {
         var result = self
         (result.detail.noiseLuminance, result.detail.noiseColor, result.optics.removeChromaticAberration, result.hdr) = (0, 0, false, false)
+        result.retouch = .init()
         return result
     }
 
@@ -40,6 +42,7 @@ public struct EditSettings: Hashable, Sendable {
         result.detail = detail.normalized()
         result.optics = optics.normalized()
         result.geometry = geometry.normalized()
+        result.retouch = retouch.normalized()
         result.film = film.normalized()
         result.halation = halation.normalized()
         result.grain = grain.normalized()
@@ -51,7 +54,7 @@ public struct EditSettings: Hashable, Sendable {
 /// doesn't change a photo edited before it.
 extension EditSettings: Codable {
     private enum Key: String, CodingKey {
-        case light, color, curve, mixer, grading, effects, detail, optics, geometry, film, halation, grain, hdr
+        case light, color, curve, mixer, grading, effects, detail, optics, geometry, retouch, film, halation, grain, hdr
     }
 
     public init(from decoder: any Decoder) throws {
@@ -68,6 +71,7 @@ extension EditSettings: Codable {
         detail = try group(.detail)
         optics = try group(.optics)
         geometry = try group(.geometry)
+        retouch = try group(.retouch)
         film = try group(.film)
         halation = try group(.halation)
         grain = try group(.grain)
@@ -88,6 +92,7 @@ extension EditSettings: Codable {
         try write(detail, .detail)
         try write(optics, .optics)
         try write(geometry, .geometry)
+        try write(retouch, .retouch)
         try write(film, .film)
         try write(halation, .halation)
         try write(grain, .grain)

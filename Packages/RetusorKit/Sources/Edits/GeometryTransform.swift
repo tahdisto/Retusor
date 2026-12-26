@@ -98,6 +98,22 @@ public struct GeometryTransform: Equatable, Sendable {
         output(Self.apply(fromSource, undistorted(SIMD2(source.x, source.y))))
     }
 
+    /// How far to the left and up the engine takes a right-angled picture shown at full size or larger, to start a crop that
+    /// begins between two pixels at one of them. In the photo's pixels, less than one.
+    public var alignment: CGSize {
+        guard isRightAngled else { return .zero }
+        let corner = sourcePoint(.zero)
+        return CGSize(width: corner.x - corner.x.rounded(.down), height: corner.y - corner.y.rounded(.down))
+    }
+
+    /// How many of the photo's pixels lie along one of the finished picture's, there. Perspective makes it another number in
+    /// every place, and in every direction: this is the side of a square with the same area.
+    public func photoPixels(at output: CGPoint) -> Double {
+        let left = sourcePoint(CGPoint(x: output.x - 0.5, y: output.y)), right = sourcePoint(CGPoint(x: output.x + 0.5, y: output.y))
+        let above = sourcePoint(CGPoint(x: output.x, y: output.y - 0.5)), below = sourcePoint(CGPoint(x: output.x, y: output.y + 0.5))
+        return sqrt(abs((right.x - left.x) * (below.y - above.y) - (right.y - left.y) * (below.x - above.x)))
+    }
+
     /// A point of the finished picture as 0…1 across the frame: where a perspective guide is kept.
     public func guidePoint(_ output: CGPoint) -> CGPoint {
         let point = Self.apply(toFrame, SIMD2(output.x + crop.minX, output.y + crop.minY)) ?? .zero

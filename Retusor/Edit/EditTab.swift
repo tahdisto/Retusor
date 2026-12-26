@@ -35,7 +35,7 @@ struct EditTab: View {
         case .effects: EffectsSection(model: model)
         case .detail: DetailSection(model: model)
         case .optics: OpticsSection(model: model)
-        case .geometry, .film, .halation, .grain: EmptyView()
+        case .geometry, .retouch, .film, .halation, .grain: EmptyView()
         }
     }
 }

@@ -6,7 +6,8 @@ public struct EditDocument: Codable, Equatable, Sendable {
     /// 2: whether the photo is in HDR, and which photo it is.
     /// 3: film, halation and grain.
     /// 4: what edits of a photo in Apple Photos were made on.
-    public static let currentFormat = 4
+    /// 5: retouching.
+    public static let currentFormat = 5
 
     public var format = Self.currentFormat
     /// The version of the formulas the photo was last edited with.

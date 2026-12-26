@@ -42,6 +42,17 @@ public struct EditHistory: Sendable {
         return true
     }
 
+    /// Where a stroke is copied from has been found. That's no step of its own, and is known in every step that has the stroke.
+    public mutating func note(_ sources: RetouchSources, of stroke: RetouchStroke) {
+        func noted(_ settings: inout EditSettings) {
+            if let index = settings.retouch.strokes.firstIndex(of: stroke) { settings.retouch.strokes[index].sources = sources }
+        }
+        noted(&current)
+        for index in past.indices { noted(&past[index]) }
+        for index in future.indices { noted(&future[index]) }
+        if dragStart != nil { noted(&dragStart!) }
+    }
+
     private mutating func remember(_ settings: EditSettings) {
         past.append(settings)
         future.removeAll()
