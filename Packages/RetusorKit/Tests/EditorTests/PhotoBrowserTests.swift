@@ -3,6 +3,7 @@ import Edits
 import Foundation
 import ImageIO
 import Library
+import os
 import Testing
 import TestSupport
 import UniformTypeIdentifiers
@@ -93,15 +94,107 @@ import UniformTypeIdentifiers
         await browser.addFolder(trip)
         browser.select(id("a.jpg"))
         var moved: (URL, URL)?
-        browser.photoMoved = { moved = ($0, $1) }
+        browser.folderMoved = { moved = ($0, $1) }
         let new = root.appending(path: "Holiday", directoryHint: .isDirectory)
         try files.moveItem(at: trip, to: new)
         let photo = PhotoID.file(new.appending(path: "a.jpg", directoryHint: .notDirectory))
         #expect(await waits { browser.current == photo })
         #expect(browser.savedFolders.map(\.name) == ["Holiday"] && names == ["b.jpg", "a.jpg", "c.jpg"] && browser.selection == [1])
-        #expect(moved?.0.lastPathComponent == "a.jpg" && moved.map { PhotoID.file($0.1) } == photo)
+        #expect(await waits { moved != nil })
+        #expect(moved?.0.lastPathComponent == "Trip" && moved?.1.lastPathComponent == "Holiday")
         try self.photo("d.jpg", day: 9, in: new)
         #expect(await waits { names.first == "d.jpg" })
+    }
+
+    @Test func aRenamedSubfolderStaysOnScreen() async throws {
+        let day = trip.appending(path: "Day 1", directoryHint: .isDirectory), new = trip.appending(path: "Day one", directoryHint: .isDirectory)
+        try photo("a.jpg", day: 1, in: day)
+        try photo("b.jpg", day: 2, in: day)
+        await browser.addFolder(trip)
+        await browser.show(.folder(day))
+        browser.select(.file(day.appending(path: "a.jpg", directoryHint: .notDirectory)))
+        var moved: (URL, URL)?
+        browser.folderMoved = { moved = ($0, $1) }
+        try files.moveItem(at: day, to: new)
+        #expect(await waits { browser.source == .folder(new) })
+        #expect(names == ["b.jpg", "a.jpg"] && browser.current == .file(new.appending(path: "a.jpg", directoryHint: .notDirectory)) && browser.selection == [1])
+        #expect(await waits { moved != nil })
+        #expect(browser.savedFolders.map(\.name) == ["Trip"] && moved?.0.lastPathComponent == "Day 1" && moved?.1.lastPathComponent == "Day one")
+    }
+
+    /// Or its buttons would act on the folder in the sidebar.
+    @Test func aVanishedSubfolderIsNotTheSidebarsFolder() async throws {
+        let day = trip.appending(path: "Day 1", directoryHint: .isDirectory)
+        try photo("a.jpg", day: 1, in: day)
+        await browser.addFolder(trip)
+        await browser.show(.folder(day))
+        try files.removeItem(at: day)
+        #expect(await waits { if case .unavailable = browser.state { true } else { false } })
+        guard case .unavailable(let gone) = browser.state else { return }
+        #expect(gone.name == "Day 1" && gone.state == .missing && gone.id != browser.savedFolders[0].id)
+        #expect(browser.sidebarFolder(of: gone)?.name == "Trip")
+    }
+
+    /// As that of a locked card: edits of its photos are kept in the app, by their paths.
+    private func editedInAReadOnlyFolder() async throws {
+        try three()
+        try files.setAttributes([.posixPermissions: 0o555], ofItemAtPath: trip.path)
+        await browser.addFolder(trip)
+        var document = EditDocument(seed: 1)
+        document.settings.light.exposure = 1
+        #expect(try await store.save(document, for: id("a.jpg")) == .appData)
+    }
+
+    @Test func editsInTheAppFollowAFolderThatIsNotOnScreen() async throws {
+        try await editedInAReadOnlyFolder()
+        let other = root.appending(path: "Other", directoryHint: .isDirectory), new = root.appending(path: "Holiday", directoryHint: .isDirectory)
+        defer { try? files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: new.path) }
+        try files.createDirectory(at: other, withIntermediateDirectories: true)
+        await browser.addFolder(other)
+        try files.moveItem(at: trip, to: new)
+        #expect(await waits { browser.savedFolders.first?.name == "Holiday" })
+        await browser.show(.folder(new))
+        #expect((0..<3).map { browser.list[$0].marks.contains(.edited) } == [false, true, false])
+        #expect(await store.peek(.file(new.appending(path: "a.jpg", directoryHint: .notDirectory)))?.settings.light.exposure == 1)
+    }
+
+    @Test func editsInTheAppFollowAFolderRenamedWhileTheAppWasClosed() async throws {
+        try await editedInAReadOnlyFolder()
+        let new = root.appending(path: "Holiday", directoryHint: .isDirectory)
+        defer { try? files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: new.path) }
+        try files.moveItem(at: trip, to: new)
+        let again = PhotoBrowser(folders: FolderAccess(storage: root.appending(path: "App/Folders.plist")), lister: FolderLister(cache: root.appending(path: "App/Headers")), store: store, storage: root.appending(path: "App/Browser.json"))
+        await again.start()
+        #expect(again.source == .folder(new) && again.list.count == 3 && again.list[1].marks.contains(.edited))
+        #expect(await store.peek(.file(new.appending(path: "a.jpg", directoryHint: .notDirectory)))?.settings.light.exposure == 1)
+    }
+
+    /// A disk that's connected again, or a folder that may be read again.
+    @Test func theSelectionComesBackWithItsFolder() async throws {
+        try three()
+        await browser.addFolder(trip)
+        browser.select(id("a.jpg"))
+        try files.setAttributes([.posixPermissions: 0o000], ofItemAtPath: trip.path)
+        await browser.refresh()
+        #expect(browser.list.count == 0 && browser.current == nil)
+        try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: trip.path)
+        await browser.refresh()
+        #expect(browser.current == id("a.jpg") && browser.selection == [1] && browser.step(by: 1)?.name == "c.jpg")
+    }
+
+    /// Reading a tree again takes a while in a large folder, and an autosave changes nothing in it.
+    @Test func ourOwnWritesLeaveTheTreeAlone() async throws {
+        try three()
+        await browser.addFolder(trip)
+        try await Task.sleep(for: .milliseconds(700))
+        let before = browser.treeVersion
+        var document = EditDocument(seed: 1)
+        document.settings.light.exposure = 1
+        _ = try await store.save(document, for: id("a.jpg"))
+        #expect(await waits { browser.list[1].marks.contains(.edited) })
+        #expect(browser.treeVersion == before)
+        try files.createDirectory(at: trip.appending(path: "Day 2"), withIntermediateDirectories: true)
+        #expect(await waits { browser.treeVersion > before })
     }
 
     @Test func gridAndFilmstripBothHearOfChanges() async throws {
@@ -255,11 +348,49 @@ import UniformTypeIdentifiers
     }
 
     @Test func fiftyThousandPhotosAreNotRead() async throws {
-        let (library, browser) = try makeLibrary(2000)
+        let library = FedLibrary(), browser = browser(library)
+        library.reader.yield(ListUpdate(list: library.photos(50_000)))
         await browser.show(.recents)
         browser.select(.photos("1000"))
         _ = browser.step(by: 1)
-        #expect(browser.list.count == 2000 && library.reads.withLock { $0 } < 50)
+        #expect(browser.list.count == 50_000 && browser.current == .photos("1001") && library.reads.withLock { $0 } < 50 && library.searches.withLock { $0 } < 50)
+    }
+
+    /// After ⌘A. In the real library each search is a fetch.
+    @Test func aLongSelectionIsNotSearchedFor() async throws {
+        let library = FedLibrary(), browser = browser(library)
+        library.reader.yield(ListUpdate(list: library.photos(50_000)))
+        await browser.show(.recents)
+        browser.selection = IndexSet(0..<50_000)
+        for counter in [library.reads, library.searches] { counter.withLock { $0 = 0 } }
+        library.reader.yield(ListUpdate(list: library.photos(50_001, without: [3, 10]), steps: .init(removed: [3, 10], inserted: [49_998])))
+        #expect(await waits { browser.list.count == 49_999 })
+        // All but the new one.
+        #expect(browser.selection == IndexSet(0..<49_998) && browser.current == .photos("0"))
+        #expect(library.searches.withLock { $0 } < 10 && library.reads.withLock { $0 } < 10)
+        library.reader.yield(ListUpdate(list: library.photos(50_001)))
+        #expect(await waits { browser.list.count == 50_001 })
+        #expect(browser.selection == [0] && library.searches.withLock { $0 } < 10)
+    }
+
+    /// The library changes while the mark of a photo that was just edited is looked up.
+    @Test func anOlderListNeverComesBack() async throws {
+        let library = FedLibrary(), browser = browser(library)
+        library.reader.yield(ListUpdate(list: library.photos(10)))
+        await browser.show(.album("x"))
+        var older = 0
+        for round in 0..<200 {
+            library.reader.yield(ListUpdate(list: library.photos(11 + round), steps: .init(inserted: [10 + round])))
+            for _ in 0..<(round % 6) { await Task.yield() }
+            await browser.editsChanged(.photos("0"))
+            for _ in 0..<100 where browser.list.count != 11 + round { await Task.yield() }
+            if browser.list.count != 11 + round { older += 1 }
+        }
+        #expect(older == 0)
+    }
+
+    private func browser(_ library: FedLibrary) -> PhotoBrowser {
+        PhotoBrowser(folders: FolderAccess(storage: root.appending(path: "App/Folders.plist")), lister: FolderLister(cache: root.appending(path: "App/Headers")), store: store, storage: root.appending(path: "App/Browser.json"), library: library)
     }
 
     @Test func thumbnailsOfTheLibraryComeFromIt() async throws {
@@ -280,4 +411,38 @@ import UniformTypeIdentifiers
         let kept = await withCheckedContinuation { done in again.load(browser.list[0]) { if !$0.isDraft { done.resume(returning: $0) } } }
         #expect(kept.size.width == 50)
     }
+}
+
+/// Any number of photos, which come when the test says so. Counts what's read and what's searched for.
+private final class FedLibrary: PhotoLibrary {
+    private struct Photos: PhotoList {
+        let count: Int, gone: [Int], reads: OSAllocatedUnfairLock<Int>, searches: OSAllocatedUnfairLock<Int>
+        private func name(_ index: Int) -> Int { gone.reduce(index) { $1 <= $0 ? $0 + 1 : $0 } }
+        subscript(index: Int) -> PhotoItem { reads.withLock { $0 += 1 }; return PhotoItem(id: .photos("\(name(index))"), version: "1") }
+        func index(of id: PhotoID) -> Int? {
+            searches.withLock { $0 += 1 }
+            guard case .photos(let name) = id, let number = Int(name), !gone.contains(number) else { return nil }
+            let index = number - gone.count { $0 < number }
+            return index < count ? index : nil
+        }
+    }
+
+    let reads = OSAllocatedUnfairLock(initialState: 0), searches = OSAllocatedUnfairLock(initialState: 0)
+    let stream: AsyncStream<ListUpdate>, reader: AsyncStream<ListUpdate>.Continuation
+    init() { (stream, reader) = AsyncStream.makeStream(of: ListUpdate.self) }
+
+    /// Named by their numbers.
+    func photos(_ count: Int, without gone: [Int] = []) -> any PhotoList { Photos(count: count - gone.count, gone: gone, reads: reads, searches: searches) }
+
+    var access: LibraryAccess { .allowed }
+    func requestAccess() async -> LibraryAccess { .allowed }
+    func albums() -> AsyncStream<[LibraryAlbum]> { AsyncStream { $0.finish() } }
+    func photos(in source: LibrarySource) -> AsyncStream<ListUpdate> { stream }
+    func changes(of id: String) -> AsyncStream<LibraryPhoto?> { AsyncStream { $0.finish() } }
+    func thumbnail(of id: String, side: Int) -> AsyncStream<ThumbnailPicture> { AsyncStream { $0.finish() } }
+    func photo(_ id: String) async -> LibraryPhoto? { nil }
+    func open(_ id: String, base: EditBase, into folder: URL, progress: @escaping @Sendable (Double) -> Void) async throws -> OpenedPhoto { throw PhotoLibraryError.gone }
+    func save(_ save: PhotoSave, to id: String, progress: @escaping @Sendable (Double) -> Void) async throws -> LibraryPhoto { throw PhotoLibraryError.gone }
+    func video(of id: String, base: EditBase, into folder: URL) async throws -> URL { throw PhotoLibraryError.gone }
+    func add(photo: URL, video: URL?, like id: String?) async throws -> String { throw PhotoLibraryError.gone }
 }

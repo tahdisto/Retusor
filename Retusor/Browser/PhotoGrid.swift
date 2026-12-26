@@ -249,21 +249,30 @@ final class GridKeeper: NSObject, NSCollectionViewDataSource, NSCollectionViewDe
 
     fileprivate func menu(at place: NSPoint) -> NSMenu? {
         guard let path = collection.indexPathForItem(at: place), path.item < list.count else { return nil }
-        if !collection.selectionIndexPaths.contains(path) {
-            collection.selectionIndexPaths = [path]
-            chosen()
+        let item = list[path.item], menu = NSMenu()
+        // In the filmstrip selecting a photo opens it, which a right click shouldn't.
+        if style == .grid {
+            if !collection.selectionIndexPaths.contains(path) {
+                collection.selectionIndexPaths = [path]
+                chosen()
+            }
+            let open = NSMenuItem(title: "Open", action: #selector(openFromMenu), keyEquivalent: "")
+            open.representedObject = item
+            menu.addItem(open)
         }
-        let menu = NSMenu()
-        if style == .grid { menu.addItem(withTitle: "Open", action: #selector(openFromMenu), keyEquivalent: "").target = self }
-        menu.addItem(withTitle: "Show in Finder", action: #selector(showInFinder), keyEquivalent: "").target = self
-        return menu
+        // What's in Apple Photos isn't Finder's.
+        if case .file(let clicked) = item.id {
+            let selected = style == .grid ? collection.selectionIndexPaths.compactMap { path in if path.item < list.count, case .file(let url) = list[path.item].id { url } else { nil } } : [clicked]
+            let show = NSMenuItem(title: "Show in Finder", action: #selector(showInFinder), keyEquivalent: "")
+            show.representedObject = selected
+            menu.addItem(show)
+        }
+        for entry in menu.items { entry.target = self }
+        return menu.items.isEmpty ? nil : menu
     }
 
-    @objc private func openFromMenu() { openChosen() }
-    @objc private func showInFinder() {
-        let urls = collection.selectionIndexPaths.compactMap { path in if path.item < list.count, case .file(let url) = list[path.item].id { url } else { nil } }
-        NSWorkspace.shared.activateFileViewerSelecting(urls)
-    }
+    @objc private func openFromMenu(_ sender: NSMenuItem) { if let item = sender.representedObject as? PhotoItem { open?(item) } }
+    @objc private func showInFinder(_ sender: NSMenuItem) { if let urls = sender.representedObject as? [URL] { NSWorkspace.shared.activateFileViewerSelecting(urls) } }
 }
 
 /// The layout would put a scroller over the filmstrip.

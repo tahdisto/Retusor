@@ -45,6 +45,7 @@ public actor FolderAccess {
     private var saved: Saved
     /// Folders in use since launch, by the path they were saved under.
     private var opened: [String: URL] = [:]
+    private var moves: [(from: URL, to: URL)] = []
 
     public init(storage: URL) {
         self.storage = storage
@@ -102,6 +103,7 @@ public actor FolderAccess {
             if isStale || place != folder.path, let renewed = try? entry(folder.id, url) {
                 saved.folders?[index] = renewed
                 isChanged = true
+                noteMove(folder.path, place)
             }
             return SavedFolder(id: folder.id, url: URL(filePath: place, directoryHint: .isDirectory), state: .ready)
         }
@@ -112,8 +114,20 @@ public actor FolderAccess {
     /// Call with the folder the person has chosen in place of one that couldn't be found.
     public func locate(_ id: UUID, at folder: URL) throws {
         guard let index = saved.folders?.firstIndex(where: { $0.id == id }) else { return }
+        let before = saved.folders![index].path
         saved.folders?[index] = try entry(id, folder)
+        noteMove(before, path(folder))
         try write()
+    }
+
+    /// The sidebar's folders that turned up in another place, each told once. What goes by their paths has to go along.
+    public func takeMoves() -> [(from: URL, to: URL)] {
+        defer { moves = [] }
+        return moves
+    }
+
+    private func noteMove(_ from: String, _ to: String) {
+        if from != to { moves.append((URL(filePath: from, directoryHint: .isDirectory), URL(filePath: to, directoryHint: .isDirectory))) }
     }
 
     /// The app may use it until it quits: the photo that's open may be in it.

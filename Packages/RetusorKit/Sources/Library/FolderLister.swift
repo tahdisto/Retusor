@@ -85,6 +85,46 @@ public actor FolderLister {
         return result
     }
 
+    /// Only the folders in a folder, for which no file is looked at.
+    public static func folders(in folder: URL) async -> [URL] {
+        guard let stream = opendir(folder.path(percentEncoded: false)) else { return [] }
+        defer { closedir(stream) }
+        var found: [URL] = []
+        while let entry = readdir(stream)?.pointee {
+            let name = withUnsafePointer(to: entry.d_name) { $0.withMemoryRebound(to: CChar.self, capacity: Int(entry.d_namlen) + 1) { String(cString: $0) } }
+            guard entry.d_type == DT_DIR || entry.d_type == DT_UNKNOWN, !name.hasPrefix(".") else { continue }
+            let url = folder.appending(path: name, directoryHint: .isDirectory), values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey, .isHiddenKey])
+            if values?.isDirectory == true, values?.isPackage != true, values?.isHidden != true { found.append(url) }
+        }
+        return found.sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+    }
+
+    /// What the file system knows the folders by that lead from one to another inside it, to find that one when it's renamed.
+    public static func trail(from root: URL, to folder: URL) async -> [UInt64] {
+        var place = folder, trail: [UInt64] = []
+        while place.pathComponents.count > root.pathComponents.count {
+            guard let number = number(place) else { return [] }
+            trail.insert(number, at: 0)
+            place = place.deletingLastPathComponent()
+        }
+        return trail
+    }
+
+    /// Where such a trail leads now. Nil if a part of it isn't there anymore.
+    public static func follow(_ trail: [UInt64], from root: URL) async -> URL? {
+        var place = root
+        for number in trail {
+            guard let next = await folders(in: place).first(where: { Self.number($0) == number }) else { return nil }
+            place = next
+        }
+        return place
+    }
+
+    private static func number(_ folder: URL) -> UInt64? {
+        // A new URL, as one that was asked before remembers its answer.
+        try? URL(filePath: folder.path(percentEncoded: false), directoryHint: .isDirectory).resourceValues(forKeys: [.fileIdentifierKey]).fileIdentifier
+    }
+
     /// What to change in a list on screen. Without steps when that's as much work as showing it anew.
     public static func update(from old: [PhotoItem], to new: [PhotoItem]) -> ListUpdate {
         let list = ItemList(new), before = Dictionary(old.map { ($0.id, $0) }, uniquingKeysWith: { $1 }), now = Set(new.map(\.id))

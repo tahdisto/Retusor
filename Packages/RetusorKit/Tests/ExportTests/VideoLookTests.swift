@@ -22,6 +22,16 @@ import UniformTypeIdentifiers
             .composited(over: CIImage(color: CIColor(red: gray, green: gray, blue: gray, colorSpace: linear)!)).cropped(to: CGRect(x: 0, y: 0, width: width, height: height))
     }
 
+    /// The same with eight fields of color around it.
+    private func colors(_ width: Double, _ height: Double) -> CIImage {
+        var image = scene(width, height)
+        for number in 0..<8 {
+            let color = CIColor(red: [0.05, 0.5][number & 1], green: [0.05, 0.5][number >> 1 & 1], blue: [0.05, 0.5][number >> 2], colorSpace: linear)!
+            image = CIImage(color: color).cropped(to: CGRect(x: width * (0.04 + 0.24 * Double(number % 4)), y: height * (number < 4 ? 0.05 : 0.35), width: width * 0.2, height: height * 0.25)).composited(over: image)
+        }
+        return image
+    }
+
     private func photo(_ image: CIImage) throws -> DecodedPhoto {
         DecodedPhoto(source: try FrameDecoder(device: TestGPU.device).source(image, asShot: nil), format: .heic,
                      metadata: PhotoMetadata([:], pixelSize: PixelSize(width: Int(image.extent.width), height: Int(image.extent.height))))
@@ -69,7 +79,7 @@ import UniformTypeIdentifiers
         settings.geometry.crop = turns == 1 ? CGRect(x: 0.1, y: 0.1, width: 0.85, height: 0.85) : CGRect(x: 0.3, y: 0.1, width: 0.6, height: 0.7)
         let large = scene(1200, 900), video = try await look(large, settings).render(scene(400, 300), seconds: 0, scale: 1.0 / 3)
         let here = lamp(try await still(large, settings)), there = lamp(video)
-        #expect(abs(here.x - there.x) < 0.004 && abs(here.y - there.y) < 0.004, "\(here) \(there)")
+        #expect(abs(here.x - there.x) < 0.002 && abs(here.y - there.y) < 0.002, "\(here) \(there)")
     }
 
     @Test func aWiderVideoHasNoEmptyEdges() async throws {
@@ -85,9 +95,20 @@ import UniformTypeIdentifiers
         var settings = EditSettings()
         settings.film.isOn = true
         settings.light.contrast = 20
-        let large = scene(1200, 900), one = pixels(try await still(large, settings)), other = pixels(try await look(large, settings).render(scene(400, 300), seconds: 0, scale: 1.0 / 3))
-        let photo = one.values[one.size.width * 450 + 200], frame = other.values[other.size.width * 150 + 67]
-        #expect(abs(photo.x - frame.x) < 0.004 && abs(photo.y - frame.y) < 0.004 && abs(photo.z - frame.z) < 0.004, "\(photo) \(frame)")
+        settings.halation.isOn = true
+        let large = colors(1200, 900), one = pixels(try await still(large, settings)), other = pixels(try await look(large, settings).render(colors(400, 300), seconds: 0, scale: 1.0 / 3))
+        #expect(one.size == PixelSize(width: 1200, height: 900) && other.size == PixelSize(width: 400, height: 300))
+        var sum = 0.0
+        for y in 0..<300 {
+            for x in 0..<400 {
+                // The nine pixels of the photo that are one of the frame.
+                var photo = SIMD4<Float>()
+                for row in 0..<3 { for column in 0..<3 { photo += one.values[(y * 3 + row) * 1200 + x * 3 + column] / 9 } }
+                let frame = other.values[y * 400 + x]
+                sum += Lab(rec2020: SIMD3(Double(photo.x), Double(photo.y), Double(photo.z))).difference(Lab(rec2020: SIMD3(Double(frame.x), Double(frame.y), Double(frame.z))))
+            }
+        }
+        #expect(sum / 120_000 <= 1.5, "\(sum / 120_000)")
     }
 
     @Test func grainChangesFifteenTimesASecond() async throws {

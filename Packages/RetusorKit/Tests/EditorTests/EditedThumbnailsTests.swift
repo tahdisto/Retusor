@@ -92,4 +92,33 @@ import TestSupport
         try Data("no photo".utf8).write(to: url)
         #expect(await thumbnails.picture(url, document { $0.light.exposure = 1 }) == nil)
     }
+
+    @Test func anotherPhotosEditsAreNotShown() async throws {
+        let url = try photo(), store = EditStore(appData: folder.appending(path: "App")), left = CGRect(x: 0.1, y: 0.1, width: 0.3, height: 0.8)
+        #expect(await thumbnails.picture(of: url, from: store) == nil)
+        var edited = document { $0.light.exposure = -1 }
+        edited.photo = await decoder.stamp(url)
+        try await store.save(edited, for: .file(url))
+        let dark = try #require(await thumbnails.picture(of: url, from: store)), plain = try #require(await thumbnails.picture(url, document { _ in }))
+        #expect(mean(dark, left).y < mean(plain, left).y - 30)
+        edited.photo = PhotoStamp(width: 1, height: 1, date: nil)
+        try await store.save(edited, for: .file(url))
+        #expect(await thumbnails.picture(of: url, from: store) == nil)
+    }
+
+    @Test func damagedEditsGiveTheUneditedOne() async throws {
+        let url = try photo(), store = EditStore(appData: folder.appending(path: "App"))
+        try Data("{".utf8).write(to: url.appendingPathExtension("retusor"))
+        #expect(await thumbnails.picture(of: url, from: store) == nil)
+        #expect(FileManager.default.fileExists(atPath: url.path + ".retusor"))
+    }
+
+    /// Made from memory: by then the file may be on a disk that's gone.
+    @Test func theOpenPhotosPictureNeedsNoFile() async throws {
+        let url = try photo(), open = try await decoder.decode(url), read = try #require(await thumbnails.picture(url, document { $0.light.exposure = -1 }))
+        try FileManager.default.removeItem(at: url)
+        let picture = try #require(await thumbnails.picture(open, document { $0.light.exposure = -1 }))
+        #expect(picture.size == read.size && abs(mean(picture).y - mean(read).y) < 1)
+        #expect(await thumbnails.picture(url, document { $0.light.exposure = -1 }) == nil)
+    }
 }

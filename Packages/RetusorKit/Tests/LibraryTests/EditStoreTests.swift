@@ -252,4 +252,34 @@ import Testing
         #expect(await store.peek(.photos("one")) == nil)
         #expect(try await store.remove(.photos("one"), ifStill: one))
     }
+
+    @Test func aPeekKnowsAnotherPhotosEdits() async throws {
+        var saved = document(exposure: 1)
+        saved.photo = PhotoStamp(width: 4032, height: 3024, date: "2026:05:01 10:00:00")
+        try await store.save(saved, for: .file(photo))
+        #expect(await store.peek(.file(photo), stamp: saved.photo) == saved)
+        #expect(await store.peek(.file(photo), stamp: PhotoStamp(width: 300, height: 200, date: nil)) == nil)
+        #expect(try contents(folder) == ["IMG_0001.HEIC", "IMG_0001.HEIC.retusor"])
+    }
+
+    @Test func aFoldersEditsInTheAppMoveTogether() async throws {
+        let inside = folder.appending(path: "Day 1/IMG_0002.HEIC", directoryHint: .notDirectory), beside = folder.deletingLastPathComponent().appending(path: "Photos 2/IMG_0003.HEIC", directoryHint: .notDirectory)
+        for (number, url) in [photo, inside, beside].enumerated() { try await store.save(document(exposure: Double(number + 1)), for: .file(url), isGone: true) }
+        func dates() throws -> [Double] { try contents(appData).map { (try files.attributesOfItem(atPath: appData.appending(path: $0).path)[.modificationDate] as! Date).timeIntervalSince1970 }.sorted() }
+        let before = try dates()
+        let new = folder.deletingLastPathComponent().appending(path: "Holiday", directoryHint: .isDirectory)
+        await store.move(in: folder, to: new)
+        #expect(await store.peek(.file(new.appending(path: "IMG_0001.HEIC", directoryHint: .notDirectory)))?.settings.light.exposure == 1)
+        #expect(await store.peek(.file(new.appending(path: "Day 1/IMG_0002.HEIC", directoryHint: .notDirectory)))?.settings.light.exposure == 2)
+        #expect(await store.peek(.file(photo)) == nil)
+        #expect(await store.peek(.file(beside))?.settings.light.exposure == 3)
+        // Which of two copies is the newer one is told by these.
+        #expect(try zip(before, dates()).allSatisfy { abs($0 - $1) < 0.001 })
+        // Once more, as they have to know their new place.
+        await store.move(in: new, to: folder)
+        #expect(await store.peek(.file(photo))?.settings.light.exposure == 1)
+        // Beside a photo it's nobody's business where that is.
+        try await store.save(document(exposure: 1), for: .file(photo))
+        #expect(try !String(contentsOf: sidecar, encoding: .utf8).contains("Photos"))
+    }
 }

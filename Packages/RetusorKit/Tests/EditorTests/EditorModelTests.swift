@@ -889,6 +889,63 @@ import UniformTypeIdentifiers
         #expect(!model.isFileGone && model.settings.light.contrast == 30 && model.saveLocation == .besidePhoto(sidecar(url)) && exists(sidecar(url)))
     }
 
+    /// A disk that was pulled out is connected again, under another name.
+    @Test func aPhotoBackInAnotherPlaceIsFollowed() async throws {
+        let old = folder.appending(path: "Card", directoryHint: .isDirectory), new = folder.appending(path: "Card 1", directoryHint: .isDirectory), away = folder.appending(path: "Away")
+        try FileManager.default.createDirectory(at: old, withIntermediateDirectories: true)
+        let url = try photo("Card/a.png"), there = new.appending(path: "a.png", directoryHint: .notDirectory)
+        await model.open(url, as: .file(url))
+        model.change { $0.light.exposure = 1 }
+        await model.flush()
+        try FileManager.default.moveItem(at: old, to: away)
+        await model.lookForFile()
+        #expect(model.isFileGone)
+        model.change { $0.light.contrast = 30 }
+        #expect(await model.flush() && model.saveLocation == .appData)
+        try FileManager.default.moveItem(at: away, to: new)
+        await model.folderMoved(from: old, to: new)
+        #expect(!model.isFileGone && model.notice == nil && model.url == there && model.saveLocation == .besidePhoto(sidecar(there)))
+        let again = Self.make(folder)
+        await again.open(there, as: .file(there))
+        #expect(again.settings.light.exposure == 1 && again.settings.light.contrast == 30)
+        // What's in no folder that moved stays.
+        await model.folderMoved(from: folder.appending(path: "Card"), to: old)
+        #expect(model.url == there)
+    }
+
+    /// Two cards, and a photo on each by the same name.
+    @Test func editsOfAnotherCardAreLeftForIt() async throws {
+        let files = FileManager.default, dcim = folder.appending(path: "Card", directoryHint: .isDirectory), first = folder.appending(path: "First"), second = folder.appending(path: "Second")
+        try files.createDirectory(at: dcim, withIntermediateDirectories: true)
+        let url = try photo("Card/IMG_0001.png", gray: 0.2, size: PixelSize(width: 400, height: 300))
+        await model.open(url, as: .file(url))
+        model.change { $0.light.contrast = 40 }
+        await model.flush()
+        try files.moveItem(at: dcim, to: second)
+        // The other one is edited while it's pulled out.
+        try files.createDirectory(at: dcim, withIntermediateDirectories: true)
+        _ = try photo("Card/IMG_0001.png", gray: 0.7)
+        let one = Self.make(folder)
+        await one.open(url, as: .file(url))
+        try files.moveItem(at: dcim, to: first)
+        await one.lookForFile()
+        one.change { $0.light.exposure = 1 }
+        await one.flush()
+        try files.moveItem(at: second, to: dcim)
+        let two = Self.make(folder)
+        await two.open(url, as: .file(url))
+        #expect(two.settings.light.contrast == 40 && two.settings.light.exposure == 0 && two.notice == nil)
+        #expect(try files.contentsOfDirectory(atPath: dcim.path).sorted() == ["IMG_0001.png", "IMG_0001.png.retusor"])
+        two.change { $0.light.shadows = 10 }
+        await two.flush()
+        // And the first one again.
+        try files.moveItem(at: dcim, to: second)
+        try files.moveItem(at: first, to: dcim)
+        let last = Self.make(folder)
+        await last.open(url, as: .file(url))
+        #expect(last.settings.light.exposure == 1 && last.settings.light.contrast == 0 && last.saveLocation == .besidePhoto(sidecar(url)))
+    }
+
     @Test func theSameFileBackIsNotReadAgain() async throws {
         let url = try photo("a.png"), away = folder.appending(path: "away.png")
         await model.open(url, as: .file(url))

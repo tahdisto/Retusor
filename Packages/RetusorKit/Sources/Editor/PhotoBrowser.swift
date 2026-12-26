@@ -59,8 +59,8 @@ public enum BrowserSource: Hashable, Sendable {
     public private(set) var treeVersion = 0
     /// The photo that's open, or the one selected last.
     public private(set) var current: PhotoID?
-    /// The current photo is at another path now, as its folder was renamed.
-    @ObservationIgnored public var photoMoved: ((_ from: URL, _ to: URL) -> Void)?
+    /// A folder is at another path now, with everything in it.
+    @ObservationIgnored public var folderMoved: ((_ from: URL, _ to: URL) -> Void)?
 
     /// `library` is an album's identifier, or the name of what isn't one.
     private struct Kept: Codable { var sort = PhotoSort.taken; var folder, library: String? }
@@ -73,6 +73,15 @@ public enum BrowserSource: Hashable, Sendable {
     @ObservationIgnored private var reading: Task<Void, Never>?
     @ObservationIgnored private var albumWatch: Task<Void, Never>?
     @ObservationIgnored private var items: [PhotoItem] = []
+    /// Goes up with every list shown, so that what was worked out from an earlier one isn't put on this one.
+    @ObservationIgnored private var version = 0
+    /// Readings of the folder on screen, counted as they begin, and the last one that was shown.
+    @ObservationIgnored private var readings = (asked: 0, shown: 0)
+    /// What was current when its folder went away, for when that's back.
+    @ObservationIgnored private var away: PhotoID?
+    /// The folders in the one on screen, and what leads to it from the sidebar's.
+    @ObservationIgnored private var shownFolders: [URL] = []
+    @ObservationIgnored private var trail: [UInt64] = []
     /// Goes up with every folder asked for, so that a slow one knows it's late.
     @ObservationIgnored private var ticket = 0
     @ObservationIgnored private var isUpdating = false
@@ -115,11 +124,13 @@ public enum BrowserSource: Hashable, Sendable {
 
     /// Shows what was shown when the app was closed.
     public func start() async {
-        savedFolders = await folders.savedFolders()
+        let moves = await lookAtFolders()
         watch()
         followAccess()
         guard source == nil else { return }
-        let kept = Self.kept(storage), last = kept.folder.map { URL(filePath: $0, directoryHint: .isDirectory) }
+        let kept = Self.kept(storage)
+        var last = kept.folder.map { URL(filePath: $0, directoryHint: .isDirectory) }
+        for (old, new) in moves { last = last.map { Self.moved($0, from: old, to: new) } }
         if let name = kept.library, library != nil {
             await show(name == "recents" ? .recents : name == "favorites" ? .favorites : .album(name))
         } else if let last, savedFolders.contains(where: { Self.isInside(last, $0.url) }) {
@@ -132,14 +143,14 @@ public enum BrowserSource: Hashable, Sendable {
     /// Call with a folder the person has just chosen or dropped.
     public func addFolder(_ url: URL) async {
         guard let id = try? await folders.add(url) else { return }
-        savedFolders = await folders.savedFolders()
+        await lookAtFolders()
         watch()
         if let folder = savedFolders.first(where: { $0.id == id }) { await show(.folder(folder.url)) }
     }
 
     public func locateFolder(_ id: UUID, at url: URL) async {
         guard (try? await folders.locate(id, at: url)) != nil else { return }
-        savedFolders = await folders.savedFolders()
+        await lookAtFolders()
         watch()
         if let folder = savedFolders.first(where: { $0.id == id }) { await show(.folder(folder.url)) }
     }
@@ -147,19 +158,39 @@ public enum BrowserSource: Hashable, Sendable {
     public func removeFolder(_ id: UUID) async {
         guard let folder = savedFolders.first(where: { $0.id == id }) else { return }
         try? await folders.forget(id)
-        savedFolders = await folders.savedFolders()
+        await lookAtFolders()
         guard case .folder(let shown) = source, Self.isInside(shown, folder.url) else { return watch() }
         if let first = savedFolders.first { return await show(.folder(first.url)) }
         ticket += 1
         source = nil
         keep()
         watch()
-        publish([])
+        clear()
         state = .nothingAdded
     }
 
+    /// The one in the sidebar that a folder that isn't there was in. Nil if it's that one itself.
+    public func sidebarFolder(of folder: SavedFolder) -> SavedFolder? {
+        savedFolders.contains { $0.id == folder.id } ? nil : savedFolders.first { Self.isInside(folder.url, $0.url) }
+    }
+
     /// For the tree in the sidebar.
-    public func subfolders(of url: URL) async -> [URL] { (try? await lister.list(url, sort: .name).folders) ?? [] }
+    public func subfolders(of url: URL) async -> [URL] { await FolderLister.folders(in: url) }
+
+    /// The sidebar's folders as they are now. What goes by their paths goes along with those that have moved. If the one on
+    /// screen has, its photos stay on screen.
+    @discardableResult private func lookAtFolders() async -> [(from: URL, to: URL)] {
+        savedFolders = await folders.savedFolders()
+        let moves = await folders.takeMoves()
+        for (old, new) in moves { await moved(from: old, to: new) }
+        return moves
+    }
+
+    private func moved(from old: URL, to new: URL) async {
+        relocate(from: old, to: new)
+        await store.move(in: old, to: new)
+        folderMoved?(old, new)
+    }
 
     // MARK: Photos
 
@@ -171,19 +202,23 @@ public enum BrowserSource: Hashable, Sendable {
         let ticket = ticket
         if source != self.source {
             self.source = source
+            (away, trail) = (nil, [])
             keep()
-            publish([])
+            clear()
             state = .reading
         }
         watch()
+        readings.asked += 1
+        let reading = readings.asked
         do {
-            let listing = try await lister.list(url, sort: sort), photos = await marked(listing.photos)
+            let listing = try await lister.list(url, sort: sort)
             guard ticket == self.ticket else { return }
-            publish(photos)
-            await complete(listing, of: url, ticket)
+            shownFolders = listing.folders
+            await publish(listing.photos, reading, ticket)
+            await publish(await lister.headers(of: listing, in: url).photos, reading, ticket)
+            await note(url, ticket)
         } catch {
-            guard ticket == self.ticket else { return }
-            await say(url)
+            await fail(url, ticket)
         }
     }
 
@@ -216,7 +251,8 @@ public enum BrowserSource: Hashable, Sendable {
         let before = access
         followAccess()
         if access != before, let source, source.library != nil { return await show(source) }
-        await followFolders()
+        await lookAtFolders()
+        watch()
         await relist()
     }
 
@@ -227,7 +263,9 @@ public enum BrowserSource: Hashable, Sendable {
         guard let index = list.index(of: id), items.indices.contains(index), items[index].marks.contains(.edited) != isEdited else { return }
         var photos = items
         if isEdited { photos[index].marks.insert(.edited) } else { photos[index].marks.remove(.edited) }
-        publish(photos)
+        guard let list = list as? ItemList else { return }
+        items = photos
+        adopt(ListUpdate(list: ItemList(list, changing: index, to: photos[index]), steps: .init(changed: [index])))
     }
 
     // MARK: Apple Photos
@@ -258,9 +296,10 @@ public enum BrowserSource: Hashable, Sendable {
         ticket += 1
         let ticket = ticket
         self.source = source
+        away = nil
         keep()
         access = library.access
-        publish([])
+        clear()
         guard access == .allowed || access == .limited else {
             state = access == .notAsked ? .askAccess : .noAccess(canChange: access == .denied)
             return
@@ -284,20 +323,31 @@ public enum BrowserSource: Hashable, Sendable {
 
     /// Edits kept in the app came or went, which the library knows nothing of.
     private func markLibrary(_ id: PhotoID) async {
+        guard list is MarkedList else { return }
+        let names = await store.names()
+        // By now it may be another list.
         guard let library = list as? MarkedList, let index = library.index(of: id) else { return }
-        let marked = MarkedList(library.unmarked, await store.names())
-        guard list.index(of: id) == index else { return }
-        adopt(ListUpdate(list: marked, steps: .init(changed: [index])))
+        adopt(ListUpdate(list: MarkedList(library.unmarked, names), steps: .init(changed: [index])))
     }
+
+    /// Looking for a photo in the library's list takes a while, and after ⌘A there may be very many.
+    private static let mostSearches = 100
 
     /// A new version of the list on screen, however long: only what's selected is looked for in it.
     private func adopt(_ update: ListUpdate) {
+        version += 1
         state = update.list.count == 0 ? .empty : .photos
-        let selected = selection.filter { $0 < list.count }.map { list[$0].id }, place = current.flatMap { list.index(of: $0) }
+        let isLong = selection.count > Self.mostSearches, places = isLong ? update.places(of: selection) : nil
+        let selected = isLong ? places == nil ? [current].compactMap(\.self) : [] : selection.filter { $0 < list.count }.map { list[$0].id }
+        let place = current.flatMap { list.index(of: $0) }
         isUpdating = true
         defer { isUpdating = false }
         list = update.list
-        selection = IndexSet(selected.compactMap { update.list.index(of: $0) })
+        selection = places ?? IndexSet(selected.compactMap { update.list.index(of: $0) })
+        if current == nil, let away, let index = update.list.index(of: away) {
+            (current, self.away) = (away, nil)
+            if selection.isEmpty { selection = [index] }
+        }
         if let place, let current, update.list.index(of: current) == nil {
             // Gone: the one that has its place now.
             self.current = update.list.count == 0 ? nil : update.list[min(place, update.list.count - 1)].id
@@ -311,25 +361,44 @@ public enum BrowserSource: Hashable, Sendable {
     private func relist() async {
         guard case .folder(let url) = source else { return }
         let ticket = ticket
+        readings.asked += 1
+        let reading = readings.asked
         do {
             // The dates of new photos first, so that these don't jump to their places.
-            let listing = try await lister.list(url, sort: sort), dated = await lister.headers(of: listing, in: url), photos = await marked(dated.photos)
+            let listing = try await lister.list(url, sort: sort), dated = await lister.headers(of: listing, in: url)
             guard ticket == self.ticket else { return }
-            publish(photos)
+            if shownFolders != listing.folders {
+                shownFolders = listing.folders
+                treeVersion += 1
+            }
+            await publish(dated.photos, reading, ticket)
+            if trail.isEmpty { await note(url, ticket) }
         } catch {
-            guard ticket == self.ticket else { return }
-            await say(url)
+            await fail(url, ticket)
         }
     }
 
-    private func complete(_ listing: FolderListing, of url: URL, _ ticket: Int) async {
-        let dated = await lister.headers(of: listing, in: url), photos = await marked(dated.photos)
+    /// Remembers how to find the folder on screen again when it, or one it's in, is renamed.
+    private func note(_ url: URL, _ ticket: Int) async {
+        guard let root = savedFolders.first(where: { $0.state == .ready && Self.isInside(url, $0.url) }) else { return }
+        let found = await FolderLister.trail(from: root.url, to: url)
+        if ticket == self.ticket { trail = found }
+    }
+
+    /// The folder on screen can't be read. It may only be called something else now.
+    private func fail(_ url: URL, _ ticket: Int) async {
         guard ticket == self.ticket else { return }
-        publish(photos)
+        if !trail.isEmpty, let root = savedFolders.first(where: { $0.state == .ready && Self.isInside(url, $0.url) }),
+           let new = await FolderLister.follow(trail, from: root.url), ticket == self.ticket, source == .folder(url), Self.path(new) != Self.path(url) {
+            await moved(from: url, to: new)
+            return await relist()
+        }
+        guard ticket == self.ticket, source == .folder(url) else { return }
+        await say(url)
     }
 
     /// With those whose edits are in the app's own folder.
-    private func marked(_ photos: [PhotoItem]) async -> [PhotoItem] {
+    private nonisolated static func marked(_ photos: [PhotoItem], _ store: EditStore) async -> [PhotoItem] {
         let edited = await store.edited(among: photos.map(\.id))
         guard !edited.isEmpty else { return photos }
         return photos.map { item in
@@ -342,20 +411,37 @@ public enum BrowserSource: Hashable, Sendable {
 
     /// Why a folder can't be shown.
     private func say(_ url: URL) async {
-        savedFolders = await folders.savedFolders()
-        let root = savedFolders.first { Self.isInside(url, $0.url) }
-        publish([])
-        state = .unavailable(root.flatMap { $0.state == .ready ? nil : $0 } ?? SavedFolder(id: root?.id ?? UUID(), url: url, state: .missing))
+        await lookAtFolders()
+        // It was only somewhere else.
+        guard source == .folder(url) else { return await relist() }
+        let root = savedFolders.first { Self.isInside(url, $0.url) }, left = current ?? away
+        clear()
+        away = left
+        // The sidebar's own folder can be chosen again, or taken out of the sidebar. One inside it can't.
+        let missing = SavedFolder(id: root.flatMap { Self.path($0.url) == Self.path(url) ? $0.id : nil } ?? UUID(), url: url, state: .missing)
+        state = .unavailable(root.flatMap { $0.state == .ready ? nil : $0 } ?? missing)
     }
 
-    private func publish(_ photos: [PhotoItem]) {
-        state = photos.isEmpty ? .empty : .photos
-        var update = FolderLister.update(from: items, to: photos)
-        // What's on screen is the library's.
-        if list is MarkedList { update.steps = nil }
-        guard update.steps != ListUpdate.Steps() else { return }
-        items = photos
-        adopt(update)
+    /// Puts what was read on screen, unless something newer is there already. The two lists are compared off the main thread:
+    /// with many photos that takes longer than a frame.
+    private func publish(_ photos: [PhotoItem], _ reading: Int, _ ticket: Int) async {
+        let photos = await Self.marked(photos, store)
+        while ticket == self.ticket, reading >= readings.shown {
+            let version = version, update = await Self.compared(items, photos)
+            guard version == self.version, ticket == self.ticket, reading >= readings.shown else { continue }
+            readings.shown = reading
+            state = photos.isEmpty ? .empty : .photos
+            guard update.steps != ListUpdate.Steps() else { return }
+            items = photos
+            return adopt(update)
+        }
+    }
+
+    private nonisolated static func compared(_ old: [PhotoItem], _ new: [PhotoItem]) async -> ListUpdate { FolderLister.update(from: old, to: new) }
+
+    private func clear() {
+        items = []
+        adopt(ListUpdate(list: ItemList([])))
     }
 
     // MARK: Following the disk
@@ -389,16 +475,20 @@ public enum BrowserSource: Hashable, Sendable {
     }
 
     private func look(at changes: Set<FolderWatcher.Change>) async {
-        treeVersion += 1
         if changes.contains(where: { if case .root = $0 { true } else { false } }) {
-            await followFolders()
+            treeVersion += 1
+            await lookAtFolders()
+            watch()
             return await relist()
         }
-        guard case .folder(let url) = source else { return }
+        guard case .folder(let url) = source else { return treeVersion += 1 }
         let shown = Self.path(url)
+        // An autosave changes the folder on screen and nothing in the tree. Reading it tells whether something did.
+        if changes.contains(where: { if case .contents(let folder) = $0 { Self.path(folder) != shown } else { true } }) { treeVersion += 1 }
         let isAboutIt = changes.contains { change in
             switch change {
-            case .contents(let folder): Self.path(folder) == shown
+            // It's the folder around it that hears of a new name.
+            case .contents(let folder): Self.path(folder) == shown || Self.isInside(url, folder) && !FileManager.default.fileExists(atPath: shown)
             case .everything(let folder): Self.isInside(url, folder)
             case .root: true
             }
@@ -406,38 +496,26 @@ public enum BrowserSource: Hashable, Sendable {
         if isAboutIt { await relist() }
     }
 
-    /// Finds the sidebar's folders again. If the one on screen is somewhere else now, its photos stay on screen.
-    private func followFolders() async {
-        let before = savedFolders, now = await folders.savedFolders()
-        savedFolders = now
-        defer { watch() }
-        guard case .folder(let shown) = source else { return }
-        for old in before {
-            guard let new = now.first(where: { $0.id == old.id }), new.state == .ready, new.url != old.url, Self.isInside(shown, old.url) else { continue }
-            func moved(_ url: URL, isFolder: Bool) -> URL {
-                let rest = Self.path(url).dropFirst(Self.path(old.url).count).drop { $0 == "/" }
-                return rest.isEmpty ? new.url : new.url.appending(path: rest, directoryHint: isFolder ? .isDirectory : .notDirectory)
-            }
-            func moved(_ id: PhotoID) -> PhotoID { if case .file(let url) = id { .file(moved(url, isFolder: false)) } else { id } }
-            source = .folder(moved(shown, isFolder: true))
-            keep()
-            let photos = items.map { item in
-                var item = item
-                item.id = moved(item.id)
-                item.others = item.others.map { moved($0, isFolder: false) }
-                return item
-            }
-            for id in await store.edited(among: items.map(\.id)) { await store.move(id, to: moved(id)) }
-            let earlier = current, selected = selection
-            isUpdating = true
-            (items, list) = (photos, ItemList(photos))
-            current = earlier.map(moved)
-            selection = selected
-            isUpdating = false
-            for reader in readers.values { reader.yield(ListUpdate(list: list)) }
-            if case .file(let from) = earlier, case .file(let to) = current { photoMoved?(from, to) }
-            return
+    /// The same photos under other paths.
+    private func relocate(from old: URL, to new: URL) {
+        guard case .folder(let shown) = source, Self.isInside(shown, old) else { return }
+        func moved(_ id: PhotoID) -> PhotoID { if case .file(let url) = id { .file(Self.moved(url, from: old, to: new)) } else { id } }
+        source = .folder(Self.moved(shown, from: old, to: new))
+        keep()
+        let photos = items.map { item in
+            var item = item
+            item.id = moved(item.id)
+            item.others = item.others.map { Self.moved($0, from: old, to: new) }
+            return item
         }
+        let earlier = current, selected = selection
+        version += 1
+        isUpdating = true
+        (items, list, shownFolders) = (photos, ItemList(photos), shownFolders.map { Self.moved($0, from: old, to: new) })
+        (current, away) = (earlier.map(moved), away.map(moved))
+        selection = selected
+        isUpdating = false
+        for reader in readers.values { reader.yield(ListUpdate(list: list)) }
     }
 
     // MARK: Paths and storage
@@ -445,6 +523,13 @@ public enum BrowserSource: Hashable, Sendable {
     private static func path(_ url: URL) -> String {
         let path = url.resolvingSymlinksInPath().standardizedFileURL.path(percentEncoded: false)
         return path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path
+    }
+
+    /// Where something in a folder is once that folder is somewhere else.
+    private static func moved(_ url: URL, from old: URL, to new: URL) -> URL {
+        guard isInside(url, old) else { return url }
+        let rest = path(url).dropFirst(path(old).count).drop { $0 == "/" }
+        return rest.isEmpty ? new : new.appending(path: rest, directoryHint: url.hasDirectoryPath ? .isDirectory : .notDirectory)
     }
 
     private static func isInside(_ url: URL, _ folder: URL) -> Bool {

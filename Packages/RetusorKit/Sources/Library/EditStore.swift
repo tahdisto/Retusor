@@ -44,13 +44,14 @@ public actor EditStore {
     /// `stamp` is of the photo that's there now.
     public func load(_ photo: PhotoID, stamp: PhotoStamp? = nil) throws -> LoadedEdits {
         var result = LoadedEdits.none
+        if let stamp { bringBack(photo, stamp) }
         for copy in copies(of: photo) {
             switch read(copy) {
             case .damaged: return .damaged(backup: (try? setAside(copy, for: photo)) ?? copy)
             case .edits(let document):
                 guard let stamp, let made = document.photo, !made.isSamePhoto(as: stamp) else { return .edits(document) }
                 // The other copy may be the right one.
-                result = .anotherPhoto(backup: (try? setAside(copy, for: photo)) ?? copy)
+                result = .anotherPhoto(backup: (try? copy == ownCopy(of: photo) ? leave(copy, for: made, of: photo) : setAside(copy, for: photo)) ?? copy)
             case let other: return other
             }
         }
@@ -82,13 +83,12 @@ public actor EditStore {
         }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        let data = try encoder.encode(document)
-        if let beside, isReadable(beside) || !exists(beside), (try? data.write(to: beside, options: .atomic)) != nil {
+        if let beside, isReadable(beside) || !exists(beside), (try? encoder.encode(document).write(to: beside, options: .atomic)) != nil {
             if exists(own) { try? files.removeItem(at: own) }
             return .besidePhoto(beside)
         }
         try files.createDirectory(at: appData, withIntermediateDirectories: true)
-        try data.write(to: own, options: .atomic)
+        try encoder.encode(OwnCopy(document: document, place: Self.place(of: photo))).write(to: own, options: .atomic)
         return .appData
     }
 
@@ -119,20 +119,63 @@ public actor EditStore {
             guard (try? files.moveItem(at: own, to: backup(for: beside))) != nil else { return .appData }
             return .besidePhoto(beside)
         }
-        guard let data = try? Data(contentsOf: own), files.isWritableFile(atPath: beside.deletingLastPathComponent().path(percentEncoded: false)) else { return .appData }
+        guard case .edits(let document) = read(own), files.isWritableFile(atPath: beside.deletingLastPathComponent().path(percentEncoded: false)) else { return .appData }
         if exists(beside), (try? files.moveItem(at: beside, to: backup(for: beside))) == nil { return .appData }
-        guard (try? data.write(to: beside, options: .atomic)) != nil else { return .appData }
-        try files.removeItem(at: own)
-        return .besidePhoto(beside)
+        return try save(document, for: photo)
     }
 
     /// Takes edits kept in the app's folder along when the photo's folder is somewhere else now. Those beside the photo have
     /// moved with it.
     public func move(_ photo: PhotoID, to new: PhotoID) {
-        let from = ownCopy(of: photo), to = ownCopy(of: new)
-        guard from != to, exists(from) else { return }
-        if exists(to) { _ = try? setAside(to, for: new) }
-        try? files.moveItem(at: from, to: to)
+        move(ownCopy(of: photo), to: ownCopy(of: new), new)
+    }
+
+    /// The same for every photo in a folder, on screen or not.
+    public func move(in folder: URL, to new: URL) {
+        guard let start = Self.place(of: .file(folder)).map({ $0.hasSuffix("/") ? $0 : $0 + "/" }) else { return }
+        for name in names().names {
+            let copy = appData.appending(path: name, directoryHint: .notDirectory)
+            guard let header = (try? Data(contentsOf: copy)).flatMap({ try? JSONDecoder().decode(Header.self, from: $0) }), let place = header.place, place.hasPrefix(start) else { continue }
+            let photo = PhotoID.file(new.appending(path: place.dropFirst(start.count), directoryHint: .notDirectory))
+            if name == Self.ownName(of: .file(URL(filePath: place, directoryHint: .notDirectory))) {
+                move(copy, to: ownCopy(of: photo), photo)
+            } else if let made = header.photo {
+                move(copy, to: ownCopy(of: photo, left: made), photo)
+            }
+        }
+    }
+
+    private func move(_ copy: URL, to new: URL, _ photo: PhotoID) {
+        guard copy != new, exists(copy) else { return }
+        if exists(new) { _ = try? setAside(new, for: photo) }
+        guard (try? files.moveItem(at: copy, to: new)) != nil else { return }
+        // It says where its photo is. Whatever else it says stays as it is, and so does its date, which tells the newer of two.
+        let date = try? files.attributesOfItem(atPath: new.path(percentEncoded: false))[.modificationDate]
+        guard let data = try? Data(contentsOf: new), var contents = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+        contents["place"] = Self.place(of: photo)
+        guard let changed = try? JSONSerialization.data(withJSONObject: contents, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]) else { return }
+        try? changed.write(to: new, options: .atomic)
+        if let date { try? files.setAttributes([.modificationDate: date], ofItemAtPath: new.path(percentEncoded: false)) }
+    }
+
+    // MARK: Two photos by one name
+
+    /// Edits kept in the app for a photo on a card that's pulled out, while another card has a photo by that name. They wait
+    /// for theirs.
+    private func leave(_ copy: URL, for made: PhotoStamp, of photo: PhotoID) throws -> URL {
+        let place = ownCopy(of: photo, left: made)
+        if exists(place) { _ = try setAside(place, for: photo) }
+        try files.moveItem(at: copy, to: place)
+        return place
+    }
+
+    private func bringBack(_ photo: PhotoID, _ stamp: PhotoStamp) {
+        let left = ownCopy(of: photo, left: stamp), own = ownCopy(of: photo)
+        guard exists(left) else { return }
+        if exists(own) {
+            guard case .edits(let document) = read(own), let made = document.photo, !made.isSamePhoto(as: stamp), (try? leave(own, for: made, of: photo)) != nil else { return }
+        }
+        try? files.moveItem(at: left, to: own)
     }
 
     /// Where edits of this photo would go now.
@@ -144,9 +187,13 @@ public actor EditStore {
     // MARK: Looking
 
     /// The edits as they are, for a thumbnail or a mark. Unlike `load`, it leaves every file where it is.
-    public func peek(_ photo: PhotoID) -> EditDocument? {
-        guard let copy = copies(of: photo).first, case .edits(let document) = read(copy) else { return nil }
-        return document
+    public func peek(_ photo: PhotoID, stamp: PhotoStamp? = nil) -> EditDocument? {
+        for copy in copies(of: photo) {
+            guard case .edits(let document) = read(copy) else { return nil }
+            if let stamp, let made = document.photo, !made.isSamePhoto(as: stamp) { continue }
+            return document
+        }
+        return nil
     }
 
     /// Another one whenever the edits may be others. Nil without any.
@@ -162,7 +209,7 @@ public actor EditStore {
         public func contains(_ photo: PhotoID) -> Bool { !names.isEmpty && names.contains(EditStore.ownName(of: photo)) }
     }
 
-    public func names() -> Names { Names(names: Set((try? files.contentsOfDirectory(atPath: appData.path(percentEncoded: false))) ?? [])) }
+    public func names() -> Names { Names(names: Set(((try? files.contentsOfDirectory(atPath: appData.path(percentEncoded: false))) ?? []).filter { $0.hasSuffix(".retusor") })) }
 
     // MARK: Saved to Apple Photos
 
@@ -180,10 +227,10 @@ public actor EditStore {
         ((try? JSONDecoder().decode([String].self, from: Data(contentsOf: savedList))) ?? []).contains(Self.ownName(of: photo))
     }
 
-    /// Those with edits in the app's own folder. The folder is read once for all of them.
-    public func edited(among photos: [PhotoID]) -> Set<PhotoID> {
-        let there = names()
-        return Set(photos.filter(there.contains))
+    /// Those with edits in the app's own folder. The folder is read once for all of them, and nobody else waits meanwhile.
+    public nonisolated func edited(among photos: [PhotoID]) async -> Set<PhotoID> {
+        let there = await names()
+        return there.names.isEmpty ? [] : Set(photos.filter(there.contains))
     }
 
     // MARK: Files
@@ -195,13 +242,47 @@ public actor EditStore {
 
     private func ownCopy(of photo: PhotoID) -> URL { appData.appending(path: Self.ownName(of: photo), directoryHint: .notDirectory) }
 
-    private static func ownName(of photo: PhotoID) -> String {
-        let identity = switch photo {
-        case .file(let url): "file " + url.standardizedFileURL.path(percentEncoded: false)
-        case .photos(let id): "photos " + id
-        }
-        return SHA256.hash(data: Data(identity.utf8)).map { String(format: "%02x", $0) }.joined() + ".retusor"
+    /// For edits that wait for the photo they were made on.
+    private func ownCopy(of photo: PhotoID, left stamp: PhotoStamp) -> URL {
+        // However it lies.
+        let name = "\(min(stamp.width, stamp.height)) \(max(stamp.width, stamp.height)) \(stamp.date ?? "") " + Self.ownName(of: photo)
+        return appData.appending(path: Self.name(name), directoryHint: .notDirectory)
     }
+
+    private static func place(of photo: PhotoID) -> String? {
+        if case .file(let url) = photo { url.standardizedFileURL.path(percentEncoded: false) } else { nil }
+    }
+
+    private static func ownName(of photo: PhotoID) -> String {
+        switch photo {
+        case .file(let url): name("file " + url.standardizedFileURL.path(percentEncoded: false))
+        case .photos(let id): name("photos " + id)
+        }
+    }
+
+    /// Asked for of every photo in a folder, so it's put together by hand.
+    private static func name(_ identity: String) -> String {
+        let digits = Array("0123456789abcdef".utf8)
+        var name: [UInt8] = []
+        name.reserveCapacity(72)
+        for byte in SHA256.hash(data: Data(identity.utf8)) { name += [digits[Int(byte >> 4)], digits[Int(byte & 15)]] }
+        return String(decoding: name, as: UTF8.self) + ".retusor"
+    }
+
+    /// What's kept in the app also says where its photo is, as its name can't be read back. Not so beside a photo, or in the
+    /// library, where that's nobody's business.
+    private struct OwnCopy: Encodable {
+        let document: EditDocument
+        let place: String?
+        private enum Key: CodingKey { case place }
+        func encode(to encoder: any Encoder) throws {
+            try document.encode(to: encoder)
+            var container = encoder.container(keyedBy: Key.self)
+            try container.encodeIfPresent(place, forKey: .place)
+        }
+    }
+
+    private struct Header: Decodable { var format: Int, photo: PhotoStamp?, place: String? }
 
     /// Those that can be read, the newest first.
     private func copies(of photo: PhotoID) -> [URL] {

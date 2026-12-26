@@ -61,7 +61,9 @@ struct EmptyState: View {
                 } description: {
                     Text(Self.reason(folder.state))
                 } actions: {
-                    if browser.savedFolders.contains(where: { $0.id == folder.id }) {
+                    if let around = browser.sidebarFolder(of: folder) {
+                        Button("Show “\(around.name)”") { state.show(.folder(around.url)) }.buttonStyle(.glassProminent)
+                    } else if browser.savedFolders.contains(where: { $0.id == folder.id }) {
                         Button(folder.state == .needsAccess ? "Allow…" : "Locate…") { state.locatePanel(folder) }.buttonStyle(.glassProminent)
                         Button("Remove from Sidebar") { state.remove(folder) }
                     }

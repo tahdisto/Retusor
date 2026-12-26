@@ -70,7 +70,11 @@ enum CenterMode { case grid, photo }
     /// The one a command about a photo is for.
     var shownPhoto: PhotoID? { mode == .photo ? model.openID : browser.current }
     /// Something is asked over the window, which waits for it.
-    var hasSheet: Bool { exports || picksFromPhotos }
+    var hasSheet: Bool { exports || picksFromPhotos || isAsking }
+    /// A question about the open photo waits for its answer.
+    private var isAsking = false
+    /// Thumbnails wait for that. Behind the grid it may take as long as it likes.
+    var isOpeningPhoto: Bool { mode == .photo && model.phase == .loading }
     var exports = false { didSet { if exports, !oldValue { finishTyping() } } }
     /// As they were for the last file, also after the app was closed.
     var exportOptions = AppState.savedExportOptions {
@@ -100,13 +104,13 @@ enum CenterMode { case grid, photo }
             loader = ThumbnailLoader(cache: thumbnails, store: store, library: library)
             edited = EditedThumbnails(renderer: try Renderer(device: device), decoder: PhotoDecoder(device: device))
             loader.edited = { [edited] item in
-                guard case .file(let url) = item.id, let document = await store.peek(item.id) else { return nil }
-                return await edited.picture(url, document)
+                guard case .file(let url) = item.id else { return nil }
+                return await edited.picture(of: url, from: store)
             }
             thumbnails.trim()
             // The last run's.
             try? files.removeItem(at: copies)
-            browser.photoMoved = { [model] _, place in Task { await model.moved(to: place) } }
+            browser.folderMoved = { [model] old, new in Task { await model.folderMoved(from: old, to: new) } }
         } catch {
             let alert = NSAlert()
             alert.messageText = "Retușor can't start on this Mac."
@@ -197,7 +201,6 @@ enum CenterMode { case grid, photo }
         finishTyping()
         guard canEdit, model.canSaveToPhotos else { return }
         Task {
-            let left = model.changedPicture()
             switch model.saveWarning {
             case .joins:
                 guard await confirm("Save over the edits made in Photos?", "They become part of the picture and can't be adjusted in Photos anymore. Revert to Original there still brings back the photo as it was taken.", "Save") else { return }
@@ -205,6 +208,7 @@ enum CenterMode { case grid, photo }
                 guard await confirm("Replace the edits made in Photos?", "You started from the original, so the photo is saved without them. Revert to Original in Photos still brings back the photo as it was taken.", "Replace") else { return }
             case nil: break
             }
+            let left = model.changedPicture()
             await model.saveToPhotos()
             if let left { await showEdits(left) }
         }
@@ -220,14 +224,18 @@ enum CenterMode { case grid, photo }
         }
     }
 
+    /// A yes is only for the photo it was asked about.
     private func confirm(_ question: String, _ consequence: String, _ yes: String) async -> Bool {
+        let photo = model.openID
+        isAsking = true
+        defer { isAsking = false }
         let alert = NSAlert()
         alert.messageText = question
         alert.informativeText = consequence
         alert.addButton(withTitle: yes)
         alert.addButton(withTitle: "Cancel")
-        guard let window = NSApp.mainWindow else { return alert.runModal() == .alertFirstButtonReturn }
-        return await alert.beginSheetModal(for: window) == .alertFirstButtonReturn
+        let answer = if let window = NSApp.mainWindow { await alert.beginSheetModal(for: window) } else { alert.runModal() }
+        return answer == .alertFirstButtonReturn && model.openID == photo
     }
 
     /// The person has said which edits of a photo are to stay.
@@ -286,6 +294,7 @@ enum CenterMode { case grid, photo }
     private func openPhoto(_ id: PhotoID, first: ThumbnailPicture? = nil, after pause: Duration = .zero) {
         finishTyping()
         request += 1
+        let request = request
         isCopying = false
         mode = .photo
         Task {
@@ -306,16 +315,15 @@ enum CenterMode { case grid, photo }
             guard case .file(let url) = id else { return }
             // Going through a folder would leave nothing else in that menu.
             if first == nil { NSDocumentController.shared.noteNewRecentDocumentURL(url) }
+            // Back in the grid, or on to another photo, while this one was opening: nothing may pull the person back.
+            var isWanted: Bool { mode == .photo && request == self.request && model.openID == id }
+            guard isWanted else { return }
             await askForFolder()
-            await showNeighbors(of: url)
+            // The other photos in the folder, if it's open to the app.
+            let folder = url.deletingLastPathComponent()
+            if browser.list.index(of: id) == nil, await model.mayUse(folder), isWanted { await browser.show(.folder(folder)) }
+            if isWanted { browser.select(id) }
         }
-    }
-
-    /// The other photos in the folder, if it's open to the app.
-    private func showNeighbors(of url: URL) async {
-        let folder = url.deletingLastPathComponent(), id = PhotoID.file(url)
-        if browser.list.index(of: id) == nil, await model.mayUse(folder) { await browser.show(.folder(folder)) }
-        if model.openID == id { browser.select(id) }
     }
 
     /// `item` is what the system's photo picker handed over.

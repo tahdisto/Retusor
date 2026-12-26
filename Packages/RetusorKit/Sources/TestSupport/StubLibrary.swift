@@ -183,8 +183,8 @@ public final class StubLibrary: PhotoLibrary {
         return state.withLockUnchecked { Self.look(id, $0.photos[id]!) }
     }
 
-    public func video(of id: String, into folder: URL) async throws -> URL {
-        note("video")
+    public func video(of id: String, base: EditBase, into folder: URL) async throws -> URL {
+        note("video \(base.rawValue)")
         guard let video = state.withLockUnchecked({ $0.photos[id]?.video }) else { throw PhotoLibraryError.gone }
         let copy = folder.appending(path: "\(UUID().uuidString).mov")
         try FileManager.default.copyItem(at: video, to: copy)

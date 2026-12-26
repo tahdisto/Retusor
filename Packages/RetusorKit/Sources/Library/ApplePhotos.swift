@@ -245,7 +245,11 @@ public final class ApplePhotos: PhotoLibrary {
         // Asked to change one that can't be changed, Photos would end the app.
         guard asset.canPerform(.content) else { throw PhotoLibraryError.readOnly }
         guard LibraryPhoto(asset).mark.isSame(as: save.expected) else { throw PhotoLibraryError.changedElsewhere }
-        let (input, _) = try await input(of: asset, base: .underOurs) { _ in }
+        let (input, found) = try await input(of: asset, base: .underOurs) { _ in }
+        // Its video comes with what's under our edit, while the still is the one that was taken: the halves would differ.
+        if case .live = save.content, save.edits.base == .taken, found == .foreign || Self.isMadeOnAnEdit(asset) {
+            throw PhotoLibraryError.failed("The video of this Live Photo has edits from another app, which can't be left out.")
+        }
         let output = PHContentEditingOutput(contentEditingInput: input.value)
         output.adjustmentData = PHAdjustmentData(formatIdentifier: StoredEdits.format, formatVersion: String(EditDocument.currentFormat), data: try JSONEncoder().encode(save.edits))
         switch save.content {
@@ -301,8 +305,21 @@ public final class ApplePhotos: PhotoLibrary {
         try await still(place, isHEIC ? .heic : .jpeg, identifier)
     }
 
-    public func video(of id: String, into folder: URL) async throws -> URL {
-        guard let asset = Self.asset(id), let video = PHAssetResource.assetResources(for: asset).first(where: { $0.type == .pairedVideo }) else { throw PhotoLibraryError.gone }
+    /// Whether something was there before our edit that isn't as it was taken.
+    private static func isMadeOnAnEdit(_ asset: PHAsset) -> Bool {
+        PHAssetResource.assetResources(for: asset).contains { $0.type == .adjustmentBasePhoto || $0.type == .adjustmentBasePairedVideo }
+    }
+
+    public func video(of id: String, base: EditBase, into folder: URL) async throws -> URL {
+        guard let asset = Self.asset(id) else { throw PhotoLibraryError.gone }
+        let all = PHAssetResource.assetResources(for: asset), isOurs = asset.hasAdjustments && asset.adjustmentFormatIdentifier == StoredEdits.format
+        let edited: PHAssetResourceType? = switch base {
+        case .taken: nil
+        case .underOurs where isOurs: .adjustmentBasePairedVideo
+        case .underOurs, .current: .fullSizePairedVideo
+        }
+        // Without edits there's only the one.
+        guard let video = all.first(where: { $0.type == edited }) ?? all.first(where: { $0.type == .pairedVideo }) else { throw PhotoLibraryError.gone }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let place = folder.appending(path: UUID().uuidString + ".mov", directoryHint: .notDirectory)
         try await Self.write(video, to: place) { _ in }

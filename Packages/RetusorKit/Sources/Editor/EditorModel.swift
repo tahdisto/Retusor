@@ -120,6 +120,8 @@ import Observation
     @ObservationIgnored var ticket = 0
     @ObservationIgnored var download: Task<OpenedPhoto, any Error>?
     @ObservationIgnored var following: Task<Void, Never>?
+    /// The edits of ours that the library has for this photo.
+    @ObservationIgnored var inLibrary: StoredEdits?
     @ObservationIgnored var decodedWith = DecodeOptions()
     /// Asked for and not possible, so not to be tried again at every step of a slider.
     @ObservationIgnored private var failedOptions: DecodeOptions?
@@ -172,6 +174,7 @@ import Observation
     public func open(_ url: URL, as id: PhotoID, first: ThumbnailPicture? = nil, after pause: Duration = .zero) async {
         ticket += 1
         opening?.cancel()
+        download?.cancel()
         let ticket = ticket
         // Or a slider that's still moving would hold the next photo up.
         isLeaving = true
@@ -192,8 +195,6 @@ import Observation
         var stamp: PhotoStamp?
         if case .file = id {
             _ = await folders.open(url.deletingLastPathComponent())
-            // They may have been waiting for that inside the app.
-            _ = try? await store.moveBesidePhoto(id)
             stamp = await decoder.stamp(url)
         }
         guard ticket == self.ticket else { return }
@@ -205,7 +206,12 @@ import Observation
             isUnsure = await store.wasSaved(id) || origin?.base == .taken || origin?.mark.format != nil
         }
         guard ticket == self.ticket else { return }
-        await load(url, id, ticket: ticket, unsaved: unsaved) { [store, isUnsure] in (isUnsure ? .none : try await store.load(id, stamp: stamp), await store.location(of: id)) }
+        await load(url, id, ticket: ticket, unsaved: unsaved) { [store, isUnsure] in
+            let edits = isUnsure ? .none : try await store.load(id, stamp: stamp)
+            // They may have been waiting for that inside the app. Only now it's known that they're this photo's.
+            _ = try? await store.moveBesidePhoto(id)
+            return (edits, await store.location(of: id))
+        }
         guard isUnsure, ticket == self.ticket, phase == .ready else { return }
         // What the picker gives has those edits in it already.
         isReadOnly = true
@@ -262,6 +268,7 @@ import Observation
         (original, stamp) = (nil, nil)
         otherReading = nil
         (libraryPhoto, libraryName, downloadProgress, asksWhichEdits, hasUnsavedEdits) = (nil, nil, nil, false, false)
+        inLibrary = nil
         following?.cancel()
         following = nil
         (thumbnail, fileWatcher, isFileGone) = (nil, nil, false)
@@ -292,16 +299,18 @@ import Observation
             isReadOnly = true
             notice = "This photo was edited with a newer version of Retușor, so it's shown without those edits and can't be changed."
         case .damaged(let backup):
-            notice = "The saved edits of this photo were damaged, so it's shown without them. The damaged file is kept as \(backup.lastPathComponent)."
+            notice = Self.damaged(backup)
         case .unreadable:
             isReadOnly = true
             notice = "The saved edits of this photo can't be read at the moment, so it's shown without them and can't be changed. Open it again when its folder can be reached."
         case .anotherPhoto(let backup):
-            notice = "The saved edits belong to another photo that had this name, so this one is shown without them. They're kept as \(backup.lastPathComponent)."
+            notice = "The saved edits belong to another photo that had this name, so this one is shown without them. \(backup.pathExtension == "bak" ? "They're kept as \(backup.lastPathComponent)." : "They're kept in Retușor.")"
         }
         settingsVersion += 1
         publish()
     }
+
+    static func damaged(_ backup: URL) -> String { "The saved edits of this photo were damaged, so it's shown without them. The damaged file is kept as \(backup.lastPathComponent)." }
 
     /// Unless the edits were changed by someone else since, and the steps lead somewhere else.
     private func bringBackHistory(of settings: EditSettings) {
@@ -358,9 +367,22 @@ import Observation
         if id == self.id, frame == nil { self.thumbnail = thumbnail }
     }
 
+    /// A folder is somewhere else now. If the open photo is in it, it goes along.
+    public func folderMoved(from old: URL, to new: URL) async {
+        guard case .file(let url) = id else { return }
+        let folder = old.standardizedFileURL.path(percentEncoded: false), path = url.standardizedFileURL.path(percentEncoded: false), start = folder.hasSuffix("/") ? folder : folder + "/"
+        guard path.hasPrefix(start) else { return }
+        await moved(to: new.appending(path: path.dropFirst(start.count), directoryHint: .notDirectory))
+    }
+
     /// Its folder was renamed or moved, and the photo is there under another path.
     public func moved(to new: URL) async {
-        guard let id, case .file(let old) = id, old != new, let original, Self.identity(of: new)?.isEqual(original) == true else { return }
+        guard let id, case .file(let old) = id, old != new, let original, let there = Self.identity(of: new) else { return }
+        // On a disk that was connected again even the same file may be known by another number.
+        if !there.isEqual(original) {
+            guard isFileGone, let stamp, await decoder.stamp(new) == stamp, id == self.id else { return }
+            self.original = there
+        }
         // A save on its way still goes by the old path.
         await saving?.value
         guard id == self.id else { return }
@@ -368,8 +390,17 @@ import Observation
         (self.id, url) = (place, new)
         histories[kept(place)] = histories.removeValue(forKey: kept(id))
         await store.move(id, to: place)
-        isFileGone = false
+        await fileIsBack()
+    }
+
+    /// What was edited meanwhile goes beside it.
+    private func fileIsBack() async {
+        (isFileGone, failedOptions) = (false, nil)
+        if notice == Self.goneNotice { notice = nil }
         watchFile()
+        await flush()
+        guard let id, let location = try? await store.moveBesidePhoto(id), id == self.id else { return }
+        saveLocation = location
     }
 
     private static let goneNotice = "The photo isn't at its place anymore. You can still export it, and its edits are kept in Retușor."
@@ -397,16 +428,8 @@ import Observation
             return
         }
         guard original?.isEqual(there) == false else {
-            guard isFileGone else { return }
-            // The same one, back with its disk. What was edited meanwhile goes beside it.
-            isFileGone = false
-            failedOptions = nil
-            if notice == Self.goneNotice { notice = nil }
-            watchFile()
-            await flush()
-            guard id == self.id, let location = try? await store.moveBesidePhoto(id) else { return }
-            if id == self.id { saveLocation = location }
-            return
+            // The same one, back with its disk.
+            return isFileGone ? await fileIsBack() : ()
         }
         await open(url, as: id)
     }
@@ -534,13 +557,19 @@ import Observation
     private func edited() {
         isDirty = true
         isPictureChanged = true
-        if libraryPhoto != nil, !hasUnsavedEdits { hasUnsavedEdits = true }
+        noteUnsaved()
         autosave?.cancel()
         autosave = Task {
             try? await Task.sleep(for: Self.autosaveDelay)
             if !Task.isCancelled { await save() }
         }
         settingsChanged()
+    }
+
+    /// Of a photo in Apple Photos.
+    func noteUnsaved() {
+        let isUnsaved = libraryPhoto != nil && !isAsInLibrary
+        if isUnsaved != hasUnsavedEdits { hasUnsavedEdits = isUnsaved }
     }
 
     private func settingsChanged() {
@@ -727,9 +756,12 @@ import Observation
         document.decoder = photo?.decoderVersion ?? document.decoder
         document.photo = stamp
         let document = document, previous = saving, isGone = isFileGone
+        // Undone back to what the library has, there's nothing to keep here. While a save is under way, that's about to change.
+        let isInLibrary = libraryPhoto != nil && isAsInLibrary && beingSaved != id
         let task = Task {
             await previous?.value
             do {
+                if isInLibrary { return _ = try await store.remove(id) }
                 let location = try await store.save(document, for: id, isGone: isGone)
                 if id == self.id { saveLocation = location }
             } catch {

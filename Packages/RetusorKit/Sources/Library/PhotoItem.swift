@@ -54,6 +54,13 @@ public final class ItemList: PhotoList {
         self.places = places
     }
 
+    /// With one photo changed that's still called the same.
+    public init(_ list: ItemList, changing index: Int, to item: PhotoItem) {
+        var items = list.items
+        items[index] = item
+        (self.items, places) = (items, list.places)
+    }
+
     public var count: Int { items.count }
     public subscript(index: Int) -> PhotoItem { items[index] }
     /// Also by the JPEG of a RAW.
@@ -90,4 +97,16 @@ public struct ListUpdate: Sendable {
     public var steps: Steps?
 
     public init(list: any PhotoList, steps: Steps? = nil) { (self.list, self.steps) = (list, steps) }
+
+    /// Where photos of the old list are in the new one, without looking for any. Nil without steps.
+    public func places(of old: IndexSet) -> IndexSet? {
+        guard let steps else { return nil }
+        var places = old
+        for index in steps.removed.reversed() {
+            places.remove(index)
+            places.shift(startingAt: index + 1, by: -1)
+        }
+        for index in steps.inserted { places.shift(startingAt: index, by: 1) }
+        return places
+    }
 }

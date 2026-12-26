@@ -252,6 +252,55 @@ import UniformTypeIdentifiers
         #expect(FileManager.default.fileExists(atPath: out.path))
     }
 
+    @Test func damagedEditsSaySo() async throws {
+        await model.open(library: "one")
+        model.change { $0.light.exposure = 1 }
+        await model.flush()
+        let app = folder.appending(path: "App")
+        func damage() throws {
+            let file = try #require(try FileManager.default.contentsOfDirectory(at: app, includingPropertiesForKeys: nil).first { $0.pathExtension == "retusor" })
+            try Data("{".utf8).write(to: file)
+        }
+        try damage()
+        let again = Self.make(folder, library)
+        await again.open(library: "one")
+        #expect(again.settings.isIdentity && !again.isReadOnly && again.notice?.contains("damaged") == true)
+        // Over those of a later version nothing can be changed.
+        again.change { $0.light.exposure = 1 }
+        await again.flush()
+        try damage()
+        library.editElsewhere("one", picture: try photo("bright.png", gray: 0.8), edits: .newer(9))
+        let last = Self.make(folder, library)
+        await last.open(library: "one")
+        last.change { $0.light.exposure = 0.3 }
+        #expect(last.isReadOnly && !last.canSaveToPhotos && isClose(gray(last), 0.8))
+    }
+
+    @Test func keepingMineDoesNotJumpBack() async throws {
+        library.put("two", try photo("two.png", gray: 0.3))
+        await openedAndChanged()
+        library.editElsewhere("one", picture: try photo("theirs.png", gray: 0.8))
+        #expect(await waits { model.asksWhichEdits })
+        library.hooks.onOpen = { id in if id == "one" { try await Task.sleep(for: .milliseconds(300)) } }
+        let keeping = Task { await model.keepMine() }
+        #expect(await waits { model.downloadProgress != nil })
+        await model.open(library: "two")
+        await keeping.value
+        #expect(model.openID == .photos("two") && model.downloadProgress == nil && !model.asksWhichEdits)
+    }
+
+    @Test func keepingMineSaysWhyItCannot() async throws {
+        await openedAndChanged()
+        library.editElsewhere("one", picture: try photo("theirs.png", gray: 0.8))
+        #expect(await waits { model.asksWhichEdits })
+        library.hooks.onOpen = { _ in throw PhotoLibraryError.offline }
+        await model.keepMine()
+        #expect(model.asksWhichEdits && model.notice == EditorModel.words(PhotoLibraryError.offline) && model.downloadProgress == nil)
+        library.hooks.onOpen = nil
+        await model.keepMine()
+        #expect(!model.asksWhichEdits && model.settings.light.exposure == 1 && model.notice == nil)
+    }
+
     // MARK: From the original
 
     @Test func startFromOriginalKeepsItsBase() async throws {
@@ -265,6 +314,23 @@ import UniformTypeIdentifiers
         let again = Self.make(folder, library)
         await again.open(library: "one")
         #expect(isClose(gray(again), 0.5) && again.settings.light.exposure == 1 && again.settings.light.contrast == 0)
+    }
+
+    /// The original may be in iCloud, and the network gone.
+    @Test func editsStayUntilTheOriginalIsHere() async throws {
+        library.editElsewhere("one", picture: try photo("theirs.png", gray: 0.8))
+        await model.open(library: "one")
+        model.change { $0.light.exposure = 1 }
+        library.hooks.onOpen = { _ in throw PhotoLibraryError.offline }
+        await model.startFromOriginal()
+        #expect(model.phase == .failed(EditorModel.words(PhotoLibraryError.offline)))
+        library.hooks.onOpen = nil
+        let again = Self.make(folder, library)
+        await again.open(library: "one")
+        #expect(again.settings.light.exposure == 1 && again.hasUnsavedEdits)
+        await again.startFromOriginal()
+        #expect(again.phase == .ready && again.settings.isIdentity)
+        #expect(await store.peek(.photos("one")) == nil)
     }
 
     @Test func historyStaysWithItsBase() async throws {
@@ -314,6 +380,73 @@ import UniformTypeIdentifiers
         again.change { $0.light.exposure = 0 }
         await again.saveToPhotos()
         #expect(isClose(try await shown("one"), 0.5))
+    }
+
+    @Test func whatIsUndoneIsNotUnsaved() async throws {
+        await openedAndChanged()
+        model.undo()
+        await model.flush()
+        #expect(!model.hasUnsavedEdits && !model.canSaveToPhotos)
+        model.redo()
+        #expect(model.hasUnsavedEdits)
+        await model.saveToPhotos()
+        // The same over edits that are in the library.
+        model.change { $0.light.contrast = 10 }
+        await model.flush()
+        #expect(model.hasUnsavedEdits)
+        model.undo()
+        await model.flush()
+        #expect(!model.hasUnsavedEdits)
+        #expect(await store.peek(.photos("one")) == nil)
+        // So there's nothing to ask about.
+        library.editElsewhere("one", picture: try photo("theirs.png", gray: 0.8))
+        #expect(await waits { model.phase == .ready && model.settings.isIdentity })
+        #expect(!model.asksWhichEdits && isClose(gray(model), 0.8))
+        // Taken back altogether, they're a change to the library's.
+        library.editElsewhere("one", picture: nil)
+        #expect(await waits { model.phase == .ready && isClose(gray(model), 0.5) })
+    }
+
+    /// Undone while they were on their way to the library, which has them then.
+    @Test func whatIsUndoneDuringASaveIsAChange() async throws {
+        await openedAndChanged()
+        library.hooks.onRendered = { [model] _ in
+            await MainActor.run { model.undo() }
+            await model.flush()
+        }
+        await model.saveToPhotos()
+        #expect(model.settings.isIdentity && model.hasUnsavedEdits)
+        await model.flush()
+        let again = Self.make(folder, library)
+        await again.open(library: "one")
+        #expect(again.settings.isIdentity && again.hasUnsavedEdits && !again.asksWhichEdits)
+    }
+
+    private nonisolated static let proRAW = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../../../Samples/iphone12pro-proraw.dng").standardizedFileURL
+
+    /// It has to be read again for the file, and by then another photo is open.
+    @Test(.enabled(if: FileManager.default.fileExists(atPath: proRAW.path(percentEncoded: false)), "Run scripts/fetch-samples.sh first."))
+    func proRawOnFilmIsSavedAfterSteppingOn() async throws {
+        let raw = folder.appending(path: "raw.dng")
+        try FileManager.default.copyItem(at: Self.proRAW, to: raw)
+        library.put("raw", raw, name: "IMG_1.DNG")
+        library.put("two", try photo("two.png", gray: 0.3))
+        await model.open(library: "raw")
+        model.change { $0.film.isOn = true }
+        await model.settle()
+        model.hiddenSections = [.film]
+        await model.settle()
+        // Or it would be there from before.
+        model.change { $0.optics.lensProfile = false }
+        await model.settle()
+        let seed = model.document.seed, decoder = try #require(model.document.decoder)
+        let saving = Task { await model.saveToPhotos() }
+        while model.saveProgress == nil { await Task.yield() }
+        await model.open(library: "two")
+        #expect(model.document.seed != seed)
+        await saving.value
+        let saved = try #require(stored("raw")).document
+        #expect(saved.seed == seed && saved.decoder == decoder && saved.settings.film.isOn)
     }
 
     @Test func changesDuringASaveStay() async throws {
@@ -524,11 +657,32 @@ import UniformTypeIdentifiers
         await model.open(library: "live")
         model.change { $0.light.exposure = 1 }
         await model.saveAsNewPhoto()
-        #expect(library.calls.contains("add") && library.shown("live")?.edits == OpenedPhoto.Edits.none && model.hasUnsavedEdits)
+        #expect(library.calls.contains("add") && library.calls.contains("video current") && library.shown("live")?.edits == OpenedPhoto.Edits.none && model.hasUnsavedEdits)
         let new = try #require(library.added.withLock { $0 }.first), photo = try #require(await library.photo(new))
         #expect(photo.isLive && model.notice != nil && model.saveProgress == nil)
         #expect(try await shown(new) > 0.6)
         // Nothing is left of what it was made of.
         #expect(try FileManager.default.contentsOfDirectory(atPath: folder.appending(path: "Copies").path).filter { $0.hasPrefix("New-") }.isEmpty)
+    }
+
+    /// Or its two halves would show different edits.
+    @Test func aNewPhotosVideoGoesWithItsStill() async throws {
+        try await putLive()
+        library.editElsewhere("live", picture: try photo("theirs.png", gray: 0.8))
+        await model.open(library: "live")
+        model.change { $0.light.exposure = 1 }
+        await model.saveAsNewPhoto()
+        #expect(library.calls.filter { $0.hasPrefix("video") } == ["video current"])
+        await model.startFromOriginal()
+        model.change { $0.light.exposure = 1 }
+        await model.saveAsNewPhoto()
+        #expect(library.calls.last { $0.hasPrefix("video") } == "video taken")
+        // Once ours are in the library, it's what's under them.
+        try await putLive("other")
+        await model.open(library: "other")
+        model.change { $0.light.exposure = 1 }
+        await model.saveToPhotos()
+        await model.saveAsNewPhoto()
+        #expect(library.calls.last { $0.hasPrefix("video") } == "video underOurs")
     }
 }

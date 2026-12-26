@@ -27,6 +27,12 @@ public actor EditedThumbnails {
 
     public init(renderer: Renderer, decoder: PhotoDecoder) { (self.renderer, self.decoder) = (renderer, decoder) }
 
+    /// Of a photo in a folder, with the edits kept for it. Nil without any.
+    public func picture(of url: URL, from store: EditStore) async -> ThumbnailPicture? {
+        guard let document = await store.peek(.file(url), stamp: await decoder.stamp(url)) else { return nil }
+        return await picture(url, document)
+    }
+
     /// Nil if the photo can't be read.
     public func picture(_ url: URL, _ document: EditDocument) async -> ThumbnailPicture? {
         let format: PhotoFormat? = PhotoTypes.isRaw(url.lastPathComponent) ? nil : .heic

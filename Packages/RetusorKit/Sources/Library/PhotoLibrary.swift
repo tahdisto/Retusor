@@ -135,8 +135,8 @@ public protocol PhotoLibrary: Sendable {
     func open(_ id: String, base: EditBase, into folder: URL, progress: @escaping @Sendable (Double) -> Void) async throws -> OpenedPhoto
     /// The system may ask the person. Returns the photo as it is afterwards.
     func save(_ save: PhotoSave, to id: String, progress: @escaping @Sendable (Double) -> Void) async throws -> LibraryPhoto
-    /// The video of a Live Photo, as it was taken.
-    func video(of id: String, into folder: URL) async throws -> URL
+    /// The video of a Live Photo that goes with the still `open` gives for the same `base`.
+    func video(of id: String, base: EditBase, into folder: URL) async throws -> URL
     /// A new photo, or a Live Photo, with the date and the place of another one. Returns its identifier.
     func add(photo: URL, video: URL?, like id: String?) async throws -> String
 }

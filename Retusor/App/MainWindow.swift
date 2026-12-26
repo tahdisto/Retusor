@@ -77,7 +77,7 @@ struct MainWindow: View {
             }
         }
         .overlay {
-            if state.isCopying || (state.mode == .photo && model.phase == .loading && isSlow) {
+            if isBusy {
                 Group {
                     if let progress = model.downloadProgress, state.mode == .photo {
                         ProgressView(value: progress) { Text("Downloading from iCloud").font(.callout) }.frame(width: 180).padding(14).glassEffect(in: .rect(cornerRadius: 16))
@@ -104,13 +104,15 @@ struct MainWindow: View {
             try? await Task.sleep(for: .milliseconds(300))
             if !Task.isCancelled { isSlow = true }
         }
+        .onChange(of: state.isOpeningPhoto) { _, isOpening in state.loader.isOpeningPhoto = isOpening }
         .onChange(of: model.phase) { _, phase in
             if phase != .loading { state.staysOpen = phase == .ready }
-            state.loader.isOpeningPhoto = phase == .loading
             // There's no photo to show alone, and the toolbar is needed.
             if case .failed = phase { state.photoOnly = false }
         }
     }
+
+    private var isBusy: Bool { state.isCopying || (state.mode == .photo && (model.downloadProgress != nil || (model.phase == .loading && isSlow))) }
 
     private var title: String {
         if state.mode == .photo { return state.title }
@@ -254,6 +256,8 @@ struct NoticeBanner: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("This photo was also edited elsewhere.").fontWeight(.semibold)
                     Text("Your edits here aren't in Apple Photos yet. Only one of the two can stay.").foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    // Why the last answer couldn't be followed.
+                    if let notice = model.notice { Label(notice, systemImage: "exclamationmark.triangle").fixedSize(horizontal: false, vertical: true) }
                 }
                 Spacer(minLength: 0)
                 Button("Use the Version in Photos") { state.choose(mine: false) }
@@ -261,6 +265,7 @@ struct NoticeBanner: View {
             }
             .buttonStyle(.glass)
             .buttonBorderShape(.capsule)
+            .disabled(model.downloadProgress != nil)
             .modifier(Banner())
         } else if let notice = model.notice {
             HStack(alignment: .firstTextBaseline) {

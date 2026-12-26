@@ -38,6 +38,11 @@ import TestSupport
     }
 
     @Test func oneIsWhatItWas() async throws {
-        #expect(RenderRequest(settings: EditSettings(), region: .zero, scale: 1).detailScale == 1)
+        let source = try stripes(0.1)
+        // Of what's drawn on the canvas at any zoom, radii are what they were before there was such a scale.
+        for zoom in [1, 0.37, 1.0 / 3, 0.0625] {
+            let plan = try RenderPlan(RenderRequest(settings: EditSettings(), region: CGRect(origin: .zero, size: source.size.cgSize), scale: zoom), source: source)
+            #expect(plan.detailScale == plan.scale)
+        }
     }
 }

@@ -68,8 +68,10 @@ extension EditorModel {
                     document.origin = LibraryOrigin(base: base, mark: mark, revision: stored.revision)
                     return (.edits(document), .appData)
                 case .viewOnly:
-                    if case .none = here { return (.newerFormat(0), .appData) }
-                    return (here, .appData)
+                    switch here {
+                    case .newerFormat, .unreadable: return (here, .appData)
+                    default: return (.newerFormat(0), .appData)
+                    }
                 case .ask:
                     return (.none, .appData)
                 }
@@ -77,7 +79,14 @@ extension EditorModel {
             guard ticket == self.ticket, phase == .ready else { return }
             // What later changes are told by, also when there are no edits to go with it.
             if document.origin == nil { document.origin = LibraryOrigin(base: .current, mark: mark) }
-            if case .unsaved = choice { hasUnsavedEdits = true }
+            if case .ours(let stored) = opened.edits { inLibrary = stored }
+            if case .unsaved = choice { noteUnsaved() }
+            if case .damaged(let backup) = here, notice == nil { notice = Self.damaged(backup) }
+            // Not before: without a network there would be neither.
+            if startsFromOriginal {
+                try await store.remove(photo)
+                guard ticket == self.ticket else { return }
+            }
             if choice == .ask { (asksWhichEdits, isReadOnly) = (true, true) }
             follow(id, library)
         } catch {
@@ -142,6 +151,12 @@ extension EditorModel {
     /// Whether the library holds edits of ours, by what's known of it here.
     private var coversOurs: Bool { document.origin?.mark.format == StoredEdits.format }
 
+    /// Whether there's nothing here that the library doesn't have.
+    var isAsInLibrary: Bool {
+        guard coversOurs, let inLibrary else { return settings.isIdentity && !coversOurs }
+        return settings == inLibrary.document.settings && (document.origin?.base == .taken) == (inLibrary.base == .taken)
+    }
+
     public var canSaveToPhotos: Bool {
         phase == .ready && !isReadOnly && !asksWhichEdits && saveProgress == nil && hasUnsavedEdits && libraryPhoto?.canSave == true && (canReset || coversOurs)
     }
@@ -158,6 +173,9 @@ extension EditorModel {
         guard canSaveToPhotos, let library, let id, case .photos(let name) = id, var photo, var origin = document.origin else { return }
         (saveProgress, beingSaved) = (0, id)
         let settings = settings, title = libraryName ?? "The photo", isLive = libraryPhoto?.isLive == true
+        // By the time it's needed another photo may be open.
+        var kept = document
+        kept.settings = settings
         let work = Task {
             do {
                 let needed = decodeOptions(showing: settings)
@@ -167,8 +185,7 @@ extension EditorModel {
                 let revision = UUID()
                 origin.revision = revision
                 if self.id == id { document.origin?.revision = revision }
-                var kept = document
-                (kept.settings, kept.origin) = (settings, origin)
+                kept.origin = origin
                 if self.id == id {
                     // By the usual way, so that no write that's still waiting comes after this one.
                     isDirty = true
@@ -192,7 +209,7 @@ extension EditorModel {
                 let save = PhotoSave(edits: StoredEdits(revision: revision, base: origin.base, document: stored), expected: origin.mark, content: content)
                 let after = try await library.save(save, to: name, progress: show)
                 try? await store.noteSaved(id)
-                await saved(id, kept, after)
+                await saved(id, kept, save.edits, after)
             } catch {
                 await notSaved(id, title, error)
             }
@@ -205,21 +222,26 @@ extension EditorModel {
     }
 
     /// The library has them now, so they needn't be here. Unless there are newer ones by now.
-    private func saved(_ id: PhotoID, _ kept: EditDocument, _ after: LibraryPhoto) async {
+    private func saved(_ id: PhotoID, _ kept: EditDocument, _ stored: StoredEdits, _ after: LibraryPhoto) async {
         let isOpen = self.id == id && phase == .ready && !asksWhichEdits
         if isOpen {
             libraryPhoto = after
             document.origin?.mark = after.mark
             document.origin?.revision = kept.origin?.revision
-            hasUnsavedEdits = settings != kept.settings
-            // Changed and changed back, there's nothing to write.
-            if !hasUnsavedEdits { isDirty = false }
+            // What was shown there before is under our edit now.
+            if document.origin?.base == .current { document.origin?.base = .underOurs }
+            inLibrary = stored
+            noteUnsaved()
+            // Changed and changed back, there's nothing to write. Otherwise once more, as taking everything back is a change
+            // now that the library has it.
+            isDirty = hasUnsavedEdits
         }
         do {
             if try await !store.remove(id, ifStill: kept) { try await store.rebase(id, on: after.mark) }
         } catch {
             // Left here, they're told apart by their revision the next time.
         }
+        if isOpen, self.id == id { await flush() }
     }
 
     private func notSaved(_ id: PhotoID, _ title: String, _ error: any Error) async {
@@ -238,7 +260,7 @@ extension EditorModel {
     public func saveAsNewPhoto() async {
         guard phase == .ready, saveProgress == nil, let library, let id, case .photos(let name) = id, var photo else { return }
         (saveProgress, beingSaved) = (0, id)
-        let settings = settings, seed = document.seed, isLive = libraryPhoto?.isLive == true, title = libraryName ?? "Photo"
+        let settings = settings, seed = document.seed, base = document.origin?.base ?? .current, isLive = libraryPhoto?.isLive == true, title = libraryName ?? "Photo"
         let folder = copies.appending(path: "New-\(UUID().uuidString)", directoryHint: .isDirectory)
         let work = Task {
             do {
@@ -250,7 +272,7 @@ extension EditorModel {
                 try await exporter.export(photo, settings: settings, options: .library(.heic), to: still, seed: seed, livePhotoIdentifier: isLive ? identifier : nil) { show($0 * 0.2) }
                 var video: URL?
                 if isLive {
-                    let taken = try await library.video(of: name, into: folder), finished = folder.appending(path: "video.mov"), look = try exporter.videoLook(photo, settings: settings, seed: seed)
+                    let taken = try await library.video(of: name, base: base, into: folder), finished = folder.appending(path: "video.mov"), look = try exporter.videoLook(photo, settings: settings, seed: seed)
                     try await LivePhotoFile.write(video: taken, look: look, identifier: identifier, to: finished) { show(0.2 + $0 * 0.7) }
                     video = finished
                 }
@@ -278,27 +300,42 @@ extension EditorModel {
 
     /// Goes on with the edits kept here. Nothing in the library changes until they're saved.
     public func keepMine() async {
-        guard asksWhichEdits, let library, case .photos(let id) = id, case .edits(var document)? = try? await store.load(.photos(id)) else { return }
+        guard asksWhichEdits, downloadProgress == nil, let library, case .photos(let id) = id else { return }
+        let ticket = ticket
+        (notice, downloadProgress) = (nil, 0)
         do {
+            guard case .edits(var document) = try await store.load(.photos(id)) else {
+                if ticket == self.ticket { downloadProgress = nil }
+                return
+            }
             // As it is by now, which is what the person has been asked about.
-            let opened = try await library.open(id, base: .current, into: copies) { _ in }
+            let opened = try await library.open(id, base: .current, into: copies) { progress in
+                Task { @MainActor in if ticket == self.ticket, self.downloadProgress != nil { self.downloadProgress = progress } }
+            }
+            // On to another photo meanwhile. This one asks again when it's opened.
+            guard ticket == self.ticket else { return try FileManager.default.removeItem(at: opened.file) }
+            downloadProgress = nil
             guard opened.photo.mark.isSame(as: libraryPhoto?.mark ?? EditMark()) else { return await open(library: id, first: thumbnail) }
             document.origin = LibraryOrigin(base: LibraryEdits.baseForKeeping(document.origin?.base, library: opened.edits), mark: opened.photo.mark)
             try await store.save(document, for: .photos(id))
+            guard ticket == self.ticket else { return }
             await open(library: id, first: thumbnail)
         } catch {
-            notice = Self.words(error)
+            guard ticket == self.ticket else { return }
+            (notice, downloadProgress) = (Self.words(error), nil)
         }
     }
 
     public func useLibraryVersion() async {
         guard asksWhichEdits, case .photos(let id) = id else { return }
+        let ticket = ticket
         do {
             try await store.remove(.photos(id))
             forgetHistory(of: .photos(id))
+            guard ticket == self.ticket else { return }
             await open(library: id, first: thumbnail)
         } catch {
-            notice = Self.words(error)
+            if ticket == self.ticket { notice = Self.words(error) }
         }
     }
 
@@ -308,13 +345,6 @@ extension EditorModel {
     /// Takes the file as the camera saved it, without anyone's edits. Those made here and not saved yet are gone.
     public func startFromOriginal() async {
         guard canStartFromOriginal, case .photos(let id) = id else { return }
-        // Nothing of them may be written on the way out.
-        isDirty = false
-        do {
-            try await store.remove(.photos(id))
-            await open(library: id, first: nil, after: .zero, startsFromOriginal: true)
-        } catch {
-            notice = Self.words(error)
-        }
+        await open(library: id, first: nil, after: .zero, startsFromOriginal: true)
     }
 }
