@@ -10,6 +10,7 @@ import os
         fileprivate let item: PhotoItem
         fileprivate let show: @MainActor (ThumbnailPicture) -> Void
         fileprivate var operation: Operation?
+        fileprivate var task: Task<Void, Never>?
         fileprivate var key = ""
         /// Of the photo without its edits, shown until those are drawn.
         fileprivate var unedited: ThumbnailPicture?
@@ -20,6 +21,7 @@ import os
         /// Nothing more will be shown. What has begun to be decoded is kept for the next time.
         public func cancel() {
             operation?.cancel()
+            task?.cancel()
             loader?.finish(self)
         }
     }
@@ -50,6 +52,7 @@ import os
 
     private let cache: ThumbnailCache
     private let store: EditStore
+    private let library: (any PhotoLibrary)?
     private let memory = NSCache<Key, Kept>()
     private let quick = OperationQueue()
     /// HEIC goes through one decoder in the Mac, so more at a time would only wait for each other.
@@ -61,8 +64,8 @@ import os
     /// Photos decoded so far, for tests.
     var decoded: Int { decodes.withLock { $0 } }
 
-    public init(cache: ThumbnailCache, store: EditStore) {
-        (self.cache, self.store) = (cache, store)
+    public init(cache: ThumbnailCache, store: EditStore, library: (any PhotoLibrary)? = nil) {
+        (self.cache, self.store, self.library) = (cache, store, library)
         memory.totalCostLimit = 256_000_000
         quick.maxConcurrentOperationCount = 4
         quick.qualityOfService = .userInitiated
@@ -85,7 +88,7 @@ import os
             let edits = item.marks.contains(.edited) ? await store.version(item.id) : nil
             guard isActive(request) else { return }
             request.key = ThumbnailCache.key(item, edits: edits)
-            read(request, isEdited: edits != nil && edited != nil)
+            if case .photos = item.id { ask(request, hasEditsHere: edits != nil) } else { read(request, isEdited: edits != nil && edited != nil) }
         }
         return request
     }
@@ -132,6 +135,23 @@ import os
                 if !picture.isDraft { return isEdited ? wait(request) : finish(request) }
             }
             decode(request, url, isEdited: isEdited)
+        }
+    }
+
+    /// The library makes and keeps its own. One of a photo with edits it doesn't have was made while the photo was open.
+    /// Without one the library's is shown: making it could mean a download for each photo that's passed by.
+    private func ask(_ request: Request, hasEditsHere: Bool) {
+        guard let library, case .photos(let id) = request.item.id else { return finish(request) }
+        let cache = cache, key = request.key
+        run(request, on: quick, priority: .high) { (hasEditsHere ? cache.read(key) : nil, false) } then: { [self] picture, _ in
+            if let picture {
+                deliver(picture, to: request)
+                return finish(request)
+            }
+            request.task = Task {
+                for await picture in library.thumbnail(of: id, side: ThumbnailReader.side) { deliver(picture, to: request) }
+                finish(request)
+            }
         }
     }
 
@@ -198,7 +218,7 @@ import os
     private func isActive(_ request: Request) -> Bool { active.contains(ObjectIdentifier(request)) }
 
     fileprivate func finish(_ request: Request) {
-        request.operation = nil
+        (request.operation, request.task) = (nil, nil)
         active.remove(ObjectIdentifier(request))
     }
 

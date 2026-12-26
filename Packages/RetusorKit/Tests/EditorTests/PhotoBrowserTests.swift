@@ -184,4 +184,100 @@ import UniformTypeIdentifiers
         await again.removeFolder(again.savedFolders[0].id)
         #expect(again.state == .nothingAdded && again.list.count == 0 && again.source == nil)
     }
+
+    // MARK: Apple Photos
+
+    private func makeLibrary(_ count: Int = 3, access: LibraryAccess = .allowed) throws -> (StubLibrary, PhotoBrowser) {
+        let library = try StubLibrary(folder: root.appending(path: "Library"), access: access), file = root.appending(path: "any.png")
+        try FixtureFiles.flat(at: file, type: .png, size: PixelSize(width: 30, height: 20), color: CGColor(gray: 0.5, alpha: 1), space: CGColorSpace.sRGB)
+        for number in 0..<count { library.put("\(number)", file) }
+        return (library, PhotoBrowser(folders: FolderAccess(storage: root.appending(path: "App/Folders.plist")), lister: FolderLister(cache: root.appending(path: "App/Headers")), store: store,
+                                      storage: root.appending(path: "App/Browser.json"), library: library))
+    }
+
+    @Test func theLibraryIsNotTouchedBeforeAccess() async throws {
+        let (library, browser) = try makeLibrary(access: .notAsked)
+        await browser.start()
+        await browser.show(.recents)
+        #expect(browser.state == .askAccess && library.calls.isEmpty)
+        await browser.allowAccess()
+        #expect(browser.state == .photos && browser.list.count == 3 && browser.list[0].id == .photos("2") && library.calls.first == "requestAccess")
+    }
+
+    @Test func denyingLeavesFoldersWorking() async throws {
+        let (library, browser) = try makeLibrary(access: .denied)
+        await browser.start()
+        await browser.show(.favorites)
+        #expect(browser.state == .noAccess(canChange: true) && library.calls.isEmpty)
+        try three()
+        await browser.addFolder(trip)
+        #expect(browser.state == .photos && browser.list.count == 3)
+        // Allowed in System Settings meanwhile.
+        await browser.show(.recents)
+        library.setAccess(.allowed)
+        await browser.refresh()
+        #expect(browser.state == .photos && browser.list.count == 3 && browser.list[0].id == .photos("2"))
+    }
+
+    @Test func anAlbumIsShownAndFollowed() async throws {
+        let (library, browser) = try makeLibrary()
+        library.setAlbums([LibraryAlbum(id: "summer", title: "Summer")], members: ["summer": ["1", "0", "2"]])
+        await browser.start()
+        #expect(await waits { browser.albums.map(\.title) == ["Summer"] })
+        await browser.show(.album("summer"))
+        #expect((0..<browser.list.count).map { browser.list[$0].id } == [.photos("1"), .photos("0"), .photos("2")])
+        browser.select(.photos("0"))
+        library.delete("1")
+        #expect(await waits { browser.list.count == 2 })
+        #expect(browser.current == .photos("0") && browser.selection == [0])
+        library.delete("0")
+        #expect(await waits { browser.list.count == 1 })
+        #expect(browser.current == .photos("2"))
+        // Back to a folder, and to the album after a restart.
+        try three()
+        await browser.addFolder(trip)
+        #expect(browser.list.count == 3)
+        await browser.show(.album("summer"))
+        let again = PhotoBrowser(folders: FolderAccess(storage: root.appending(path: "App/Folders.plist")), lister: FolderLister(cache: root), store: store, storage: root.appending(path: "App/Browser.json"), library: library)
+        await again.start()
+        #expect(again.source == .album("summer") && again.list.count == 1)
+    }
+
+    @Test func editsOfLibraryPhotosAreMarked() async throws {
+        let (_, browser) = try makeLibrary()
+        await browser.show(.recents)
+        #expect(!browser.list[1].marks.contains(.edited))
+        var document = EditDocument(seed: 1)
+        document.settings.light.exposure = 1
+        _ = try await store.save(document, for: .photos("1"))
+        await browser.editsChanged(.photos("1"))
+        #expect((0..<3).map { browser.list[$0].marks.contains(.edited) } == [false, true, false])
+    }
+
+    @Test func fiftyThousandPhotosAreNotRead() async throws {
+        let (library, browser) = try makeLibrary(2000)
+        await browser.show(.recents)
+        browser.select(.photos("1000"))
+        _ = browser.step(by: 1)
+        #expect(browser.list.count == 2000 && library.reads.withLock { $0 } < 50)
+    }
+
+    @Test func thumbnailsOfTheLibraryComeFromIt() async throws {
+        let (library, browser) = try makeLibrary()
+        await browser.show(.recents)
+        let cache = ThumbnailCache(folder: root.appending(path: "Thumbnails")), loader = ThumbnailLoader(cache: cache, store: store, library: library)
+        let picture = await withCheckedContinuation { done in loader.load(browser.list[0]) { if !$0.isDraft { done.resume(returning: $0) } } }
+        #expect(picture.size == PixelSize(width: 30, height: 20) && library.calls.contains("thumbnail"))
+        // With edits here, the one that was made while it was open.
+        var document = EditDocument(seed: 1)
+        document.settings.light.exposure = 1
+        _ = try await store.save(document, for: .photos("2"))
+        await browser.editsChanged(.photos("2"))
+        let edited = try #require(ThumbnailReader.decoded({ let url = root.appending(path: "e.png"); try FixtureFiles.flat(at: url, type: .png, size: PixelSize(width: 50, height: 20), color: CGColor(gray: 1, alpha: 1), space: CGColorSpace.sRGB); return url }()))
+        await loader.replace(browser.list[0], with: edited)
+        try await Task.sleep(for: .milliseconds(200))
+        let again = ThumbnailLoader(cache: cache, store: store, library: library)
+        let kept = await withCheckedContinuation { done in again.load(browser.list[0]) { if !$0.isDraft { done.resume(returning: $0) } } }
+        #expect(kept.size.width == 50)
+    }
 }

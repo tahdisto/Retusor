@@ -29,7 +29,10 @@ import Observation
     public private(set) var framePictureSize = PixelSize(width: 0, height: 0)
     public private(set) var histogram: Histogram?
     /// Something the person should know, until they dismiss it.
-    public var notice: String?
+    public var notice: String? { didSet { noticeAction = nil } }
+    /// What can be done about it, as a button beside the words.
+    public enum NoticeAction: Sendable { case allowAccess }
+    public internal(set) var noticeAction: NoticeAction?
     public internal(set) var isReadOnly = false
     public internal(set) var saveLocation: SaveLocation?
     /// 0…1 while a file is being written.
@@ -190,7 +193,20 @@ import Observation
         }
         guard ticket == self.ticket else { return }
         self.stamp = stamp
-        await load(url, id, ticket: ticket, unsaved: unsaved) { [store] in (try await store.load(id, stamp: stamp), await store.location(of: id)) }
+        // A photo the system's picker gave, without a way to ask the library what it has.
+        var isUnsure = false
+        if case .photos = id {
+            let origin = await store.peek(id)?.origin
+            isUnsure = await store.wasSaved(id) || origin?.base == .taken || origin?.mark.format != nil
+        }
+        guard ticket == self.ticket else { return }
+        await load(url, id, ticket: ticket, unsaved: unsaved) { [store, isUnsure] in (isUnsure ? .none : try await store.load(id, stamp: stamp), await store.location(of: id)) }
+        guard isUnsure, ticket == self.ticket, phase == .ready else { return }
+        // What the picker gives has those edits in it already.
+        isReadOnly = true
+        publish()
+        notice = "This photo has edits from Retușor in Apple Photos. To change them, let Retușor see your photos."
+        noticeAction = .allowAccess
     }
 
     /// What's the same for every photo, once its file is here: its edits, something to look at, and the photo itself.

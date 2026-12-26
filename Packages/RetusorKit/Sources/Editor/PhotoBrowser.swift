@@ -4,6 +4,19 @@ import Observation
 
 public enum BrowserSource: Hashable, Sendable {
     case folder(URL)
+    case recents, favorites
+    /// By its identifier.
+    case album(String)
+
+    /// In Apple Photos.
+    var library: LibrarySource? {
+        switch self {
+        case .folder: nil
+        case .recents: .recents
+        case .favorites: .favorites
+        case .album(let id): .album(id)
+        }
+    }
 }
 
 /// What the sidebar, the grid and the filmstrip show: folders, the photos of one of them, and which are selected.
@@ -12,10 +25,16 @@ public enum BrowserSource: Hashable, Sendable {
         case nothingAdded, reading, photos, empty
         /// The folder, or the one it's in, isn't there or may not be looked at.
         case unavailable(SavedFolder)
+        /// Apple Photos hasn't been asked for yet.
+        case askAccess
+        /// It was, and the person said no, or in Settings can't say yes.
+        case noAccess(canChange: Bool)
     }
 
     /// The sidebar's.
     public private(set) var savedFolders: [SavedFolder] = []
+    public private(set) var access = LibraryAccess.notAsked
+    public private(set) var albums: [LibraryAlbum] = []
     public private(set) var source: BrowserSource?
     public private(set) var state = State.nothingAdded
     public private(set) var list: any PhotoList = ItemList([])
@@ -43,12 +62,16 @@ public enum BrowserSource: Hashable, Sendable {
     /// The current photo is at another path now, as its folder was renamed.
     @ObservationIgnored public var photoMoved: ((_ from: URL, _ to: URL) -> Void)?
 
-    private struct Kept: Codable { var sort = PhotoSort.taken; var folder: String? }
+    /// `library` is an album's identifier, or the name of what isn't one.
+    private struct Kept: Codable { var sort = PhotoSort.taken; var folder, library: String? }
 
     @ObservationIgnored private let folders: FolderAccess
     @ObservationIgnored private let lister: FolderLister
     @ObservationIgnored private let store: EditStore
     @ObservationIgnored private let storage: URL
+    @ObservationIgnored private let library: (any PhotoLibrary)?
+    @ObservationIgnored private var reading: Task<Void, Never>?
+    @ObservationIgnored private var albumWatch: Task<Void, Never>?
     @ObservationIgnored private var items: [PhotoItem] = []
     /// Goes up with every folder asked for, so that a slow one knows it's late.
     @ObservationIgnored private var ticket = 0
@@ -60,9 +83,32 @@ public enum BrowserSource: Hashable, Sendable {
     @ObservationIgnored private var following: Task<Void, Never>?
 
     /// `storage` is a file of the app's, for the order and the folder shown last.
-    public init(folders: FolderAccess, lister: FolderLister, store: EditStore, storage: URL) {
+    public init(folders: FolderAccess, lister: FolderLister, store: EditStore, storage: URL, library: (any PhotoLibrary)? = nil) {
+        self.library = library
         (self.folders, self.lister, self.store, self.storage) = (folders, lister, store, storage)
         sort = Self.kept(storage).sort
+    }
+
+    /// Of the folder or album on screen.
+    public var title: String? {
+        switch source {
+        case .folder(let url): url.lastPathComponent
+        case .recents: "Recents"
+        case .favorites: "Favorites"
+        case .album(let id): Self.find(id, in: albums)?.title ?? "Album"
+        case nil: nil
+        }
+    }
+
+    /// The library's photos come in its own order.
+    public var canSort: Bool { if case .folder = source { true } else { false } }
+
+    private static func find(_ id: String, in albums: [LibraryAlbum]) -> LibraryAlbum? {
+        for album in albums {
+            if album.id == id { return album }
+            if let found = album.children.flatMap({ find(id, in: $0) }) { return found }
+        }
+        return nil
     }
 
     // MARK: Folders
@@ -71,9 +117,12 @@ public enum BrowserSource: Hashable, Sendable {
     public func start() async {
         savedFolders = await folders.savedFolders()
         watch()
+        followAccess()
         guard source == nil else { return }
-        let last = Self.kept(storage).folder.map { URL(filePath: $0, directoryHint: .isDirectory) }
-        if let last, savedFolders.contains(where: { Self.isInside(last, $0.url) }) {
+        let kept = Self.kept(storage), last = kept.folder.map { URL(filePath: $0, directoryHint: .isDirectory) }
+        if let name = kept.library, library != nil {
+            await show(name == "recents" ? .recents : name == "favorites" ? .favorites : .album(name))
+        } else if let last, savedFolders.contains(where: { Self.isInside(last, $0.url) }) {
             await show(.folder(last))
         } else if let first = savedFolders.first {
             await show(.folder(first.url))
@@ -115,7 +164,9 @@ public enum BrowserSource: Hashable, Sendable {
     // MARK: Photos
 
     public func show(_ source: BrowserSource) async {
-        guard case .folder(let url) = source else { return }
+        reading?.cancel()
+        reading = nil
+        guard case .folder(let url) = source else { return await showLibrary(source) }
         ticket += 1
         let ticket = ticket
         if source != self.source {
@@ -162,17 +213,97 @@ public enum BrowserSource: Hashable, Sendable {
     /// For when something may have changed without a word: the app was in the background, or a disk came or went.
     public func refresh() async {
         treeVersion += 1
+        let before = access
+        followAccess()
+        if access != before, let source, source.library != nil { return await show(source) }
         await followFolders()
         await relist()
     }
 
     /// After edits were saved or reset.
     public func editsChanged(_ id: PhotoID) async {
+        if case .photos = id { return await markLibrary(id) }
         let isEdited = await store.version(id) != nil
         guard let index = list.index(of: id), items.indices.contains(index), items[index].marks.contains(.edited) != isEdited else { return }
         var photos = items
         if isEdited { photos[index].marks.insert(.edited) } else { photos[index].marks.remove(.edited) }
         publish(photos)
+    }
+
+    // MARK: Apple Photos
+
+    /// The system asks the person. Only ever called from a button.
+    public func allowAccess() async {
+        guard let library else { return }
+        access = await library.requestAccess()
+        followAccess()
+        if let source, source.library != nil { await show(source) }
+    }
+
+    private func followAccess() {
+        guard let library else { return }
+        access = library.access
+        guard access == .allowed else {
+            albumWatch?.cancel()
+            (albumWatch, albums) = (nil, [])
+            return
+        }
+        guard albumWatch == nil else { return }
+        let changes = library.albums()
+        albumWatch = Task { [weak self] in for await albums in changes { self?.albums = albums } }
+    }
+
+    private func showLibrary(_ source: BrowserSource) async {
+        guard let library, let wanted = source.library else { return }
+        ticket += 1
+        let ticket = ticket
+        self.source = source
+        keep()
+        access = library.access
+        publish([])
+        guard access == .allowed || access == .limited else {
+            state = access == .notAsked ? .askAccess : .noAccess(canChange: access == .denied)
+            return
+        }
+        state = .reading
+        let changes = library.photos(in: wanted)
+        await withCheckedContinuation { (first: CheckedContinuation<Void, Never>) in
+            var first = Optional(first)
+            reading = Task { [weak self, store] in
+                for await update in changes {
+                    let names = await store.names()
+                    guard let self, ticket == self.ticket, !Task.isCancelled else { break }
+                    adopt(ListUpdate(list: MarkedList(update.list, names), steps: update.steps))
+                    first?.resume()
+                    first = nil
+                }
+                first?.resume()
+            }
+        }
+    }
+
+    /// Edits kept in the app came or went, which the library knows nothing of.
+    private func markLibrary(_ id: PhotoID) async {
+        guard let library = list as? MarkedList, let index = library.index(of: id) else { return }
+        let marked = MarkedList(library.unmarked, await store.names())
+        guard list.index(of: id) == index else { return }
+        adopt(ListUpdate(list: marked, steps: .init(changed: [index])))
+    }
+
+    /// A new version of the list on screen, however long: only what's selected is looked for in it.
+    private func adopt(_ update: ListUpdate) {
+        state = update.list.count == 0 ? .empty : .photos
+        let selected = selection.filter { $0 < list.count }.map { list[$0].id }, place = current.flatMap { list.index(of: $0) }
+        isUpdating = true
+        defer { isUpdating = false }
+        list = update.list
+        selection = IndexSet(selected.compactMap { update.list.index(of: $0) })
+        if let place, let current, update.list.index(of: current) == nil {
+            // Gone: the one that has its place now.
+            self.current = update.list.count == 0 ? nil : update.list[min(place, update.list.count - 1)].id
+            if selection.isEmpty, let index = self.current.flatMap({ update.list.index(of: $0) }) { selection = [index] }
+        }
+        for reader in readers.values { reader.yield(update) }
     }
 
     // MARK: Listing
@@ -219,20 +350,12 @@ public enum BrowserSource: Hashable, Sendable {
 
     private func publish(_ photos: [PhotoItem]) {
         state = photos.isEmpty ? .empty : .photos
-        let update = FolderLister.update(from: items, to: photos)
+        var update = FolderLister.update(from: items, to: photos)
+        // What's on screen is the library's.
+        if list is MarkedList { update.steps = nil }
         guard update.steps != ListUpdate.Steps() else { return }
-        let selected = selection.filter { $0 < items.count }.map { items[$0].id }, place = current.flatMap { list.index(of: $0) }
-        isUpdating = true
-        defer { isUpdating = false }
         items = photos
-        list = update.list
-        selection = IndexSet(selected.compactMap { update.list.index(of: $0) })
-        if let place, let current, update.list.index(of: current) == nil {
-            // Gone: the one that has its place now.
-            self.current = photos.isEmpty ? nil : photos[min(place, photos.count - 1)].id
-            if selection.isEmpty, let index = self.current.flatMap({ update.list.index(of: $0) }) { selection = [index] }
-        }
-        for reader in readers.values { reader.yield(update) }
+        adopt(update)
     }
 
     // MARK: Following the disk
@@ -333,8 +456,14 @@ public enum BrowserSource: Hashable, Sendable {
 
     private func keep() {
         let folder: String? = if case .folder(let url) = source { url.path(percentEncoded: false) } else { nil }
+        let library: String? = switch source {
+        case .recents: "recents"
+        case .favorites: "favorites"
+        case .album(let id): id
+        case .folder, nil: nil
+        }
         try? FileManager.default.createDirectory(at: storage.deletingLastPathComponent(), withIntermediateDirectories: true)
         // Only a convenience.
-        try? JSONEncoder().encode(Kept(sort: sort, folder: folder)).write(to: storage, options: .atomic)
+        try? JSONEncoder().encode(Kept(sort: sort, folder: folder, library: library)).write(to: storage, options: .atomic)
     }
 }

@@ -144,7 +144,7 @@ private struct ViewItems: View {
         }
         .disabled(state.mode != .photo || state.hasSheet || state.tab == .crop || !state.hasNeighbors)
         SortPicker(browser: state.browser)
-            .disabled(state.mode != .grid)
+            .disabled(state.mode != .grid || !state.browser.canSort)
         Divider()
     }
 }

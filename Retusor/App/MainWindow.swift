@@ -66,10 +66,16 @@ struct MainWindow: View {
             if state.mode == .grid, state.browser.state != .photos { EmptyState(state: state, browser: state.browser) }
             if state.mode == .photo, case .failed(let reason) = model.phase { FailedPhoto(state: state, reason: reason) }
         }
-        .overlay(alignment: .top) { NoticeBanner(model: model) }
+        .overlay(alignment: .top) { NoticeBanner(state: state, model: model) }
         .overlay {
             if state.isCopying || (state.mode == .photo && model.phase == .loading && isSlow) {
-                ProgressView().controlSize(.small).padding(10).glassEffect(in: .circle)
+                Group {
+                    if let progress = model.downloadProgress, state.mode == .photo {
+                        ProgressView(value: progress) { Text("Downloading from iCloud").font(.callout) }.frame(width: 180).padding(14).glassEffect(in: .rect(cornerRadius: 16))
+                    } else {
+                        ProgressView().controlSize(.small).padding(10).glassEffect(in: .circle)
+                    }
+                }
                     .accessibilityLabel(state.isCopying ? "Copying from Photos" : "Opening")
             }
         }
@@ -99,7 +105,7 @@ struct MainWindow: View {
 
     private var title: String {
         if state.mode == .photo { return state.title }
-        return if case .folder(let url) = state.browser.source { url.lastPathComponent } else { "Retușor" }
+        return state.browser.title ?? "Retușor"
     }
 
     /// How large the photo is, and where its edits go when that isn't beside it. Of a folder, how many photos there are.
@@ -119,7 +125,7 @@ struct MainWindow: View {
         if state.mode == .grid {
             ToolbarItem(placement: .primaryAction) {
                 Menu("Sort", systemImage: "arrow.up.arrow.down") { SortPicker(browser: state.browser) }
-                    .disabled(state.browser.state != .photos).help("Choose the order of the photos")
+                    .disabled(state.browser.state != .photos || !state.browser.canSort).help("Choose the order of the photos")
             }
         } else {
             ToolbarItem(placement: .navigation) {
@@ -224,20 +230,46 @@ struct ZoomControl: View {
 }
 
 struct NoticeBanner: View {
+    let state: AppState
     let model: EditorModel
 
     var body: some View {
-        if let notice = model.notice {
+        if model.asksWhichEdits, state.mode == .photo {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("This photo was also edited elsewhere.").fontWeight(.semibold)
+                    Text("Your edits here aren't in Apple Photos yet. Only one of the two can stay.").foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+                Button("Use the Version in Photos") { state.choose(mine: false) }
+                Button("Keep Mine") { state.choose(mine: true) }.buttonStyle(.glassProminent)
+            }
+            .buttonStyle(.glass)
+            .buttonBorderShape(.capsule)
+            .modifier(Banner())
+        } else if let notice = model.notice {
             HStack(alignment: .firstTextBaseline) {
                 Image(systemName: "exclamationmark.triangle")
                 Text(notice).fixedSize(horizontal: false, vertical: true)
+                if let action = model.noticeAction {
+                    Button(Self.title(action)) { state.perform(action) }.buttonStyle(.glass).buttonBorderShape(.capsule)
+                }
                 Button { model.notice = nil } label: { Label("Dismiss", systemImage: "xmark").labelStyle(.iconOnly).frame(width: 20, height: 20).contentShape(.rect) }
                     .buttonStyle(.plain).help("Dismiss")
             }
-            .padding(12)
-            .glassEffect(in: .rect(cornerRadius: 16))
-            .frame(maxWidth: 560)
-            .padding(12)
+            .modifier(Banner())
+        }
+    }
+
+    private static func title(_ action: EditorModel.NoticeAction) -> String {
+        switch action {
+        case .allowAccess: "Allow Access…"
+        }
+    }
+
+    private struct Banner: ViewModifier {
+        func body(content: Content) -> some View {
+            content.padding(12).glassEffect(in: .rect(cornerRadius: 16)).frame(maxWidth: 640).padding(12)
         }
     }
 }

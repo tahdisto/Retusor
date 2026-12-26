@@ -31,11 +31,29 @@ struct EmptyState: View {
                 }
             case .empty:
                 ContentUnavailableView {
-                    Label("No Photos in “\(name)”", systemImage: "folder")
+                    Label("No Photos in “\(browser.title ?? "")”", systemImage: "photo.on.rectangle.angled")
                 } description: {
-                    Text("Photos put in this folder show up here.")
+                    Text(browser.canSort ? "Photos put in this folder show up here." : browser.access == .limited ? "Retușor may see only the photos you picked. Allow all of them in System Settings." : "Photos added in Apple Photos show up here.")
                 } actions: {
                     if case .folder(let url) = browser.source { Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) } }
+                }
+            case .askAccess:
+                ContentUnavailableView {
+                    Label("Your Photos Library", systemImage: "photo.on.rectangle.angled")
+                } description: {
+                    Text("Retușor can show your photos from Apple Photos. Nothing in the library changes until you save a photo to it.")
+                } actions: {
+                    Button("Allow Access…") { state.allowPhotos() }.buttonStyle(.glassProminent)
+                    Button("Open from Photos…") { state.picksFromPhotos = true }
+                }
+            case .noAccess(let canChange):
+                ContentUnavailableView {
+                    Label("Retușor Can't See Your Photos", systemImage: "lock")
+                } description: {
+                    Text(canChange ? "Allow it in System Settings, under Privacy & Security." : "This Mac's settings don't allow it.")
+                } actions: {
+                    if canChange { Button("Open System Settings") { state.openPrivacySettings() }.buttonStyle(.glassProminent) }
+                    Button("Open from Photos…") { state.picksFromPhotos = true }
                 }
             case .unavailable(let folder):
                 ContentUnavailableView {
@@ -55,8 +73,6 @@ struct EmptyState: View {
         .controlSize(.large)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
-
-    private var name: String { if case .folder(let url) = browser.source { url.lastPathComponent } else { "" } }
 
     static func reason(_ state: SavedFolder.State) -> String {
         switch state {

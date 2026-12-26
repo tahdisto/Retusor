@@ -155,6 +155,29 @@ import UniformTypeIdentifiers
         #expect(words.contains("iCloud"))
     }
 
+    /// The system's picker gives the finished picture, and nobody can be asked what's in it.
+    @Test func aPhotoSavedBeforeIsViewOnlyWithoutAccess() async throws {
+        let picked = try photo("picked.png", gray: 0.8)
+        await model.open(picked, as: .photos("one"))
+        #expect(!model.isReadOnly && model.notice == nil)
+        try await store.noteSaved(.photos("one"))
+        await model.open(picked, as: .photos("one"))
+        #expect(model.phase == .ready && model.isReadOnly && model.noticeAction == .allowAccess && !model.canUndo)
+        model.change { $0.light.exposure = 1 }
+        #expect(model.settings.isIdentity)
+        model.notice = nil
+        #expect(model.noticeAction == nil)
+        // Unsaved edits that belong to other pixels wait for the library too.
+        var document = EditDocument(seed: 1)
+        document.settings.light.exposure = 1
+        document.origin = LibraryOrigin(base: .taken, mark: EditMark())
+        try await store.save(document, for: .photos("two"))
+        await model.open(picked, as: .photos("two"))
+        #expect(model.isReadOnly && model.settings.isIdentity)
+        await model.flush()
+        #expect(await store.peek(.photos("two"))?.settings.light.exposure == 1)
+    }
+
     // MARK: Changes elsewhere
 
     @Test func aFavoriteIsNotAnEdit() async throws {

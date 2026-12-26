@@ -148,11 +148,35 @@ public actor EditStore {
         return "\(values[.size] as? Int ?? 0)-\((values[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)"
     }
 
+    /// What's in the app's own folder now, to be asked about one photo after another without waiting.
+    public struct Names: Sendable {
+        fileprivate let names: Set<String>
+        public static let none = Self(names: [])
+        public func contains(_ photo: PhotoID) -> Bool { !names.isEmpty && names.contains(EditStore.ownName(of: photo)) }
+    }
+
+    public func names() -> Names { Names(names: Set((try? files.contentsOfDirectory(atPath: appData.path(percentEncoded: false))) ?? [])) }
+
+    // MARK: Saved to Apple Photos
+
+    private var savedList: URL { appData.appending(path: "Saved.json", directoryHint: .notDirectory) }
+
+    /// Remembers that the library has edits of ours in this photo, for when it can't be asked.
+    public func noteSaved(_ photo: PhotoID) throws {
+        var all = Set((try? JSONDecoder().decode([String].self, from: Data(contentsOf: savedList))) ?? [])
+        guard all.insert(Self.ownName(of: photo)).inserted else { return }
+        try files.createDirectory(at: appData, withIntermediateDirectories: true)
+        try JSONEncoder().encode(all.sorted()).write(to: savedList, options: .atomic)
+    }
+
+    public func wasSaved(_ photo: PhotoID) -> Bool {
+        ((try? JSONDecoder().decode([String].self, from: Data(contentsOf: savedList))) ?? []).contains(Self.ownName(of: photo))
+    }
+
     /// Those with edits in the app's own folder. The folder is read once for all of them.
     public func edited(among photos: [PhotoID]) -> Set<PhotoID> {
-        guard let names = try? files.contentsOfDirectory(atPath: appData.path(percentEncoded: false)), !names.isEmpty else { return [] }
-        let there = Set(names)
-        return Set(photos.filter { there.contains(ownCopy(of: $0).lastPathComponent) })
+        let there = names()
+        return Set(photos.filter(there.contains))
     }
 
     // MARK: Files
@@ -162,13 +186,14 @@ public actor EditStore {
         return url.deletingLastPathComponent().appending(path: url.lastPathComponent + ".retusor", directoryHint: .notDirectory)
     }
 
-    private func ownCopy(of photo: PhotoID) -> URL {
+    private func ownCopy(of photo: PhotoID) -> URL { appData.appending(path: Self.ownName(of: photo), directoryHint: .notDirectory) }
+
+    private static func ownName(of photo: PhotoID) -> String {
         let identity = switch photo {
         case .file(let url): "file " + url.standardizedFileURL.path(percentEncoded: false)
         case .photos(let id): "photos " + id
         }
-        let name = SHA256.hash(data: Data(identity.utf8)).map { String(format: "%02x", $0) }.joined()
-        return appData.appending(path: name + ".retusor", directoryHint: .notDirectory)
+        return SHA256.hash(data: Data(identity.utf8)).map { String(format: "%02x", $0) }.joined() + ".retusor"
     }
 
     /// Those that can be read, the newest first.

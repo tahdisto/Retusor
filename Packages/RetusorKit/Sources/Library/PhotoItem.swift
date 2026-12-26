@@ -60,6 +60,22 @@ public final class ItemList: PhotoList {
     public func index(of id: PhotoID) -> Int? { places[id] }
 }
 
+/// A list of the library's, whose photos may also have edits in the app that it knows nothing of.
+public struct MarkedList: PhotoList {
+    public let unmarked: any PhotoList
+    private let names: EditStore.Names
+
+    public init(_ list: any PhotoList, _ names: EditStore.Names) { (unmarked, self.names) = (list, names) }
+
+    public var count: Int { unmarked.count }
+    public subscript(index: Int) -> PhotoItem {
+        var item = unmarked[index]
+        if names.contains(item.id) { item.marks.insert(.edited) }
+        return item
+    }
+    public func index(of id: PhotoID) -> Int? { unmarked.index(of: id) }
+}
+
 public struct ListUpdate: Sendable {
     public struct Steps: Equatable, Sendable {
         /// `removed` counts in the old list, the others in the new one.

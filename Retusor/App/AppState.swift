@@ -90,18 +90,22 @@ enum CenterMode { case grid, photo }
             try files.createDirectory(at: support, withIntermediateDirectories: true)
             let renderer = try Renderer(device: device)
             let store = EditStore(appData: support.appending(path: "Edits", directoryHint: .isDirectory)), folders = FolderAccess(storage: support.appending(path: "Folders.plist"))
+            let library = ApplePhotos(), copies = URL.cachesDirectory.appending(path: "OpenPhotos", directoryHint: .isDirectory)
             let thumbnails = ThumbnailCache(folder: URL.cachesDirectory.appending(path: "Thumbnails", directoryHint: .isDirectory))
-            model = EditorModel(renderer: renderer, decoder: PhotoDecoder(device: device), store: store, exporter: PhotoExporter(renderer: renderer, device: device), folders: folders)
+            model = EditorModel(renderer: renderer, decoder: PhotoDecoder(device: device), store: store, exporter: PhotoExporter(renderer: renderer, device: device), folders: folders,
+                                library: library, copies: copies)
             crop = CropTool(model: model)
             browser = PhotoBrowser(folders: folders, lister: FolderLister(cache: URL.cachesDirectory.appending(path: "Headers", directoryHint: .isDirectory)), store: store,
-                                   storage: support.appending(path: "Browser.json"))
-            loader = ThumbnailLoader(cache: thumbnails, store: store)
+                                   storage: support.appending(path: "Browser.json"), library: library)
+            loader = ThumbnailLoader(cache: thumbnails, store: store, library: library)
             edited = EditedThumbnails(renderer: try Renderer(device: device), decoder: PhotoDecoder(device: device))
             loader.edited = { [edited] item in
                 guard case .file(let url) = item.id, let document = await store.peek(item.id) else { return nil }
                 return await edited.picture(url, document)
             }
             thumbnails.trim()
+            // The last run's.
+            try? files.removeItem(at: copies)
             browser.photoMoved = { [model] _, place in Task { await model.moved(to: place) } }
         } catch {
             let alert = NSAlert()
@@ -123,12 +127,11 @@ enum CenterMode { case grid, photo }
 
     /// From the grid or the filmstrip.
     func open(_ item: PhotoItem) {
-        guard case .file(let url) = item.id else { return }
         browser.select(item.id)
         if model.openID == item.id, model.phase == .ready {
             mode = .photo
         } else {
-            openPhoto(url, first: thumbnail(of: item))
+            openPhoto(item.id, first: thumbnail(of: item))
         }
     }
 
@@ -140,10 +143,10 @@ enum CenterMode { case grid, photo }
     }
 
     func step(by offset: Int) {
-        guard mode == .photo, !hasSheet, tab != .crop, let item = browser.step(by: offset), case .file(let url) = item.id else { return }
+        guard mode == .photo, !hasSheet, tab != .crop, let item = browser.step(by: offset) else { return }
         let now = ContinuousClock.now, isPassing = now - lastStep < .milliseconds(300)
         lastStep = now
-        openPhoto(url, first: thumbnail(of: item), after: isPassing ? .milliseconds(150) : .zero)
+        openPhoto(item.id, first: thumbnail(of: item), after: isPassing ? .milliseconds(150) : .zero)
     }
 
     /// To the grid. The photo stays open behind it.
@@ -168,6 +171,30 @@ enum CenterMode { case grid, photo }
             await loader.replace(item, with: picture)
         } else {
             loader.forget(item.id)
+        }
+    }
+
+    func allowPhotos() { Task { await browser.allowAccess() } }
+
+    func openPrivacySettings() { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Photos")!) }
+
+    /// The button beside a notice.
+    func perform(_ action: EditorModel.NoticeAction) {
+        switch action {
+        case .allowAccess:
+            guard browser.access == .notAsked else { return openPrivacySettings() }
+            Task {
+                await browser.allowAccess()
+                if browser.access == .allowed || browser.access == .limited, let id = model.openID { openPhoto(id) }
+            }
+        }
+    }
+
+    /// The person has said which edits of a photo are to stay.
+    func choose(mine: Bool) {
+        Task {
+            if mine { await model.keepMine() } else { await model.useLibraryVersion() }
+            if let id = model.openID { await browser.editsChanged(id) }
         }
     }
 
@@ -212,23 +239,31 @@ enum CenterMode { case grid, photo }
                 await browser.addFolder(url)
             }
         } else {
-            openPhoto(url)
+            openPhoto(.file(url))
         }
     }
 
-    private func openPhoto(_ url: URL, first: ThumbnailPicture? = nil, after pause: Duration = .zero) {
+    private func openPhoto(_ id: PhotoID, first: ThumbnailPicture? = nil, after pause: Duration = .zero) {
         finishTyping()
         request += 1
         isCopying = false
         mode = .photo
         Task {
             let left = model.changedPicture()
-            title = url.lastPathComponent
             leaveTools()
-            await model.open(url, as: .file(url), first: first, after: pause)
+            switch id {
+            case .file(let url):
+                title = url.lastPathComponent
+                await model.open(url, as: id, first: first, after: pause)
+            case .photos(let name):
+                title = ""
+                await model.open(library: name, first: first, after: pause)
+            }
             if let left { Task { await showEdits(left) } }
             // Passed by for another one.
-            guard model.openID == .file(url) else { return }
+            guard model.openID == id else { return }
+            if case .photos = id { title = model.libraryName ?? "Photo" }
+            guard case .file(let url) = id else { return }
             // Going through a folder would leave nothing else in that menu.
             if first == nil { NSDocumentController.shared.noteNewRecentDocumentURL(url) }
             await askForFolder()
@@ -245,6 +280,8 @@ enum CenterMode { case grid, photo }
 
     /// `item` is what the system's photo picker handed over.
     func open(_ item: PickedPhoto) {
+        // Asked for by its name, the library gives more than the picker does.
+        if browser.access == .allowed || browser.access == .limited, !item.identifier.hasPrefix("unnamed ") { return openPhoto(.photos(item.identifier)) }
         finishTyping()
         request += 1
         let request = request
