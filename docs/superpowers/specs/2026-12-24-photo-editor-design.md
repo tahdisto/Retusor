@@ -9,7 +9,7 @@ Markers in the text: **[user's decision]** — the choice was made in conversati
 
 We need a fast native photo editor for macOS for personal use: an analog of Lightroom in purpose and of Photomator in feel, with a separate "Film" tool. The tool must model the passage of light through a negative and printing on photographic paper, not apply a ready-made color filter. The reference for how it works is Dehancer.
 
-Photos are taken on an iPhone 16 Pro or iPhone 17, mostly in HEIC. JPEG, PNG and RAW from iPhone are fully supported, Live Photos are rare but also supported **[user's decision]**. There is no separate camera.
+It is made for photos from iPhone 16 Pro and iPhone 17, mostly HEIC. JPEG, PNG and RAW from iPhone are fully supported, and so are Live Photos **[user's decision]**.
 
 The base is a fork of `tahdisto/Compositor` (a Photoshop analog, MIT). Only what relates to photo processing remains of it.
 
@@ -51,7 +51,7 @@ The base is a fork of `tahdisto/Compositor` (a Photoshop analog, MIT). Only what
 
 ## 3. Constraints
 
-- **Platform:** macOS 27.0+, Apple silicon only **[my decision]**. The app is personal, there is no reason to support old systems. The user's machine: M4 Pro, 48 GB, macOS 27.3.1, Xcode 27.3.
+- **Platform:** macOS 27.0+, Apple silicon only **[my decision]**. There is no reason to support old systems. It is built with Xcode 27.3.
 - **Stack:** Swift, SwiftUI, AppKit where control is needed (canvas, thumbnail grid), Metal. The app has no third-party dependencies.
 - **Licenses:** the fork is under MIT, `spectral_film_lut` is under MIT. Their notices are kept in `LICENSE` and `THIRD-PARTY-NOTICES.md`. The code and data of `spektrafilm` (GPL-3.0, CC BY-SA) are not used: do not copy and do not port.
 - **Network:** the app itself makes no network requests. Two exceptions are performed by the system: downloading originals from iCloud Photos and Apple's RAW decoder models, the second only when the user presses a button. Updates via Sparkle must be removed: they currently point to the feed of the original Compositor, and the app would update itself into it.
@@ -228,7 +228,7 @@ Working space: linear Rec.2020, 16-bit floating point, highlights brighter than 
 
 ### Speed
 
-The user's Mac, an M4 Pro, is what speed is tuned for **[user's decision, 2026-12-24]**.
+Speed is tuned for an M4 Pro **[user's decision, 2026-12-24]**.
 
 - Only the visible area is rendered, at screen resolution. At 100% — the visible portion with a margin for blurs.
 - The result of each stage is cached by the values of its settings. Moving a slider recomputes only the stages after it. Everything from white balance to the neutral development is one stage and, unless something needs a blur, one pass of the GPU: reading and writing the picture costs more than the arithmetic.
