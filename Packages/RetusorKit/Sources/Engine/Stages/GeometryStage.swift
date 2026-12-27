@@ -18,6 +18,7 @@ struct GeometryStage {
         var hasGain: UInt32
         var hasColorGain: UInt32
         var aberration: SIMD2<Float>
+        var most: Float
     }
 
     private struct Key: Hashable {
@@ -27,11 +28,14 @@ struct GeometryStage {
         var scale: Double
         var showsWholeFrame: Bool
         var removesAberration: Bool
+        var findsLamps: Bool
     }
+
+    private static func findsLamps(_ plan: RenderPlan) -> Bool { plan.emulsion?.halation != nil }
 
     func key(_ plan: RenderPlan, grid: GridRect) -> AnyHashable {
         Key(geometry: plan.settings.geometry, distortion: plan.settings.optics.distortion, grid: grid, scale: plan.scale,
-            showsWholeFrame: plan.showsWholeFrame, removesAberration: plan.settings.optics.removeChromaticAberration)
+            showsWholeFrame: plan.showsWholeFrame, removesAberration: plan.settings.optics.removeChromaticAberration, findsLamps: Self.findsLamps(plan))
     }
 
     /// `part` is the photo itself, or a cleaned-up piece of it that may be smaller.
@@ -52,11 +56,13 @@ struct GeometryStage {
                                 origin: SIMD2(Int32(grid.x), Int32(grid.y)), distortionK: plan.transform.distortionK,
                                 hasAlpha: plan.source.hasAlpha ? 1 : 0, exact: isExact ? 1 : 0, clearsOutside: plan.showsWholeFrame ? 1 : 0,
                                 hasGain: plan.source.gain == nil ? 0 : 1, hasColorGain: plan.source.colorGain == nil ? 0 : 1,
-                                aberration: SIMD2(aberration.red, aberration.blue))
+                                aberration: SIMD2(aberration.red, aberration.blue), most: Self.findsLamps(plan) ? plan.source.most : 0)
         let color = try gpu.pool.texture(grid.width, grid.height), surroundings = try gpu.pool.texture(grid.width, grid.height)
         let colorGain = plan.source.colorGain == nil ? nil : try gpu.pool.texture(grid.width, grid.height)
-        try gpu.run("geometry_color", on: encoder, textures: [part.texture, local, plan.source.gain ?? local, color.texture, surroundings.texture, plan.source.colorGain, colorGain?.texture],
+        let bright = Self.findsLamps(plan) ? try gpu.pool.texture(grid.width, grid.height) : nil
+        try gpu.run("geometry_color", on: encoder,
+                    textures: [part.texture, local, plan.source.gain ?? local, color.texture, surroundings.texture, plan.source.colorGain, colorGain?.texture, plan.source.color, bright?.texture],
                     uniforms: uniforms, size: (grid.width, grid.height))
-        return StageImage(color: color, surroundings: surroundings, colorGain: colorGain, grid: grid, cut: CutPicture(color: color, surroundings: surroundings, grid: grid))
+        return StageImage(color: color, surroundings: surroundings, colorGain: colorGain, grid: grid, cut: CutPicture(color: color, surroundings: surroundings, bright: bright, grid: grid))
     }
 }

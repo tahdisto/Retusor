@@ -94,6 +94,33 @@ func halation(_ change: (inout EditSettings) -> Void = { _ in }) -> EditSettings
         #expect(clipped.1 > 4 * clipped.0 && abs(under.1 - under.0) < 0.0002, "\(clipped) \(under)")
     }
 
+    /// What was clipped is found on the photo's own pixels: at the edge of a lamp a smaller picture mixes it with the dark.
+    @Test(arguments: [(0.5, 40), (0.25, 40), (0.125, 40), (0.3, 40), (0.25, 3)] as [(Double, Int)]) func aHaloIsAsStrongAtEveryZoom(scale: Double, half: Int) async throws {
+        let size = PixelSize(width: 3200, height: 2400), edits = halation { $0.halation.antiHalation = 30 }
+        var edge = 0.0
+        for isMapped in [false, true] {
+            let photo = TestImages.source(size, headroom: isMapped ? 16 : 1, gain: isMapped ? { x, y in abs(x - 1600) < half && abs(y - 1200) < half ? 4 : 0 } : nil) { x, y in
+                abs(x - 1600) < half && abs(y - 1200) < half ? TestImages.gray(1) : TestImages.gray(0.02)
+            }
+            // The light added outside the lamp, over the same places.
+            func added(_ scale: Double, _ recovery: Double) async throws -> Double {
+                var edits = edits
+                edits.hdr = false
+                edits.halation.highlightRecovery = recovery
+                let side = CGFloat(2 * half + 240), region = CGRect(x: 1600 - side / 2, y: 1200 - side / 2, width: side, height: side), picture = try await render(photo, edits, region, scale: scale)
+                var sum = 0.0
+                for y in 0..<picture.size.height {
+                    for x in 0..<picture.size.width where max(abs((Double(x) + 0.5) / scale - side / 2), abs((Double(y) + 0.5) / scale - side / 2)) > Double(half) + 12 { sum += Double(picture[x, y].x) - 0.02 }
+                }
+                return sum / scale / scale
+            }
+            // Rendered pixels cut the ring's places elsewhere, whatever its light.
+            if !isMapped { edge = try await added(scale, 0) / added(1, 0) }
+            let ratio = try await added(scale, 3) / added(1, 3)
+            #expect(abs(ratio / edge - 1) < 0.1, "\(scale) \(half) \(isMapped): \(ratio) \(edge)")
+        }
+    }
+
     /// Switched on and nothing else touched, it's there to see around a lamp the camera clipped, and doesn't take over.
     @Test func aLampHasAVisibleHaloAtOnce() async throws {
         func encoded(_ x: Float) -> Float { (x <= 0.0031308 ? x * 12.92 : 1.055 * pow(x, 1 / 2.4) - 0.055) * 255 }

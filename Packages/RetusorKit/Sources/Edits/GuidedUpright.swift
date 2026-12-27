@@ -17,7 +17,8 @@ public enum GuidedUpright {
             if isUpright.contains(false) { active.append(1) }
         }
 
-        /// How far each line leans from its axis, in radians, with a slight pull toward smaller corrections.
+        /// How far each line leans from its axis, in radians, with a slight pull toward smaller corrections. Two lines leave one
+        /// of three numbers open; with less of a pull the solver may follow it to the end of a slider.
         func residuals(_ values: [Double]) -> [Double] {
             var geometry = GeometrySettings()
             geometry.vertical = values[0] * 100
@@ -29,7 +30,7 @@ public enum GuidedUpright {
                 let dx = end.x - start.x, dy = end.y - start.y
                 return upright ? atan(dx / dy) : atan(dy / dx)
             }
-            return leans.map { $0.isFinite ? $0 : 1 } + values.map { $0 * 1e-4 }
+            return leans.map { $0.isFinite ? $0 : 1 } + values.map { $0 * 1e-2 }
         }
 
         var values = [0.0, 0.0, 0.0]

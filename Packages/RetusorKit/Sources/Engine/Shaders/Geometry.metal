@@ -18,6 +18,8 @@ struct GeometryUniforms {
     uint hasColorGain;
     /// How much larger the lens drew red and blue.
     float2 aberration;
+    /// As bright as the camera could tell, where halation asks what was brighter. 0 when nothing does.
+    float most;
 };
 
 constexpr sampler smooth(coord::normalized, address::clamp_to_edge, filter::linear, mip_filter::linear);
@@ -44,7 +46,8 @@ static float4 bicubic(texture2d<float> source, float2 point) {
         for (int x = 0; x < 4; x++) {
             float4 value = source.read(uint2(clamp(int2(corner) + int2(x, y) - 1, int2(0), last)));
             sum += value * across[x] * down[y];
-            if ((x == 1 || x == 2) && (y == 1 || y == 2)) { low = min(low, value); high = max(high, value); }
+            // Not one that hardly counts, which rounding could put on either side.
+            if (across[x] > 0.03 && down[y] > 0.03) { low = min(low, value); high = max(high, value); }
         }
     }
     return clamp(sum, low, high);
@@ -103,11 +106,43 @@ static float4 sampleSource(texture2d<float> source, float2 point, float level, c
     return level > 0.001 ? shrunk(source, inside * ratio, level) : bicubic(source, inside * ratio);
 }
 
+/// What's around a clear place, for the stages that look at a pixel's neighbors: clear isn't black.
+static float3 nearby(texture2d<float> whole, float2 place, float level) {
+    float4 sum = 0;
+    for (float halving = level + 1; halving < whole.get_num_mip_levels() && sum.a < 0.5; halving++) { sum += whole.sample(smooth, place, metal::level(halving)) * (1 - sum.a); }
+    return sum.a > 0 ? sum.rgb / sum.a : 0;
+}
+
+/// Of the photo's own pixels under this one: the share the camera clipped, and in stops how much brighter they are together
+/// with the gain map. In a smaller picture a lamp's edge is mixed with the dark beside it, and neither can be told anymore.
+static float2 lamps(texture2d<float> whole, texture2d<float> gain, float2 point, float level, constant GeometryUniforms &u) {
+    // At most sixteen pixels each way.
+    uint halving = min(uint(max(0.0, floor(level) - 3)), whole.get_num_mip_levels() - 1);
+    float2 size = float2(whole.get_width(halving), whole.get_height(halving)), ratio = size / u.sourceSize;
+    float2 half_ = max(0.5, min(exp2(level) * ratio, 16.0) / 2), low = point * ratio - half_, high = low + 2 * half_;
+    float share = 0, area = 0, plain = 1e-6, lit = 1e-6;
+    float gainLevel = u.hasGain ? max(0.0, float(halving) + log2(gain.get_width() / u.sourceSize.x)) : 0;
+    for (float y = floor(low.y); y < high.y; y++) {
+        for (float x = floor(low.x); x < high.x; x++) {
+            float2 pixel = float2(x, y), part = min(pixel + 1, high) - max(pixel, low), inside = clamp(pixel, 0.0, size - 1);
+            float4 color = whole.read(uint2(inside), halving);
+            float weight = part.x * part.y, light = max3(color.r, color.g, color.b);
+            area += weight;
+            share += weight * color.a * smoothstep(0.9, 1.0, light / max(color.a, 1e-4) / u.most);
+            if (u.hasGain) {
+                plain += weight * light;
+                lit += weight * light * exp2(gain.sample(smooth, (inside + 0.5) / size, metal::level(gainLevel)).r);
+            }
+        }
+    }
+    return float2(share / area, log2(lit / plain));
+}
+
 kernel void geometry_color(texture2d<float> source [[texture(0)]], texture2d<float> local [[texture(1)]],
                            texture2d<float> gain [[texture(2)]], texture2d<float, access::write> target [[texture(3)]],
                            texture2d<float, access::write> surroundings [[texture(4)]], texture2d<float> colorGain [[texture(5)]],
-                           texture2d<float, access::write> gains [[texture(6)]],
-                           constant GeometryUniforms &u [[buffer(0)]], uint2 position [[thread_position_in_grid]]) {
+                           texture2d<float, access::write> gains [[texture(6)]], texture2d<float> whole [[texture(7)]],
+                           texture2d<float, access::write> bright [[texture(8)]], constant GeometryUniforms &u [[buffer(0)]], uint2 position [[thread_position_in_grid]]) {
     float2 pixel = float2(int2(position) + u.origin) + 0.5;
     float2 point = sourcePoint(pixel, u);
     float4 color;
@@ -123,7 +158,7 @@ kernel void geometry_color(texture2d<float> source [[texture(0)]], texture2d<flo
             color.b = sampleSource(source, center + (point - center) * u.aberration.y, level, u).b;
         }
     }
-    if (u.hasAlpha) { color.rgb = color.a > 0 ? color.rgb / color.a : 0; } else { color.a = 1; }
+    if (u.hasAlpha) { color.rgb = color.a > 0.001 ? color.rgb / color.a : nearby(whole, point / u.sourceSize, level); } else { color.a = 1; }
     if (u.clearsOutside) {
         // Smooth edges: how much of the pixel the photo covers.
         float2 edge = min(point, u.sourceSize - point) / exp2(level);
@@ -137,5 +172,6 @@ kernel void geometry_color(texture2d<float> source [[texture(0)]], texture2d<flo
     float base = line.x * light + line.y;
     float added = u.hasGain ? gain.sample(smooth, place, metal::level(max(0.0, level + log2(gain.get_width() / u.sourceSize.x)))).r : 0;
     if (u.hasColorGain) { gains.write(colorGain.sample(smooth, place, metal::level(max(0.0, level + log2(colorGain.get_width() / u.sourceSize.x)))), position); }
+    if (u.most > 0) { bright.write(float4(lamps(whole, gain, point, level, u), 0, 0), position); }
     surroundings.write(float4(base, added, max(0.0, line.z * light + line.w), light - base), position);
 }

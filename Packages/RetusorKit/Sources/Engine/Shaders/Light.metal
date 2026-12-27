@@ -63,13 +63,15 @@ static float3 exposure(float3 color, constant LightUniforms &u, constant float4 
     return min(layers * sum, 65504.0);
 }
 
-/// Stops of light the camera had no room for, or the picture doesn't show. A gain map knows how bright a light was, so what's
-/// guessed for lights without one only counts where it's more.
-static float lift(uint2 position, texture2d<float, access::read> cut, texture2d<float, access::read> around, constant LightUniforms &u) {
+/// How much more light there was than the camera had room for, or the picture shows. A gain map knows how bright a light was, so
+/// what's guessed for lights without one only counts where it's more.
+static float lift(uint2 position, texture2d<float, access::read> cut, texture2d<float, access::read> around, texture2d<float, access::read> bright, constant LightUniforms &u) {
     uint2 there = uint2(int2(position) + u.cutOffset);
     float3 camera = cut.read(there).rgb;
-    float guessed = u.recovery * smoothstep(0.9, 1.0, max3(camera.r, camera.g, camera.b) / u.most), known = u.hasGain ? around.read(there).g : 0;
-    return max(guessed, known) - u.shownGain * known;
+    float2 lamps = bright.read(there).rg;
+    // The clipped share of a pixel was as bright as the camera could tell, and the rest of it stays as it was.
+    float most = exp2(u.recovery), guessed = min(1 + lamps.x * (most - 1) * u.most / max(max3(camera.r, camera.g, camera.b), 1e-4), most);
+    return u.hasGain ? max(guessed, exp2(lamps.y)) * exp2(-u.shownGain * around.read(there).g) : guessed;
 }
 
 kernel void light_expose(texture2d<float, access::read> source [[texture(0)]], texture2d<float, access::write> target [[texture(1)]],
@@ -81,20 +83,20 @@ kernel void light_expose(texture2d<float, access::read> source [[texture(0)]], t
 
 kernel void light_expose_lifted(texture2d<float, access::read> source [[texture(0)]], texture2d<float, access::write> target [[texture(1)]],
                                 texture2d<float, access::write> lifted [[texture(2)]], texture2d<float, access::read> cut [[texture(3)]],
-                                texture2d<float, access::read> around [[texture(4)]], constant LightUniforms &u [[buffer(0)]],
-                                constant float4 *table [[buffer(1)]], constant float *undone [[buffer(2)]], uint2 position [[thread_position_in_grid]]) {
+                                texture2d<float, access::read> around [[texture(4)]], texture2d<float, access::read> bright [[texture(5)]],
+                                constant LightUniforms &u [[buffer(0)]], constant float4 *table [[buffer(1)]], constant float *undone [[buffer(2)]], uint2 position [[thread_position_in_grid]]) {
     float4 pixel = source.read(position);
     float3 layers = exposure(pixel.rgb, u, table, undone) * pixel.a;
     target.write(float4(layers, pixel.a), position);
-    lifted.write(float4(min(layers * exp2(lift(position, cut, around, u)), 65504.0), 1), position);
+    lifted.write(float4(min(layers * lift(position, cut, around, bright, u), 65504.0), 1), position);
 }
 
 /// The same without a film, whose layers are the picture's own colors.
 kernel void light_lift(texture2d<float, access::read> source [[texture(0)]], texture2d<float, access::write> lifted [[texture(1)]],
                        texture2d<float, access::read> cut [[texture(2)]], texture2d<float, access::read> around [[texture(3)]],
-                       constant LightUniforms &u [[buffer(0)]], uint2 position [[thread_position_in_grid]]) {
+                       texture2d<float, access::read> bright [[texture(4)]], constant LightUniforms &u [[buffer(0)]], uint2 position [[thread_position_in_grid]]) {
     float4 pixel = source.read(position);
-    lifted.write(float4(min(pixel.rgb * pixel.a * exp2(lift(position, cut, around, u)), 65504.0), 1), position);
+    lifted.write(float4(min(pixel.rgb * pixel.a * lift(position, cut, around, bright, u), 65504.0), 1), position);
 }
 
 /// The pixels one of a coarse copy covers, of those that are there.

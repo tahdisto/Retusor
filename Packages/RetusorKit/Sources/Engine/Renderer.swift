@@ -162,7 +162,7 @@ public actor Renderer {
             finish.finish()
         }
         commands.commit()
-        let textures = images.flatMap { [$0.color, $0.surroundings, $0.colorGain, $0.grain] }
+        let textures = images.flatMap { [$0.color, $0.surroundings, $0.colorGain, $0.grain, $0.cut?.bright] }
         return Task {
             for work in earlier { try await work.value }
             for await error in done { if let error { throw EngineError.failed(error) } }

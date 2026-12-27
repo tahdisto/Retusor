@@ -243,6 +243,28 @@ private func distance(_ a: CGPoint, _ b: CGPoint) -> Double { hypot(a.x - b.x, a
         #expect(solved.vertical == 0 && solved.horizontal == 0 && solved.angle == 0)
     }
 
+    /// Two lines leave one of the three numbers open, and the smallest correction is the one to take.
+    @Test func aWallAndAHorizonNeedOnlyASmallCorrection() {
+        var truth = GeometrySettings()
+        (truth.angle, truth.vertical, truth.horizontal) = (-1.4967, 20.6745, 5.1260)
+        let size = PixelSize(width: 4032, height: 3024), transform = GeometryTransform(uncropped: truth, source: size)
+        for a in stride(from: 0.05, through: 0.95, by: 0.1) {
+            for b in stride(from: 0.05, through: 0.95, by: 0.1) {
+                let guides = [PerspectiveGuide(start: transform.guidePoint(CGPoint(x: a * 4032, y: 500)), end: transform.guidePoint(CGPoint(x: a * 4032, y: 2500))),
+                              PerspectiveGuide(start: transform.guidePoint(CGPoint(x: 500, y: b * 3024)), end: transform.guidePoint(CGPoint(x: 3500, y: b * 3024)))]
+                let solved = GuidedUpright.solve(guides, frame: size)
+                #expect(abs(solved.vertical) < 60 && abs(solved.horizontal) < 60, "\(a) \(b): \(solved)")
+                var found = GeometrySettings()
+                (found.vertical, found.horizontal, found.angle) = solved
+                let after = GeometryTransform(uncropped: found, source: size)
+                for (guide, isUpright) in zip(guides, [true, false]) {
+                    let start = after.outputPoint(ofGuide: guide.start), end = after.outputPoint(ofGuide: guide.end)
+                    #expect(abs(isUpright ? atan((end.x - start.x) / (end.y - start.y)) : atan((end.y - start.y) / (end.x - start.x))) * 180 / .pi < 0.2, "\(a) \(b)")
+                }
+            }
+        }
+    }
+
     @Test func impossibleLinesStayInRange() {
         let guides = [upright(x: 0.1, degrees: -44), upright(x: 0.9, degrees: 44)]
         let solved = GuidedUpright.solve(guides, frame: frame)

@@ -12,6 +12,8 @@ kernel void local_moments(texture2d<float> source [[texture(0)]], texture2d<floa
     constexpr sampler smooth(coord::normalized, address::clamp_to_edge, filter::linear, mip_filter::linear);
     float2 place = (float2(position) + 0.5) / float2(target.get_width(), target.get_height());
     float4 color = source.sample(smooth, place, level(u.level));
+    // Clear isn't black: it's filled with what's around it.
+    for (float halving = u.level + 1; halving < source.get_num_mip_levels() && color.a < 0.5; halving++) { color += source.sample(smooth, place, level(halving)) * (1 - color.a); }
     color.rgb = max(color.rgb / max(color.a, 1e-4), 0.0);
     float light = stops(brightness(color.rgb)), haze = min3(color.r, color.g, color.b);
     target.write(float4(light, light * light, haze, light * haze), position);

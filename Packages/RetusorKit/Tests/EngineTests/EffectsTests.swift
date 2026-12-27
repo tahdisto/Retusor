@@ -123,6 +123,19 @@ import simd
         #expect(difference / 60000 <= 0.02)
     }
 
+    /// What's clear isn't black: there's nothing there to set the edge off from.
+    @Test(arguments: [1, 0.5, 0.3]) func aCutoutHasNoRim(scale: Double) async throws {
+        let disk = TestImages.source(PixelSize(width: 600, height: 400)) { x, y in SIMD4(0.6, 0.6, 0.6, Float(min(1, max(0, 120.5 - hypot(Double(x) - 300, Double(y) - 200))))) }
+        let changes: [(String, (inout EditSettings) -> Void)] = [
+            ("dehaze", { $0.effects.dehaze = 100 }), ("texture", { $0.effects.texture = 100 }), ("less texture", { $0.effects.texture = -100 }), ("clarity", { $0.effects.clarity = 100 }),
+            ("sharpening", { $0.detail.sharpenAmount = 100 }), ("noise", { $0.detail.noiseLuminance = 100 }), ("noise and texture", { $0.detail.noiseLuminance = 100; $0.effects.texture = 100 }),
+        ]
+        for (name, change) in changes {
+            let picture = try await Shared.renderer.whole(disk, settings(change), scale: scale), row = Int(200 * scale), middle = picture[Int(300 * scale), row].y
+            for x in stride(from: 330, through: 417, by: 3) { #expect(abs(picture[Int(Double(x) * scale), row].y - middle) < 0.02, "\(name) at \(x)") }
+        }
+    }
+
     @Test func tilesMatchTheWholePicture() async throws {
         let everything = settings { $0.effects.texture = 80; $0.effects.clarity = 60; $0.detail.sharpenAmount = 120; $0.detail.sharpenRadius = 100; $0.detail.sharpenMasking = 30 }
         let photo = scenery(PixelSize(width: 500, height: 300))

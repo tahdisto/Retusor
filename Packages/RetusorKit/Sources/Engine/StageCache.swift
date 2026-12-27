@@ -18,9 +18,13 @@ struct StageImage {
 final class CutPicture {
     let color: PooledTexture
     let surroundings: PooledTexture
+    /// The share of each pixel the camera clipped, and the stops the gain map adds to it. Only when halation asks.
+    let bright: PooledTexture?
     let grid: GridRect
 
-    init(color: PooledTexture, surroundings: PooledTexture, grid: GridRect) { (self.color, self.surroundings, self.grid) = (color, surroundings, grid) }
+    init(color: PooledTexture, surroundings: PooledTexture, bright: PooledTexture?, grid: GridRect) {
+        (self.color, self.surroundings, self.bright, self.grid) = (color, surroundings, bright, grid)
+    }
 }
 
 /// Whole rendered pixels, counted from the picture's top left.

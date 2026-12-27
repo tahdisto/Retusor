@@ -56,6 +56,25 @@ private func light(_ color: SIMD4<Float>) -> Float { color.x * 0.2627 + color.y 
         #expect(difference / 30000 < 0.01)
     }
 
+    /// At exactly half size a point falls on a pixel, and rounding may put it on either side.
+    @Test func aHalvedTileIsCleanedLikeTheWhole() async throws {
+        let size = PixelSize(width: 389, height: 428), edits = settings { $0.detail.noiseLuminance = 80 }
+        let photo = TestImages.source(size) { x, y in
+            let block = (x / 37 + y / 23) % 3
+            return TestImages.gray(block == 0 ? 0 : block == 1 ? 0.08 : 0.75)
+        }
+        func render(_ region: CGRect) async throws -> PixelBuffer {
+            var request = RenderRequest(settings: edits, region: region, scale: 0.5)
+            request.caching = .none
+            return try await Shared.renderer.render(request, source: photo).read()
+        }
+        let whole = try await render(CGRect(origin: .zero, size: size.cgSize))
+        for start in stride(from: 40, through: 120, by: 2) {
+            let part = try await render(CGRect(x: start, y: start, width: 156, height: 172))
+            #expect(part.difference(from: whole.cropped(x: start / 2, y: start / 2, width: part.size.width, height: part.size.height)) < 0.002, "\(start)")
+        }
+    }
+
     @Test func aRegionIsCleanedLikeTheWhole() async throws {
         let edits = settings { $0.detail.noiseLuminance = 60; $0.detail.noiseColor = 40; $0.geometry.angle = 4 }
         let full = try await Shared.renderer.whole(noisyStep, edits)

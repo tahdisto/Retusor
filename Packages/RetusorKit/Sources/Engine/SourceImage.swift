@@ -50,6 +50,9 @@ public final class SourceImage: @unchecked Sendable {
 
     public var size: PixelSize { PixelSize(width: color.width, height: color.height) }
 
+    /// As bright as the camera could tell. With a gain map the picture itself ends at white.
+    var most: Float { encoding == .display || gain != nil ? 1 : headroom }
+
     /// What a ProRAW without a curve of its own is shown with.
     public static let usualCurve = ToneCurves.apple
     /// How much light a curve adds to what it shows as middle gray.

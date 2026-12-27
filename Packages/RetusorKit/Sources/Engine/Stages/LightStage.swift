@@ -120,8 +120,7 @@ struct LightStage: RenderStage {
         if let halo, let settings = emulsion.halation {
             uniforms.returned = SIMD3<Float>(halo.model.returned)
             uniforms.recovery = Float(settings.highlightRecovery)
-            // With a gain map the picture itself ends at white.
-            uniforms.most = plan.source.encoding == .display || plan.source.gain != nil ? 1 : plan.source.headroom
+            uniforms.most = plan.source.most
             uniforms.hasGain = plan.source.gain == nil ? 0 : 1
             uniforms.shownGain = Float(LookStage.gainWeight(plan))
         }
@@ -133,10 +132,10 @@ struct LightStage: RenderStage {
             uniforms.filmLift = plan.source.filmLift
             exposed = try gpu.pool.texture(size.width, size.height)
             try gpu.run(lifted == nil ? "light_expose" : "light_expose_lifted", on: encoder,
-                        textures: [input.color.texture, exposed.texture, lifted?.texture, cut.color.texture, cut.surroundings.texture],
+                        textures: [input.color.texture, exposed.texture, lifted?.texture, cut.color.texture, cut.surroundings.texture, cut.bright?.texture],
                         buffers: [gpu.buffer(gpu.film.exposure(emulsion, film).values), gpu.buffer(ToneCurves.sceneTable)], uniforms: uniforms, size: size)
         } else if let lifted {
-            try gpu.run("light_lift", on: encoder, textures: [input.color.texture, lifted.texture, cut.color.texture, cut.surroundings.texture], uniforms: uniforms, size: size)
+            try gpu.run("light_lift", on: encoder, textures: [input.color.texture, lifted.texture, cut.color.texture, cut.surroundings.texture, cut.bright?.texture], uniforms: uniforms, size: size)
         }
         var glow: PooledTexture?
         if let halo, let lifted {
