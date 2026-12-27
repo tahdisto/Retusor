@@ -46,10 +46,12 @@ struct RawDecoder {
         guard size.longSide <= SourceImage.largestSide else { throw DecodeError.tooLarge(size) }
 
         let color = try canvas.draw(output, size: size), most = try SourceImage.extremes(color).most
+        // What was just drawn: the output itself would be developed from the RAW again each time.
+        let plain = CIImage(mtlTexture: color, options: [.colorSpace: CIImage.engineSpace])?.oriented(.downMirrored) ?? output
         var gain: MTLTexture?, headroom = max(1, most.x, most.y, most.z)
         if isProRAW, options.localToneMap, options.hdr {
             filter.extendedDynamicRangeAmount = 2
-            if let bright = filter.outputImage, let map = try Self.gain(bright, over: output, size: size, on: canvas) {
+            if let bright = filter.outputImage, let map = try Self.gain(bright, over: plain, size: size, on: canvas) {
                 gain = map
                 headroom = try exp2(max(0, SourceImage.extremes(map).most.x))
             }
@@ -60,7 +62,7 @@ struct RawDecoder {
             // The phone underexposes to spare the lights, and its map lightens the rest. Without it that has to be made up for.
             filter.localToneMapAmount = toneMap
             filter.extendedDynamicRangeAmount = 0
-            if let mapped = filter.outputImage { lift = try Self.ratio(mapped, over: output, size: size, on: canvas, tones: 0.004...4) * SourceImage.lift(for: curve ?? SourceImage.usualCurve) }
+            if let mapped = filter.outputImage { lift = try Self.ratio(mapped, over: plain, size: size, on: canvas, tones: 0.004...4) * SourceImage.lift(for: curve ?? SourceImage.usualCurve) }
         }
         let image = try SourceImage(color: color, gain: gain, headroom: headroom, encoding: isProRAW && options.localToneMap ? .sceneApple : .sceneNeutral,
                                     asShot: white, toneCurve: curve, filmLift: lift)

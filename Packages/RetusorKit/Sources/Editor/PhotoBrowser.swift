@@ -130,10 +130,10 @@ public enum BrowserSource: Hashable, Sendable {
         guard source == nil else { return }
         let kept = Self.kept(storage)
         var last = kept.folder.map { URL(filePath: $0, directoryHint: .isDirectory) }
-        for (old, new) in moves { last = last.map { Self.moved($0, from: old, to: new) } }
+        for (old, new) in moves { last = last.map(FolderMove(from: old, to: new).moved) }
         if let name = kept.library, library != nil {
             await show(name == "recents" ? .recents : name == "favorites" ? .favorites : .album(name))
-        } else if let last, savedFolders.contains(where: { Self.isInside(last, $0.url) }) {
+        } else if let last, savedFolders.contains(where: { FolderMove.isInside(last, $0.url) }) {
             await show(.folder(last))
         } else if let first = savedFolders.first {
             await show(.folder(first.url))
@@ -162,7 +162,7 @@ public enum BrowserSource: Hashable, Sendable {
         guard let folder = savedFolders.first(where: { $0.id == id }) else { return }
         try? await folders.forget(id)
         await lookAtFolders()
-        guard case .folder(let shown) = source, Self.isInside(shown, folder.url) else { return watch() }
+        guard case .folder(let shown) = source, FolderMove.isInside(shown, folder.url) else { return watch() }
         if let first = savedFolders.first { return await show(.folder(first.url)) }
         ticket += 1
         source = nil
@@ -174,7 +174,7 @@ public enum BrowserSource: Hashable, Sendable {
 
     /// The one in the sidebar that a folder that isn't there was in. Nil if it's that one itself.
     public func sidebarFolder(of folder: SavedFolder) -> SavedFolder? {
-        savedFolders.contains { $0.id == folder.id } ? nil : savedFolders.first { Self.isInside(folder.url, $0.url) }
+        savedFolders.contains { $0.id == folder.id } ? nil : savedFolders.first { FolderMove.isInside(folder.url, $0.url) }
     }
 
     /// For the tree in the sidebar.
@@ -394,7 +394,7 @@ public enum BrowserSource: Hashable, Sendable {
 
     /// Remembers how to find the folder on screen again when it, or one it's in, is renamed.
     private func note(_ url: URL, _ ticket: Int) async {
-        guard let root = savedFolders.first(where: { $0.state == .ready && Self.isInside(url, $0.url) }) else { return }
+        guard let root = savedFolders.first(where: { $0.state == .ready && FolderMove.isInside(url, $0.url) }) else { return }
         let found = await FolderLister.trail(from: root.url, to: url)
         if ticket == self.ticket { trail = found }
     }
@@ -402,8 +402,8 @@ public enum BrowserSource: Hashable, Sendable {
     /// The folder on screen can't be read. It may only be called something else now.
     private func fail(_ url: URL, _ ticket: Int) async {
         guard ticket == self.ticket else { return }
-        if !trail.isEmpty, let root = savedFolders.first(where: { $0.state == .ready && Self.isInside(url, $0.url) }),
-           let new = await FolderLister.follow(trail, from: root.url), ticket == self.ticket, source == .folder(url), Self.path(new) != Self.path(url) {
+        if !trail.isEmpty, let root = savedFolders.first(where: { $0.state == .ready && FolderMove.isInside(url, $0.url) }),
+           let new = await FolderLister.follow(trail, from: root.url), ticket == self.ticket, source == .folder(url), FolderMove.path(new) != FolderMove.path(url) {
             await moved(from: url, to: new)
             return await relist()
         }
@@ -428,11 +428,11 @@ public enum BrowserSource: Hashable, Sendable {
         await lookAtFolders()
         // It was only somewhere else.
         guard source == .folder(url) else { return await relist() }
-        let root = savedFolders.first { Self.isInside(url, $0.url) }, left = current ?? away
+        let root = savedFolders.first { FolderMove.isInside(url, $0.url) }, left = current ?? away
         clear()
         away = left
         // The sidebar's own folder can be chosen again, or taken out of the sidebar. One inside it can't.
-        let missing = SavedFolder(id: root.flatMap { Self.path($0.url) == Self.path(url) ? $0.id : nil } ?? UUID(), url: url, state: .missing)
+        let missing = SavedFolder(id: root.flatMap { FolderMove.path($0.url) == FolderMove.path(url) ? $0.id : nil } ?? UUID(), url: url, state: .missing)
         state = .unavailable(root.flatMap { $0.state == .ready ? nil : $0 } ?? missing)
     }
 
@@ -462,7 +462,7 @@ public enum BrowserSource: Hashable, Sendable {
 
     private func watch() {
         var roots = savedFolders.filter { $0.state == .ready }.map(\.url)
-        if case .folder(let url) = source, !roots.contains(where: { Self.isInside(url, $0) }) { roots.append(url) }
+        if case .folder(let url) = source, !roots.contains(where: { FolderMove.isInside(url, $0) }) { roots.append(url) }
         guard roots != watched else { return }
         let next = watcher.map { FolderWatcher(roots, since: $0.lastEvent) } ?? FolderWatcher(roots)
         (watcher, watched) = (next, roots)
@@ -496,14 +496,14 @@ public enum BrowserSource: Hashable, Sendable {
             return await relist()
         }
         guard case .folder(let url) = source else { return treeVersion += 1 }
-        let shown = Self.path(url)
+        let shown = FolderMove.path(url)
         // An autosave changes the folder on screen and nothing in the tree. Reading it tells whether something did.
-        if changes.contains(where: { if case .contents(let folder) = $0 { Self.path(folder) != shown } else { true } }) { treeVersion += 1 }
+        if changes.contains(where: { if case .contents(let folder) = $0 { FolderMove.path(folder) != shown } else { true } }) { treeVersion += 1 }
         let isAboutIt = changes.contains { change in
             switch change {
             // It's the folder around it that hears of a new name.
-            case .contents(let folder): Self.path(folder) == shown || Self.isInside(url, folder) && !FileManager.default.fileExists(atPath: shown)
-            case .everything(let folder): Self.isInside(url, folder)
+            case .contents(let folder): FolderMove.path(folder) == shown || FolderMove.isInside(url, folder) && !FileManager.default.fileExists(atPath: shown)
+            case .everything(let folder): FolderMove.isInside(url, folder)
             case .root: true
             }
         }
@@ -512,44 +512,28 @@ public enum BrowserSource: Hashable, Sendable {
 
     /// The same photos under other paths.
     private func relocate(from old: URL, to new: URL) {
-        guard case .folder(let shown) = source, Self.isInside(shown, old) else { return }
-        func moved(_ id: PhotoID) -> PhotoID { if case .file(let url) = id { .file(Self.moved(url, from: old, to: new)) } else { id } }
-        source = .folder(Self.moved(shown, from: old, to: new))
+        let move = FolderMove(from: old, to: new)
+        guard case .folder(let shown) = source, let place = move.place(of: shown) else { return }
+        func moved(_ id: PhotoID) -> PhotoID { if case .file(let url) = id { .file(move.moved(url)) } else { id } }
+        source = .folder(place)
         keep()
         let photos = items.map { item in
             var item = item
             item.id = moved(item.id)
-            item.others = item.others.map { Self.moved($0, from: old, to: new) }
+            item.others = item.others.map(move.moved)
             return item
         }
         let earlier = current, selected = selection
         version += 1
         isUpdating = true
-        (items, list, shownFolders) = (photos, ItemList(photos), shownFolders.map { Self.moved($0, from: old, to: new) })
+        (items, list, shownFolders) = (photos, ItemList(photos), shownFolders.map(move.moved))
         (current, away) = (earlier.map(moved), away.map(moved))
         selection = selected
         isUpdating = false
         for reader in readers.values { reader.yield(ListUpdate(list: list)) }
     }
 
-    // MARK: Paths and storage
-
-    private static func path(_ url: URL) -> String {
-        let path = url.resolvingSymlinksInPath().standardizedFileURL.path(percentEncoded: false)
-        return path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path
-    }
-
-    /// Where something in a folder is once that folder is somewhere else.
-    static func moved(_ url: URL, from old: URL, to new: URL) -> URL {
-        guard isInside(url, old) else { return url }
-        let rest = path(url).dropFirst(path(old).count).drop { $0 == "/" }
-        return rest.isEmpty ? new : new.appending(path: rest, directoryHint: url.hasDirectoryPath ? .isDirectory : .notDirectory)
-    }
-
-    private static func isInside(_ url: URL, _ folder: URL) -> Bool {
-        let url = path(url), folder = path(folder)
-        return url == folder || url.hasPrefix(folder == "/" ? folder : folder + "/")
-    }
+    // MARK: Storage
 
     private static func kept(_ storage: URL) -> Kept { (try? Data(contentsOf: storage)).flatMap { try? JSONDecoder().decode(Kept.self, from: $0) } ?? Kept() }
 

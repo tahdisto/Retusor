@@ -174,6 +174,25 @@ import simd
         #expect(group(nothing, kCGImagePropertyExifDictionary)[kCGImagePropertyExifDateTimeOriginal] == nil)
     }
 
+    /// As other apps keep words and stars: in XMP alone.
+    @Test(arguments: ExportOptions.Format.allCases, [false, true]) func wordsAndStarsFromXMPAreKept(format: ExportOptions.Format, isHDR: Bool) async throws {
+        let xmp = """
+        <x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/" xmp:Rating="4" photoshop:City="Reykjavik">
+        <dc:title><rdf:Alt><rdf:li xml:lang="x-default">A title</rdf:li></rdf:Alt></dc:title><dc:description><rdf:Alt><rdf:li xml:lang="x-default">Some words</rdf:li></rdf:Alt></dc:description><dc:subject><rdf:Bag><rdf:li>lake</rdf:li><rdf:li>winter</rdf:li></rdf:Bag></dc:subject><dc:creator><rdf:Seq><rdf:li>Me</rdf:li></rdf:Seq></dc:creator></rdf:Description></rdf:RDF></x:xmpmeta>
+        """
+        let from = folder.appending(path: "words.jpg"), to = folder.appending(path: "\(UUID().uuidString).\(format.fileExtension)")
+        let file = try #require(CGImageDestinationCreateWithURL(from as CFURL, UTType.jpeg.identifier as CFString, 1, nil))
+        CGImageDestinationAddImageAndMetadata(file, picture(PixelSize(width: 60, height: 40)), CGImageMetadataCreateFromXMPData(Data(xmp.utf8) as CFData), nil)
+        #expect(CGImageDestinationFinalize(file))
+        var settings = EditSettings()
+        settings.hdr = isHDR
+        try await exporter.export(try await decoder.decode(from), settings: settings, options: ExportOptions(format: format, keepsLocation: false), to: to)
+        let words = try properties(to)[kCGImagePropertyIPTCDictionary] as? [CFString: Any] ?? [:]
+        #expect(words[kCGImagePropertyIPTCObjectName] as? String == "A title" && words[kCGImagePropertyIPTCCaptionAbstract] as? String == "Some words")
+        #expect(words[kCGImagePropertyIPTCKeywords] as? [String] == ["lake", "winter"] && words[kCGImagePropertyIPTCByline] as? [String] == ["Me"])
+        #expect((words[kCGImagePropertyIPTCStarRating] as? NSNumber)?.intValue == 4 && words[kCGImagePropertyIPTCCity] == nil)
+    }
+
     @Test func transparency() async throws {
         let clear = folder.appending(path: "clear.png")
         try FixtureFiles.png16(at: clear, alpha: true)

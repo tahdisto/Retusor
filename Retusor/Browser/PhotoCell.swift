@@ -142,8 +142,10 @@ final class PhotoCellView: NSView {
         guard isBroken else { return broken.contents = nil }
         let scale = window?.backingScaleFactor ?? 2
         effectiveAppearance.performAsCurrentDrawingAppearance {
+            // Resolved here: the picture is drawn later, when the appearance may be another.
+            let color = NSColor.secondaryLabelColor.usingColorSpace(.sRGB) ?? .gray
             let symbol = NSImage(systemSymbolName: "photo.badge.exclamationmark", accessibilityDescription: nil)?
-                .withSymbolConfiguration(.init(pointSize: 22, weight: .regular).applying(.init(paletteColors: [.tertiaryLabelColor])))
+                .withSymbolConfiguration(.init(pointSize: 22, weight: .regular).applying(.init(paletteColors: [color])))
             broken.contentsScale = scale
             broken.contents = symbol?.layerContents(forContentsScale: scale)
         }

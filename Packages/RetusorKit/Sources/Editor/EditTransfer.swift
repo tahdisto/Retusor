@@ -251,12 +251,13 @@ import Observation
 
     /// The same photos under other paths.
     public func folderMoved(from old: URL, to new: URL) {
+        let move = FolderMove(from: old, to: new)
         func follow(_ steps: [Step]) -> [Step] {
             steps.map { step in
                 var step = step
-                if case .folder(let url) = step.source { step.source = .folder(PhotoBrowser.moved(url, from: old, to: new)) }
+                if case .folder(let url) = step.source { step.source = .folder(move.moved(url)) }
                 for index in step.changes.indices {
-                    if case .file(let url) = step.changes[index].item.id { step.changes[index].item.id = .file(PhotoBrowser.moved(url, from: old, to: new)) }
+                    if case .file(let url) = step.changes[index].item.id { step.changes[index].item.id = .file(move.moved(url)) }
                 }
                 return step
             }

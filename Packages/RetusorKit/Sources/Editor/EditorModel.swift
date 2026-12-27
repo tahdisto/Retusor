@@ -418,10 +418,8 @@ import Retouch
 
     /// A folder is somewhere else now. If the open photo is in it, it goes along.
     public func folderMoved(from old: URL, to new: URL) async {
-        guard case .file(let url) = id else { return }
-        let folder = old.standardizedFileURL.path(percentEncoded: false), path = url.standardizedFileURL.path(percentEncoded: false), start = folder.hasSuffix("/") ? folder : folder + "/"
-        guard path.hasPrefix(start) else { return }
-        await moved(to: new.appending(path: path.dropFirst(start.count), directoryHint: .notDirectory))
+        guard case .file(let url) = id, let place = FolderMove(from: old, to: new).place(of: url) else { return }
+        await moved(to: place)
     }
 
     /// Its folder was renamed or moved, and the photo is there under another path.
