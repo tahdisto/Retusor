@@ -6,10 +6,10 @@ import Export
 import Foundation
 import Library
 import Observation
+import Retouch
 import TestSupport
 import Testing
 import UniformTypeIdentifiers
-import Retouch
 @testable import Editor
 
 @MainActor @Suite struct EditorModelTests {

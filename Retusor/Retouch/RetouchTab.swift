@@ -1,5 +1,5 @@
-import Edits
 import Editor
+import Edits
 import SwiftUI
 
 /// The brush, and the strokes painted with it. They're painted and selected on the photo.

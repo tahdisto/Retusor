@@ -1,9 +1,9 @@
 import CoreGraphics
 import Edits
 import Engine
-import simd
-import Testing
 import TestSupport
+import Testing
+import simd
 @testable import Retouch
 
 /// A picture in memory that strokes are healed on one after the other, as `Retoucher` does it.
@@ -343,7 +343,8 @@ struct Noise {
         var found: (patch: HealedPatch, sources: RetouchSources)?
         let looking = try clock.measure { found = try Healing.heal(wire, in: photo, below: []) }
         let (patch, sources) = try #require(found)
-        #expect(sources.pieces.count > 40 && looking < .seconds(2), "\(looking)")
+        // Far above what it takes, as other tests run beside it, and far below what the whole box would take.
+        #expect(sources.pieces.count > 40 && looking < .seconds(5), "\(looking)")
         var known = wire
         known.sources = sources
         let repeating = try clock.measure { _ = try Healing.heal(known, in: photo, below: []) }

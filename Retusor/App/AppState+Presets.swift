@@ -1,5 +1,5 @@
-import Edits
 import Editor
+import Edits
 import Foundation
 
 extension AppState {

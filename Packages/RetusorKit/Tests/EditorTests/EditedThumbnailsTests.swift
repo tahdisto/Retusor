@@ -6,9 +6,9 @@ import Export
 import Foundation
 import ImageIO
 import Library
-import Testing
-import TestSupport
 import Retouch
+import TestSupport
+import Testing
 @testable import Editor
 
 @Suite struct EditedThumbnailsTests {

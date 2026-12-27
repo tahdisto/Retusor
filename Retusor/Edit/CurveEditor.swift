@@ -1,6 +1,6 @@
 import AppKit
-import Edits
 import Editor
+import Edits
 import SwiftUI
 
 struct CurveEditor: View {

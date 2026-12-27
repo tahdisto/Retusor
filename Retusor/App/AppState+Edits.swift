@@ -1,6 +1,6 @@
 import AppKit
-import Edits
 import Editor
+import Edits
 import Library
 
 /// Copying edits from photo to photo. In a photo that's for this one, and in the grid for what's selected.

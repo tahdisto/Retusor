@@ -1,5 +1,5 @@
-import Edits
 import Editor
+import Edits
 import SwiftUI
 
 /// The person's presets, under the folders. Pointed at, one is seen on the open photo; clicked, it's applied.

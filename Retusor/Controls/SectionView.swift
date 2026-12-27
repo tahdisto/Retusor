@@ -1,5 +1,5 @@
-import Edits
 import Editor
+import Edits
 import SwiftUI
 
 /// A title that opens and closes what's under it, with an eye that hides the section's work, a button that undoes it, and a

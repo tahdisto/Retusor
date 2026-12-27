@@ -6,8 +6,8 @@ import Export
 import Foundation
 import Library
 import Retouch
-import Testing
 import TestSupport
+import Testing
 import UniformTypeIdentifiers
 @testable import Editor
 
@@ -169,7 +169,7 @@ import UniformTypeIdentifiers
         let paste = Task { await transfer.apply(film, title: "Paste Edits", toOpen: second, in: here) }
         try await Task.sleep(for: .milliseconds(30))
         await model.open(a, as: first.id)
-        await paste.value
+        _ = await paste.value
         await slow.value
         #expect(model.openID == first.id)
         #expect(await store.peek(second.id)?.settings.film.isOn == true)

@@ -199,7 +199,7 @@ public final class ApplePhotos: PhotoLibrary {
         }
     }
 
-        private func input(of asset: PHAsset, base: EditBase, mayDownload: Bool = true, found tell: @escaping @Sendable (OpenedPhoto.Edits) -> Void = { _ in }, progress: @escaping @Sendable (Double) -> Void) async throws -> (Box<PHContentEditingInput>, OpenedPhoto.Edits) {
+    private func input(of asset: PHAsset, base: EditBase, mayDownload: Bool = true, found tell: @escaping @Sendable (OpenedPhoto.Edits) -> Void = { _ in }, progress: @escaping @Sendable (Double) -> Void) async throws -> (Box<PHContentEditingInput>, OpenedPhoto.Edits) {
         let edits = Mutex(OpenedPhoto.Edits.none), isStopped = Mutex(false)
         let options = PHContentEditingInputRequestOptions()
         options.isNetworkAccessAllowed = mayDownload

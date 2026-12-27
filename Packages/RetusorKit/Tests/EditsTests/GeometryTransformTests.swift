@@ -1,6 +1,6 @@
 import CoreGraphics
-import simd
 import Testing
+import simd
 @testable import Edits
 
 private func distance(_ a: CGPoint, _ b: CGPoint) -> Double { hypot(a.x - b.x, a.y - b.y) }

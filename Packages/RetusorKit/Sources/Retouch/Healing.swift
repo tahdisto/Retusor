@@ -44,6 +44,15 @@ enum Healing {
         }
     }
 
+    /// What `body` makes of each, in their order.
+    static func each<Item, Result>(_ items: [Item], _ body: (Item) -> Result) -> [Result] {
+        [Result](unsafeUninitializedCapacity: items.count) { buffer, count in
+            nonisolated(unsafe) let place = buffer.baseAddress!, items = items
+            parallel(items.count) { (place + $0).initialize(to: body(items[$0])) }
+            count = items.count
+        }
+    }
+
     static func read(_ texture: MTLTexture, _ box: PixelBox, level: Int = 0) -> [SIMD4<Float16>] {
         [SIMD4<Float16>](unsafeUninitializedCapacity: box.width * box.height) { buffer, count in
             read(texture, box, level: level, into: buffer.baseAddress!)
@@ -157,7 +166,7 @@ enum Healing {
 
         /// Mixed with what was there by how much the brush covers. Alpha stays as it is.
         func patch(_ sources: RetouchSources) throws -> HealedPatch {
-            let color = coverage.tiles.map { tile in
+            let color = Healing.each(coverage.tiles) { tile in
                 var pixels = underneath(tile), index = 0
                 for y in tile.y0..<tile.y1 {
                     for x in tile.x0..<tile.x1 {
@@ -186,8 +195,7 @@ enum Healing {
             Healing.read(photo.color, inside, level: 0, into: there.at)
 
             let levels = Membrane.levels(w, h), first = levels[0], distance = distances(to: cell, in: box), copied = Plane<SIMD4<Float>>(w, h, .zero)
-            var count = 0
-            for y in 0..<h {
+            Healing.parallel(h) { y in
                 for x in 0..<w {
                     let p = y * w + x, sx = x + from.x0 - inside.x0, sy = y + from.y0 - inside.y0
                     guard distance.at[p] <= 3 * ring, sx >= 0, sy >= 0, sx < inside.width, sy < inside.height else {
@@ -200,13 +208,12 @@ enum Healing {
                     guard role.at[c] == Role.open || role.at[c] == Role.healed else { continue }
                     first.role[p] = Membrane.known
                     first.value[p] = HealTone.encode(SIMD4<Float>(canvas.at[c])) - copied.at[p]
-                    count += 1
                 }
             }
-            Membrane.weigh(first, count)
+            Membrane.weigh(first, (0..<w * h).reduce(0) { $0 + (first.role[$1] == Membrane.known ? 1 : 0) })
             discount(first, distance, box)
             Membrane.spread(levels)
-            for y in 0..<h {
+            Healing.parallel(h) { y in
                 for x in 0..<w where distance.at[y * w + x] == 0 {
                     let p = y * w + x, c = place(x + box.x0, y + box.y0)
                     var value = SIMD4<Float16>(HealTone.decode(copied.at[p] + first.value[p]))
@@ -293,7 +300,8 @@ enum Healing {
             }
             // The piece each of the hole's pixels belongs to.
             for tile in tiles {
-                for y in tile.y0..<tile.y1 {
+                Healing.parallel(tile.height) { row in
+                    let y = tile.y0 + row
                     for x in tile.x0..<tile.x1 where piece.at[place(x, y)] == 0 {
                         let left = Int(Float(x - 1) * across), right = Int(Float(x + 2) * across), top = Int(Float(y - 1) * down), bottom = Int(Float(y + 2) * down)
                         guard (max(top, hole.y0)..<max(top, hole.y0, min(bottom, hole.y1))).contains(where: { row in (max(left, hole.x0)..<max(left, hole.x0, min(right, hole.x1))).contains { coverage[$0, row] > 0 } }) else { continue }
@@ -338,7 +346,7 @@ enum Healing {
                     state.at[q] = Membrane.known
                 }
             }
-            return tiles.map { tile in
+            return Healing.each(tiles) { tile in
                 var pixels: [Pixel] = []
                 pixels.reserveCapacity(tile.width * tile.height)
                 for y in tile.y0..<tile.y1 { for x in tile.x0..<tile.x1 { pixels.append(close(values.at[place(x, y)])) } }

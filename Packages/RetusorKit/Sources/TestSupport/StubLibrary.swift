@@ -3,8 +3,8 @@ import CoreImage
 import Edits
 import Foundation
 import Library
-import os
 import UniformTypeIdentifiers
+import os
 
 /// A photo library in a temporary folder. Like the real one it keeps the file as it was taken, and for each edit the
 /// finished picture and what was under it.

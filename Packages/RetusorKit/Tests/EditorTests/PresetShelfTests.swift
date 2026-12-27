@@ -1,8 +1,8 @@
 import Edits
 import Foundation
 import Library
-import Testing
 import TestSupport
+import Testing
 @testable import Editor
 
 @MainActor @Suite struct PresetShelfTests {

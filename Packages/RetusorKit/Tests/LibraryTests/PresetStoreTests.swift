@@ -1,7 +1,7 @@
 import Edits
 import Foundation
-import Testing
 import TestSupport
+import Testing
 @testable import Library
 
 @Suite struct PresetStoreTests {

@@ -5,10 +5,10 @@ import Engine
 import Export
 import Foundation
 import Library
-@testable import Retouch
 import TestSupport
 import Testing
 @testable import Editor
+@testable import Retouch
 
 /// A photo of soft dots is really drawn by the engine; the tool is pressed where they appear, and has to find them.
 @MainActor @Suite(.serialized) struct PaintedPlaceTests {

@@ -4,8 +4,8 @@ import Engine
 import Foundation
 import ImageIO
 import Metal
-import os
 import UniformTypeIdentifiers
+import os
 
 public enum PhotoFormat: Sendable {
     case heic, jpeg, png, tiff, webp, proRAW, raw

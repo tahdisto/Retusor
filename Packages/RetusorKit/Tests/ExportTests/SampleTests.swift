@@ -5,10 +5,10 @@ import Engine
 import Export
 import Foundation
 import ImageIO
+import Retouch
 import TestSupport
 import Testing
 import simd
-import Retouch
 
 /// On real photos from iPhones, which `scripts/fetch-samples.sh` downloads. Without them there's nothing to test.
 private enum Samples {

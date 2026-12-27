@@ -1,6 +1,6 @@
 import Foundation
-import os
 import UniformTypeIdentifiers
+import os
 
 /// Which files are photos, by their names: opening each to find out would take too long.
 public enum PhotoTypes {
@@ -10,7 +10,6 @@ public enum PhotoTypes {
 
     private static let known = OSAllocatedUnfairLock(initialState: [String: Kind?]())
 
-    public static func isPhoto(_ name: String) -> Bool { kind(name) != nil }
     public static func isRaw(_ name: String) -> Bool { kind(name) == .raw }
 
     /// `camera` is what cameras save beside a RAW.

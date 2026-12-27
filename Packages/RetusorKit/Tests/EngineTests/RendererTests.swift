@@ -1,8 +1,8 @@
 import Edits
 import Metal
-import simd
 import TestSupport
 import Testing
+import simd
 @testable import Engine
 
 @Suite struct RendererTests {

@@ -1,5 +1,5 @@
-import Edits
 import Editor
+import Edits
 import SwiftUI
 
 /// Which of a photo's edits to copy.

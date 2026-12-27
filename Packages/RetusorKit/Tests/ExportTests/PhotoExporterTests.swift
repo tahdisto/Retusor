@@ -1,14 +1,14 @@
 import CoreGraphics
-@testable import Decode
 import Edits
 import Engine
 import Foundation
 import ImageIO
+import Retouch
 import TestSupport
 import Testing
 import UniformTypeIdentifiers
 import simd
-import Retouch
+@testable import Decode
 @testable import Export
 
 @Suite struct PhotoExporterTests {
@@ -142,8 +142,8 @@ import Retouch
             kCGImagePropertyOrientation: 6,
             kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFModel: "iPhone 17", kCGImagePropertyTIFFMake: "Apple", kCGImagePropertyTIFFOrientation: 6],
             kCGImagePropertyExifDictionary: [kCGImagePropertyExifLensModel: "back camera", kCGImagePropertyExifDateTimeOriginal: "2026:07:14 18:30:05", kCGImagePropertyExifISOSpeedRatings: [100]],
-            kCGImagePropertyGPSDictionary: [kCGImagePropertyGPSLatitude: 47.01, kCGImagePropertyGPSLatitudeRef: "N", kCGImagePropertyGPSLongitude: 28.86, kCGImagePropertyGPSLongitudeRef: "E"],
-            kCGImagePropertyIPTCDictionary: [kCGImagePropertyIPTCCity: "Chisinau", kCGImagePropertyIPTCKeywords: ["summer"]],
+            kCGImagePropertyGPSDictionary: [kCGImagePropertyGPSLatitude: 64.15, kCGImagePropertyGPSLatitudeRef: "N", kCGImagePropertyGPSLongitude: 21.94, kCGImagePropertyGPSLongitudeRef: "W"],
+            kCGImagePropertyIPTCDictionary: [kCGImagePropertyIPTCCity: "Reykjavik", kCGImagePropertyIPTCKeywords: ["summer"]],
         ], type: .jpeg)
         func export(_ options: ExportOptions) async throws -> [CFString: Any] {
             let url = folder.appending(path: "\(UUID().uuidString).\(options.format.fileExtension)")
@@ -157,7 +157,7 @@ import Retouch
         #expect(group(all, kCGImagePropertyTIFFDictionary)[kCGImagePropertyTIFFModel] as? String == "iPhone 17")
         #expect(group(all, kCGImagePropertyExifDictionary)[kCGImagePropertyExifLensModel] as? String == "back camera")
         #expect(group(all, kCGImagePropertyExifDictionary)[kCGImagePropertyExifDateTimeOriginal] as? String == "2026:07:14 18:30:05")
-        #expect(abs((group(all, kCGImagePropertyGPSDictionary)[kCGImagePropertyGPSLatitude] as? Double ?? 0) - 47.01) < 0.001)
+        #expect(abs((group(all, kCGImagePropertyGPSDictionary)[kCGImagePropertyGPSLatitude] as? Double ?? 0) - 64.15) < 0.001)
 
         let noPlace = try await export(ExportOptions(format: format, keepsLocation: false))
         #expect(group(noPlace, kCGImagePropertyGPSDictionary).isEmpty && group(noPlace, kCGImagePropertyIPTCDictionary)[kCGImagePropertyIPTCCity] == nil)
@@ -284,7 +284,7 @@ import Retouch
         let original = try await hdrPhoto()
         let properties: [CFString: Any] = [
             kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFModel: "iPhone 17"], kCGImagePropertyExifDictionary: [kCGImagePropertyExifISOSpeedRatings: [64]],
-            kCGImagePropertyGPSDictionary: [kCGImagePropertyGPSLatitude: 47.0, kCGImagePropertyGPSLatitudeRef: "N", kCGImagePropertyGPSLongitude: 28.8, kCGImagePropertyGPSLongitudeRef: "E"],
+            kCGImagePropertyGPSDictionary: [kCGImagePropertyGPSLatitude: 64.1, kCGImagePropertyGPSLatitudeRef: "N", kCGImagePropertyGPSLongitude: 21.9, kCGImagePropertyGPSLongitudeRef: "W"],
         ]
         let photo = DecodedPhoto(source: original.source, format: .heic, metadata: PhotoMetadata(properties, pixelSize: original.source.size))
         for (keeps, location) in [(true, true), (true, false), (false, false)] {

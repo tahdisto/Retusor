@@ -3,8 +3,8 @@ import CryptoKit
 import Edits
 import Foundation
 import ImageIO
-import os
 import UniformTypeIdentifiers
+import os
 
 /// Thumbnails that took a while to make, in the app's caches folder. Each is named after everything it depends on, so none
 /// ever has to be thrown away for being wrong.

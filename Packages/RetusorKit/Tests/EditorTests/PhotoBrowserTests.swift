@@ -3,10 +3,10 @@ import Edits
 import Foundation
 import ImageIO
 import Library
-import os
-import Testing
 import TestSupport
+import Testing
 import UniformTypeIdentifiers
+import os
 @testable import Editor
 
 @MainActor @Suite struct PhotoBrowserTests {

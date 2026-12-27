@@ -53,7 +53,7 @@ import Testing
 
     /// The emulsion without a film grows coarser toward the shadows, as a negative does.
     @Test func theNeutralEmulsionIsLikePortra400() throws {
-        let neutral = model(nil), portra = model(try #require(FilmCatalog.shared.film("kodak-portra-400")))
+        let neutral = model(nil), portra = model(FilmCatalog.shared.film("kodak-portra-400"))
         let gray = CrystalModel.neutralDensity(0.18)
         #expect(abs(neutral.deviation(layer: 1, density: gray, aperture: 48) / portra.deviation(layer: 1, density: 0.61, aperture: 48) - 1) < 0.03)
         #expect(neutral.deviation(layer: 1, density: CrystalModel.neutralDensity(0.02), aperture: 48) > neutral.deviation(layer: 1, density: CrystalModel.neutralDensity(0.8), aperture: 48))

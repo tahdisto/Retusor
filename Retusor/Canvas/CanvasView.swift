@@ -1,6 +1,6 @@
 import AppKit
-import Edits
 import Editor
+import Edits
 import Metal
 import QuartzCore
 import SwiftUI

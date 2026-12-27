@@ -2,8 +2,8 @@ import CoreGraphics
 import CoreVideo
 import Edits
 import Foundation
-import ImageIO
 import IOSurface
+import ImageIO
 
 /// A small picture, ready to be put on screen: a layer takes the surface as it is.
 public struct ThumbnailPicture: @unchecked Sendable {

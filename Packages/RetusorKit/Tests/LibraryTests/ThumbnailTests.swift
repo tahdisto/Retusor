@@ -3,10 +3,10 @@ import CoreImage
 import Edits
 import Foundation
 import ImageIO
-import os
-import Testing
 import TestSupport
+import Testing
 import UniformTypeIdentifiers
+import os
 @testable import Library
 
 @MainActor @Suite struct ThumbnailTests {

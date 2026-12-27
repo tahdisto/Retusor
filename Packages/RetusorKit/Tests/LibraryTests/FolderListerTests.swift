@@ -2,8 +2,8 @@ import CoreGraphics
 import Edits
 import Foundation
 import ImageIO
-import Testing
 import TestSupport
+import Testing
 import UniformTypeIdentifiers
 @testable import Library
 

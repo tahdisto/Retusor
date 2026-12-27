@@ -1,7 +1,7 @@
 import Edits
 import Engine
-import Testing
 import TestSupport
+import Testing
 @testable import Engine
 
 @Suite struct WhiteBalanceCopyTests {

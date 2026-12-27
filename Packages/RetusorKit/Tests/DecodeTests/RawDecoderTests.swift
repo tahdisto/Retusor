@@ -1,11 +1,11 @@
 import CoreImage
 import Edits
-@testable import Engine
 import Foundation
 import TestSupport
 import Testing
 import simd
 @testable import Decode
+@testable import Engine
 
 @Suite struct RawDecoderTests {
     private let decoder = PhotoDecoder(device: TestGPU.device)

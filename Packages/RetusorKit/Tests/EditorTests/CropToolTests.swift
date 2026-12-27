@@ -5,9 +5,9 @@ import Engine
 import Export
 import Foundation
 import Library
+import Retouch
 import TestSupport
 import Testing
-import Retouch
 @testable import Editor
 
 /// On a 600 × 400 photo shown pixel for pixel in the middle of a 640 × 400 canvas, 20 pixels from its left.

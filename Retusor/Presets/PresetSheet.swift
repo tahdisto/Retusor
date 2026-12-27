@@ -1,5 +1,5 @@
-import Edits
 import Editor
+import Edits
 import SwiftUI
 
 /// A name for a new preset and what goes into it, or a new name for one there is.
