@@ -167,6 +167,8 @@ private func whole(_ image: SourceImage) -> [SIMD4<Float16>] { Healing.read(imag
         _ = try await retoucher.retouched(other, [stroke(1, 100, 80)])
         #expect(await retoucher.photos == 2)
         first = nil
+        // Not only once another photo has strokes.
+        _ = try await retoucher.retouched(photo(), [])
         #expect(await retoucher.photos == 1)
     }
 

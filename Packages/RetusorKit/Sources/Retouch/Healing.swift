@@ -66,10 +66,11 @@ enum Healing {
 
     // MARK: A stroke
 
-    /// What repeating a stroke looks at in the photo as the strokes before it left it.
-    static func reads(_ stroke: RetouchStroke, in size: PixelSize) -> PixelBox {
-        let coverage = StrokeCoverage(stroke, in: size)
-        return coverage.box.grown(StrokeShape(coverage, side: stroke.sources?.side ?? 0).ring).clipped(size.width, size.height)
+    /// What repeating a stroke looks at, at most, in the photo as the strokes before it left it: the ring, or what a gain map
+    /// needs. That's five of the map's pixels, and of the other stroke two that lie outside its box, and one for rounding.
+    static func reads(_ stroke: RetouchStroke, in photo: SourceImage) -> PixelBox {
+        let size = photo.size, coarsest = [photo.gain, photo.colorGain].compactMap(\.self).map { max(Double(size.width) / Double($0.width), Double(size.height) / Double($0.height)) }.max() ?? 0
+        return StrokeCoverage.box(stroke, in: size).grown(max(StrokeShape.widestRing, Int((8 * coarsest).rounded(.up)))).clipped(size.width, size.height)
     }
 
     /// Whether sources have to be looked for: there are none yet, or they're of another photo.
@@ -93,15 +94,17 @@ enum Healing {
             }
             return (try work.patch(sources), sources)
         }
-        // Too large to be copied from one place, smaller pieces may find one.
-        for shape in [StrokeShape(coverage), StrokeShape(coverage, side: StrokeShape.smallSide)] where shape.isWithinReach {
+        func healed(_ shape: StrokeShape) throws -> (HealedPatch, RetouchSources)? {
+            guard shape.isWithinReach else { return nil }
             let work = Work(photo, coverage, shape, below), found = try work.search(below.map(\.stroke))
             // Most of it restored and the rest not would be worse than nothing.
-            guard !found.isEmpty, work.leftOver < 0.1 else { continue }
-            let sources = RetouchSources(side: shape.cells > 1 ? shape.side : 0, pieces: found)
+            guard !found.isEmpty, work.leftOver < 0.1 else { return nil }
+            let sources = RetouchSources(side: shape.isLong ? shape.side : 0, pieces: found)
             return (try work.patch(sources), sources)
         }
-        return nil
+        // Too large to be copied from one place, smaller pieces may find one.
+        let usual = StrokeShape(coverage)
+        return try healed(usual) ?? healed(StrokeShape(coverage, side: StrokeShape.smallSide, thickness: usual.thickness))
     }
 
     /// A stroke while it's being healed.

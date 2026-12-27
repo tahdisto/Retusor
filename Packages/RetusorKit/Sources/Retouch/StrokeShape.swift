@@ -124,19 +124,23 @@ struct StrokeShape {
     let box: PixelBox
     /// The pieces are the cells of a grid over the box.
     let cells, columns: Int
+    /// Taken apart by a side that's saved with it, even if one piece is all there is.
+    let isLong: Bool
     let side: Int
     /// How far around a piece it's compared with other places, and how far away these may be.
     let ring, reach: Int
+    static let widestRing = 14
     /// Across the thickest part.
     let thickness: Int
 
-    init(_ coverage: StrokeCoverage, side wanted: Int = 0) {
+    /// `thickness` where it's known already: it takes a look at every pixel.
+    init(_ coverage: StrokeCoverage, side wanted: Int = 0, thickness known: Int? = nil) {
         box = coverage.box
-        thickness = Self.thickness(coverage)
+        thickness = known ?? Self.thickness(coverage)
         let size = max(box.width, box.height)
-        let isLong = wanted == Self.smallSide || (size > Self.usualSide && size > 4 * thickness)
+        isLong = wanted == Self.smallSide || (size > Self.usualSide && size > 4 * thickness)
         side = wanted == Self.smallSide ? wanted : isLong ? Self.usualSide : size
-        ring = min(14, max(5, (isLong ? min(side, 4 * thickness) : size) / 6))
+        ring = min(Self.widestRing, max(5, (isLong ? min(side, 4 * thickness) : size) / 6))
         columns = isLong ? (box.width + side - 1) / side : 1
         cells = columns * (isLong ? (box.height + side - 1) / side : 1)
         reach = isLong ? 3 * side : max(96, min(max(900, size * 8 / 5), 3 * size))
@@ -163,8 +167,8 @@ struct StrokeShape {
 
     /// By a coarse distance to the edge.
     private static func thickness(_ coverage: StrokeCoverage) -> Int {
-        let w = coverage.plane.width, h = coverage.plane.height, covered = coverage.plane.at, distance = Plane<Int16>(empty: w, h), d = distance.at
-        var most: Int16 = 0
+        let w = coverage.plane.width, h = coverage.plane.height, covered = coverage.plane.at, distance = Plane<Int32>(empty: w, h), d = distance.at
+        var most: Int32 = 0
         for y in 0..<h {
             for columns in coverage.columns(y) {
                 for x in columns where covered[y * w + x] > 0 {

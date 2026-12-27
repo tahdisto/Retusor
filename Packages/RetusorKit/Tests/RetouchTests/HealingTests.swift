@@ -113,12 +113,44 @@ struct Noise {
         // From what the strokes remember, with only those below that meet the ring.
         var third = texture()
         for stroke in found {
-            let reads = Healing.reads(stroke, in: third.photo.size), near = third.done.filter { $0.patch.box.meets(reads) }
+            let reads = Healing.reads(stroke, in: third.photo), near = third.done.filter { $0.patch.box.meets(reads) }
             let (patch, sources) = try! Healing.heal(stroke, in: third.photo, below: near)!
             #expect(sources == stroke.sources)
             third.done.append((stroke, patch))
         }
         #expect(first.raw == third.raw)
+    }
+
+    /// A gain map is smaller than the photo, so a few of its pixels reach a good way to the next stroke.
+    @Test(arguments: [1, 2, 4]) func aGainMapIsTheSameFromWhatAStrokeReads(smaller: Int) throws {
+        let size = PixelSize(width: 640, height: 480), half = PixelSize(width: 640 / smaller, height: 480 / smaller)
+        var noise = Noise(5)
+        let pixels = (0..<size.width * size.height).flatMap { _ in let n = Float16(0.3 + noise.next(-0.05, 0.05)); return [n, n, n, 1] }
+        let gain = (0..<half.width * half.height).map { Float16(0.5 + 0.4 * sin(Double($0 % half.width) / 5) + Double(noise.next(-0.1, 0.1))) }
+        let photo = try SourceImage(device: TestGPU.device, size: size, pixels: pixels, gain: gain, gainSize: half, headroom: 4, encoding: .display)
+        for gap in [4.0, 8, 12, 20, 32] {
+            let first = RetouchStroke(id: 1, points: [CGPoint(x: 300, y: 240)], diameter: 20, hardness: 80)
+            var second = RetouchStroke(id: 2, points: [CGPoint(x: 320 + gap, y: 240)], diameter: 20, hardness: 80)
+            let below = [(stroke: first, patch: try #require(try Healing.heal(first, in: photo, below: [])).patch)]
+            let found = try #require(try Healing.heal(second, in: photo, below: below))
+            second.sources = found.sources
+            let reads = Healing.reads(second, in: photo), again = try #require(try Healing.heal(second, in: photo, below: below.filter { $0.patch.box.meets(reads) }))
+            #expect(again.patch.gain.map(\.pixels) == found.patch.gain.map(\.pixels) && again.patch.color.map(\.pixels) == found.patch.color.map(\.pixels), "\(gap)")
+        }
+    }
+
+    /// The first try reaches three times as far as the spot is wide, the second somewhat further.
+    @Test func whatTheSecondTryFoundRepeats() throws {
+        let photo = TestImages.source(PixelSize(width: 900, height: 900), encoding: .sceneNeutral) { x, y in SIMD4(0.3 + 0.1 * TestImages.noise(x, y), 0.3, 0.3 + 0.2 * Float(y) / 900, 1) }
+        // A wide ring where nothing may be copied from, with a little left around the spot.
+        let around = RetouchStroke(id: 1, points: (0...48).map { CGPoint(x: 450 + 108 * cos(Double($0) * .pi / 24), y: 450 + 108 * sin(Double($0) * .pi / 24)) }, diameter: 130, hardness: 100)
+        let below = [(stroke: around, patch: HealedPatch(box: StrokeCoverage.box(around, in: photo.size), color: [], gain: [], colorGain: []))]
+        var spot = RetouchStroke(id: 2, points: [CGPoint(x: 450, y: 450)], diameter: 40, hardness: 80)
+        #expect(!StrokeShape(StrokeCoverage(spot, in: photo.size)).isLong)
+        let found = try #require(try Healing.heal(spot, in: photo, below: below))
+        spot.sources = found.sources
+        let again = try #require(try Healing.heal(spot, in: photo, below: below))
+        #expect(found.patch.color.map(\.pixels) == again.patch.color.map(\.pixels) && found.sources.side == StrokeShape.smallSide)
     }
 
     @Test(arguments: [0, 0.05, 0.3] as [Float]) func aHorizonStaysLevel(slope: Float) {
@@ -238,6 +270,12 @@ struct Noise {
         let after = scene.raw
         #expect(zip(before, after).allSatisfy { $0.w == $1.w && ($0.w > 0 || $0 == $1) })
         #expect(before != after)
+    }
+
+    /// More of a large photo than sixteen bits can count across.
+    @Test func aBrushOverAWholeLargePhotoHasAShape() {
+        let shape = StrokeShape(StrokeCoverage(RetouchStroke(id: 1, points: [CGPoint(x: 5500, y: 5500)], diameter: 20_000, hardness: 100), in: PixelSize(width: 11_000, height: 11_000)))
+        #expect(shape.cells == 1 && shape.thickness > 7000)
     }
 
     @Test func shapesArePiecesOrOne() {

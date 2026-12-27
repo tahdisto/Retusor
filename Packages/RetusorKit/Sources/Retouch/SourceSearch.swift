@@ -159,9 +159,13 @@ extension Healing.Work {
         func mark(_ stroke: StrokeCoverage, _ role: UInt8) {
             let box = stroke.box
             for y in 0..<box.height {
-                for x in 0..<box.width where stroke.plane.at[y * box.width + x] > 0 {
-                    let gx = ((x + box.x0) >> base) - small.x0, gy = ((y + box.y0) >> base) - small.y0
-                    if gx >= 0, gy >= 0, gx < small.width, gy < small.height { roles.at[gy * small.width + gx] = role }
+                let gy = ((y + box.y0) >> base) - small.y0
+                guard gy >= 0, gy < small.height else { continue }
+                for columns in stroke.columns(y) {
+                    for x in columns where stroke.plane.at[y * box.width + x] > 0 {
+                        let gx = ((x + box.x0) >> base) - small.x0
+                        if gx >= 0, gx < small.width { roles.at[gy * small.width + gx] = role }
+                    }
                 }
             }
         }

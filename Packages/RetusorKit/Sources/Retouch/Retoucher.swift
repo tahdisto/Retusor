@@ -35,8 +35,8 @@ public actor Retoucher {
         var bytes: Int?
     }
 
-    /// Looking for one stroke's sources, for everyone who waits for them. Only ever touched on this actor.
-    private final class Quest: @unchecked Sendable {
+    /// Looking for one stroke's sources, for everyone who waits for them. Stays on this actor.
+    private final class Quest {
         let task: Task<Found, any Error>
         var waiting = 0, isDone = false
         init(_ task: Task<Found, any Error>) { self.task = task }
@@ -47,8 +47,6 @@ public actor Retoucher {
         weak var photo: SourceImage?
         var entries: [Key: Entry] = [:]
         var found: [Search: Quest] = [:]
-        /// What repeating a stroke looks at. Working that out takes longer than looking it up.
-        var reads: [Key: PixelBox] = [:]
         /// The last version made. It belongs to whoever shows or exports it.
         weak var version: SourceImage?
         /// Held while it's being made, for whoever else asks for it.
@@ -88,8 +86,8 @@ public actor Retoucher {
     /// for a moment, for the next who asks. Cancelled, nobody waits any longer.
     public func retouched(_ photo: SourceImage, _ strokes: [RetouchStroke], within limit: Duration? = nil, waitsForOne: Bool = true) async throws -> Result {
         let photo = photo.untouched ?? photo
+        forgetReleased()
         guard !strokes.isEmpty else { return Result(source: photo, strokes: []) }
-        albums = albums.filter { $0.value.photo != nil }
         if albums[photo.id] == nil { albums[photo.id] = Album(photo: photo) }
         let end = limit.map { ContinuousClock.now + $0 }
         var laid: [(stroke: RetouchStroke, entry: Entry)] = [], done: [RetouchStroke] = [], hasSearched = false
@@ -122,6 +120,11 @@ public actor Retoucher {
         return Result(source: try await version(of: photo, laid.map(\.entry.number), patches), strokes: done)
     }
 
+    /// Drops what was worked out for photos that nobody has anymore.
+    public func forgetReleased() {
+        if albums.contains(where: { $0.value.photo == nil }) { albums = albums.filter { $0.value.photo != nil } }
+    }
+
     // MARK: Strokes
 
     /// Nil when there was no time.
@@ -141,10 +144,7 @@ public actor Retoucher {
                 return Found(sources: sources, patch: patch)
             })
             albums[photo.id]?.found[search] = quest
-            Task {
-                _ = await quest.task.result
-                quest.isDone = true
-            }
+            Task { await end(quest) }
         }
         quest.waiting += 1
         defer {
@@ -169,6 +169,11 @@ public actor Retoucher {
             }
         }
         return found.sources
+    }
+
+    private func end(_ quest: Quest) async {
+        _ = await quest.task.result
+        quest.isDone = true
     }
 
     /// Taken back, or its photo left: nobody needs it anymore.
@@ -210,13 +215,8 @@ public actor Retoucher {
     }
 
     private func key(_ stroke: RetouchStroke, _ sources: RetouchSources, in photo: SourceImage, _ laid: [(stroke: RetouchStroke, entry: Entry)]) -> Key {
-        var key = Key(stroke: stroke, sources: RetouchSources(side: sources.side, pieces: []), below: []), known = stroke
-        // By the size of the pieces alone.
-        known.sources = sources
-        let reads = albums[photo.id]?.reads[key] ?? Healing.reads(known, in: photo.size)
-        albums[photo.id]?.reads[key] = reads
-        (key.sources, key.below) = (sources, laid.filter { $0.entry.box.meets(reads) }.map(\.entry.number))
-        return key
+        let reads = Healing.reads(stroke, in: photo)
+        return Key(stroke: stroke, sources: sources, below: laid.filter { $0.entry.box.meets(reads) }.map(\.entry.number))
     }
 
     /// Worked out beside the others that it doesn't meet.
@@ -307,6 +307,6 @@ public actor Retoucher {
         return SourceImage(retouching: photo, color: color, gain: gain, colorGain: colorGain)
     }
 
-    /// Photos that anything is kept for, for tests.
-    var photos: Int { albums.values.count { $0.photo != nil } }
+    /// For tests: photos that anything is kept for.
+    var photos: Int { albums.count }
 }
