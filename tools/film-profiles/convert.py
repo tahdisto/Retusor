@@ -74,6 +74,9 @@ def main():
     found = subprocess.run(["git", "-C", options.source, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
     if found != COMMIT:
         sys.exit(f"The source is at {found or 'no commit'}, not at {COMMIT}.")
+    changed = subprocess.run(["git", "-C", options.source, "status", "--porcelain", "--untracked-files=no"], capture_output=True, text=True).stdout.strip()
+    if changed:
+        sys.exit(f"The source has changes of its own:\n{changed}")
     warnings.filterwarnings("ignore")
     sys.path.insert(0, str(options.source / "src"))
     Converter().run(options.out)
@@ -108,7 +111,7 @@ class Converter:
 
     @staticmethod
     def write(file, value):
-        file.write_text(json.dumps(value, separators=(",", ":"), ensure_ascii=False) + "\n", encoding="utf-8")
+        file.write_text(json.dumps(value, separators=(",", ":"), ensure_ascii=False, allow_nan=False) + "\n", encoding="utf-8")
 
     def numbers(self, values, digits=5):
         """Lists of short numbers, by layer first."""
@@ -121,7 +124,7 @@ class Converter:
 
     def profile(self, identifier, name, group, variants, is_film):
         np = self.np
-        first = self.film(next(iter(variants.values())) if is_film else variants.get(0) or next(iter(variants.values())))
+        first = self.film(variants[0])
         raw = getattr(self.data, variants[0])
         is_bw = first.density_measure == "bw"
         result = {
@@ -221,6 +224,7 @@ class Converter:
         parts = [self.xy.get_spectrum_lut(), self.xy.XYZ_CMFS, self.densiometry.PRINTER_LIGHTS, self.viewing_light()]
         sizes = [self.np.asarray(part).size for part in parts]
         assert sizes == [33 * 33 * 41, 123, 123, 41], sizes
+        assert all(self.np.isfinite(part).all() for part in parts)
         return b"".join(self.np.asarray(part, dtype="<f4").tobytes() for part in parts)
 
     # The reference

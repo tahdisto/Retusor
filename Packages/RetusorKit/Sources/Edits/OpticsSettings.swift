@@ -15,16 +15,15 @@ public struct OpticsSettings: SettingGroup {
 
     public static let fields: [SettingField<Self>] = [
         .init(\.purpleAmount, SettingRange.unit),
-        .init(\.purpleHueLow, SettingRange.hue, 270),
-        .init(\.purpleHueHigh, SettingRange.hue, 310),
+        .init(\.purpleHueLow, SettingRange.hue),
+        .init(\.purpleHueHigh, SettingRange.hue),
         .init(\.greenAmount, SettingRange.unit),
-        .init(\.greenHueLow, SettingRange.hue, 60),
-        .init(\.greenHueHigh, SettingRange.hue, 120),
+        .init(\.greenHueLow, SettingRange.hue),
+        .init(\.greenHueHigh, SettingRange.hue),
         .init(\.distortion, SettingRange.tone),
     ]
 
     public var defringes: Bool { purpleAmount != 0 || greenAmount != 0 }
-    public var adjusts: Bool { !lensProfile || removeChromaticAberration || defringes || distortion != 0 }
 
     public mutating func repair() {
         if purpleHueLow > purpleHueHigh { swap(&purpleHueLow, &purpleHueHigh) }

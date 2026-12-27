@@ -185,7 +185,7 @@ public struct GeometryTransform: Equatable, Sendable {
     }
 
     /// The largest crop of a shape (width over height; the photo's own when nil) that shows no empty corners.
-    public func largestCrop(aspect: Double?) -> CGRect {
+    func largestCrop(aspect: Double?) -> CGRect {
         let width = Double(frame.width), height = Double(frame.height)
         let shape = aspect ?? width / height
         let full = shape > width / height ? CGSize(width: width, height: width / shape) : CGSize(width: height * shape, height: height)

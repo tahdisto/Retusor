@@ -15,11 +15,11 @@ public struct HalationSettings: SettingGroup {
     public init() {}
 
     public static let fields: [SettingField<Self>] = [
-        .init(\.antiHalation, SettingRange.unit, 100),
-        .init(\.baseThickness, 50...250, 100),
-        .init(\.scatter, 0...40, 8),
-        .init(\.penetration, SettingRange.unit, 35),
-        .init(\.highlightRecovery, 0...8, 3),
+        .init(\.antiHalation, SettingRange.unit),
+        .init(\.baseThickness, 50...250),
+        .init(\.scatter, 0...40),
+        .init(\.penetration, SettingRange.unit),
+        .init(\.highlightRecovery, 0...8),
     ]
 
     public var adjusts: Bool { isOn }

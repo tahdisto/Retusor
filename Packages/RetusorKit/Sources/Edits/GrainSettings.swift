@@ -11,9 +11,9 @@ public struct GrainSettings: SettingGroup {
     public init() {}
 
     public static let fields: [SettingField<Self>] = [
-        .init(\.crystalSize, 0.5...3, 1),
-        .init(\.sizeVariation, SettingRange.unit, 50),
-        .init(\.dyeCloud, 2...20, 6),
+        .init(\.crystalSize, 0.5...3),
+        .init(\.sizeVariation, SettingRange.unit),
+        .init(\.dyeCloud, 2...20),
     ]
 
     public var adjusts: Bool { isOn }

@@ -9,7 +9,7 @@ public struct DetailSettings: SettingGroup {
 
     public static let fields: [SettingField<Self>] = [
         .init(\.sharpenAmount, 0...150),
-        .init(\.sharpenRadius, SettingRange.unit, 10),
+        .init(\.sharpenRadius, SettingRange.unit),
         .init(\.sharpenMasking, SettingRange.unit),
         .init(\.noiseLuminance, SettingRange.unit),
         .init(\.noiseColor, SettingRange.unit),
@@ -17,5 +17,4 @@ public struct DetailSettings: SettingGroup {
 
     public var adjustsSharpening: Bool { sharpenAmount != 0 }
     public var adjustsNoise: Bool { noiseLuminance != 0 || noiseColor != 0 }
-    public var adjusts: Bool { adjustsSharpening || adjustsNoise }
 }

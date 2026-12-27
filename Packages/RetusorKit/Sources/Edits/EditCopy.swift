@@ -3,13 +3,13 @@ import CoreGraphics
 /// Edits on their way from one photo to others. The groups in it take the place of theirs, also those with nothing in them:
 /// the photos then look alike, whatever was done to them before.
 public struct EditCopy: Codable, Hashable, Sendable {
-    public var groups: Set<EditGroup>
+    public private(set) var groups: Set<EditGroup>
     /// The other groups are at their defaults.
     public private(set) var settings: EditSettings
     /// The white balance for photos that don't know their light: how much warmer than it was. Nil if that can't be told.
-    public var shift: WhiteBalance?
-    /// Of the photo it's from, upright. For the crop and the strokes.
-    public var size: PixelSize?
+    public private(set) var shift: WhiteBalance?
+    /// Of the photo it's from, upright. For the crop and the strokes. Not written down: presets have neither.
+    public private(set) var size: PixelSize?
 
     public init(_ settings: EditSettings, groups: Set<EditGroup>, shift: WhiteBalance? = nil, size: PixelSize? = nil) {
         (self.groups, self.settings, self.size) = (groups, EditSettings(), size)
@@ -22,7 +22,7 @@ public struct EditCopy: Codable, Hashable, Sendable {
     /// Whether there's anything in it but defaults.
     public var isEmpty: Bool { groups.allSatisfy { !$0.isChanged(in: settings) } }
 
-    /// `settings` with these in their place. `isRaw`: whether the photo knows the light it was taken in.
+    /// `old` with these in the place of its own. `isRaw`: whether the photo knows the light it was taken in.
     public func applied(to old: EditSettings, isRaw: Bool, size target: PixelSize? = nil) -> EditSettings {
         var new = old
         for group in groups.subtracting([.whiteBalance, .crop, .retouch]) { new.take(group, from: settings) }
@@ -72,7 +72,7 @@ extension EditCopy {
 
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: Key.self)
-        self.init(try values.decode(EditSettings.self, forKey: .settings).normalized(), groups: Set(try values.decode([EditGroup].self, forKey: .groups)), shift: try values.decodeIfPresent(WhiteBalance.self, forKey: .shift))
+        self.init(try values.decode(EditSettings.self, forKey: .settings), groups: Set(try values.decode([EditGroup].self, forKey: .groups)), shift: try values.decodeIfPresent(WhiteBalance.self, forKey: .shift))
     }
 
     public func encode(to encoder: any Encoder) throws {

@@ -12,7 +12,7 @@ import Testing
         #expect(catalog.film("agfa-optima") == nil && catalog.film("kodak-portra-400")?.name == "Portra 400")
         for film in catalog.films {
             #expect(film.iso ?? 0 > 0 && film.sharpness.count == film.layers && film.curves.allSatisfy { $0.density.count == film.layers && $0.density[0].count == 256 }, "\(film.id)")
-            #expect(film.origins != nil && film.curves[0].granularity != nil, "\(film.id)")
+            #expect(film.curves[0].granularity != nil, "\(film.id)")
         }
     }
 

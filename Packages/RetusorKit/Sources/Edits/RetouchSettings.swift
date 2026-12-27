@@ -152,7 +152,6 @@ public struct RetouchSettings: SettingGroup {
     public init() {}
 
     public static let fields: [SettingField<Self>] = []
-    public var adjusts: Bool { !strokes.isEmpty }
     /// For the next stroke.
     public var nextID: Int { (strokes.map(\.id).max() ?? 0) + 1 }
 

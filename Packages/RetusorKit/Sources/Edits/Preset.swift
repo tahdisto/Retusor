@@ -5,7 +5,7 @@ public struct Preset: Codable, Hashable, Identifiable, Sendable {
     public static let longestName = 100
 
     public var id: UUID
-    /// For the person. No two are the same, but for upper and lower case.
+    /// For the person. No two are the same, and upper and lower case make no difference.
     public private(set) var name: String
     /// What it's for. The examples have one.
     public var note: String?

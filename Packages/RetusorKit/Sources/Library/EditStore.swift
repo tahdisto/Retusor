@@ -328,8 +328,7 @@ public actor EditStore {
         let decoder = JSONDecoder()
         guard let header = try? decoder.decode(Header.self, from: data) else { return .damaged(backup: url) }
         guard header.format <= EditDocument.currentFormat else { return .newerFormat(header.format) }
-        guard var document = try? decoder.decode(EditDocument.self, from: data) else { return .damaged(backup: url) }
-        document.settings = document.settings.normalized()
+        guard let document = try? decoder.decode(EditDocument.self, from: data) else { return .damaged(backup: url) }
         return .edits(document)
     }
 

@@ -452,6 +452,18 @@ import UniformTypeIdentifiers
         #expect(model.settings.isIdentity && !model.canUndo)
     }
 
+    @Test func redoInTheMiddleOfADragLeavesOneStep() async throws {
+        let url = try photo("a.png")
+        await model.open(url, as: .file(url))
+        model.beginDrag()
+        for step in 1...5 { model.change { $0.light.contrast = Double(step) } }
+        model.redo()
+        for step in 6...20 { model.change { $0.light.contrast = Double(step) } }
+        model.endDrag()
+        model.undo()
+        #expect(model.settings.isIdentity && !model.canUndo)
+    }
+
     @Test func aDragDoesNotCarryOverToTheNextPhoto() async throws {
         let a = try photo("a.png"), b = try photo("b.png")
         await model.open(a, as: .file(a))

@@ -1,25 +1,23 @@
 import Foundation
 
 /// One number a slider controls: where it lives, how far it goes and where it starts.
-public struct SettingField<Group>: Sendable {
+public struct SettingField<Group: SettingGroup>: Sendable {
     public let path: any WritableKeyPath<Group, Double> & Sendable
     public let range: ClosedRange<Double>
     public let initial: Double
 
-    public init(_ path: any WritableKeyPath<Group, Double> & Sendable, _ range: ClosedRange<Double>, _ initial: Double = 0) {
+    public init(_ path: any WritableKeyPath<Group, Double> & Sendable, _ range: ClosedRange<Double>) {
         self.path = path
         self.range = range
-        self.initial = initial
+        initial = Group()[keyPath: path]
     }
 }
 
 /// A section of the settings that is saved, reset and switched off as a whole.
 public protocol SettingGroup: Codable, Hashable, Sendable {
     init()
-    /// Every number in the group. The ranges here are the only place they're written down.
+    /// Every number in the group, with its range. Numbers that depend on each other have closer limits in `repair`.
     static var fields: [SettingField<Self>] { get }
-    /// Whether the picture changes. A radius with no amount changes nothing.
-    var adjusts: Bool { get }
     /// Fixes what clamping can't: the length of a list, the order of a pair. Runs before clamping.
     mutating func repair()
 }

@@ -1,7 +1,8 @@
 import CoreGraphics
 import Foundation
 
-/// A line drawn along something that should stand upright or lie level. 0…1 across the photo, from its top left.
+/// A line drawn along something that should stand upright or lie level. 0…1 across the photo after quarter turns and flips,
+/// from its top left.
 public struct PerspectiveGuide: Codable, Hashable, Sendable {
     public var start: CGPoint
     public var end: CGPoint
@@ -70,11 +71,6 @@ public struct GeometrySettings: SettingGroup {
         .init(\.vertical, SettingRange.tone),
         .init(\.horizontal, SettingRange.tone),
     ]
-
-    public var adjusts: Bool {
-        quarterTurns != 0 || flippedHorizontally || flippedVertically || angle != 0 || vertical != 0 || horizontal != 0
-            || crop != nil
-    }
 
     public mutating func repair() {
         quarterTurns = ((quarterTurns % 4) + 4) % 4

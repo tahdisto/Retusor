@@ -26,7 +26,6 @@ public struct FilmCurves: Sendable {
     /// The density of a unit of each layer, by wavelength, and of the base.
     let dyes: [SIMD3<Double>]
     let base: [Double]
-    let isBlackAndWhite: Bool
 
     public init(_ film: FilmProfile, settings: FilmSettings) {
         // Masking is as the film has it. The slider is for what the layers do to each other: in the middle as on this film, at
@@ -36,9 +35,8 @@ public struct FilmCurves: Sendable {
     }
 
     public init(_ film: FilmProfile, push: Double, inhibition strength: Double, masking: Double) {
-        isBlackAndWhite = film.layers == 1
         isReversal = film.group == .slide
-        let strength = isBlackAndWhite ? 0 : strength, masking = film.group == .negative ? masking : 0
+        let strength = film.layers == 1 ? 0 : strength, masking = film.group == .negative ? masking : 0
         let wanted = (isReversal ? 0.2 : 0.15) / film.gamma * strength
 
         let developed = Developed(film, push: push)

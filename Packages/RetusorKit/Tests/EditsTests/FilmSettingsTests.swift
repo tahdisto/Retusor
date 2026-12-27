@@ -7,7 +7,7 @@ import Testing
     @Test func oldEditsHaveNoFilm() throws {
         let settings = try JSONDecoder().decode(EditSettings.self, from: Data(#"{"light":{"exposure":1,"contrast":0,"highlights":0,"shadows":0,"whites":0,"blacks":0}}"#.utf8))
         #expect(settings.film == FilmSettings() && settings.halation == HalationSettings() && settings.grain == GrainSettings())
-        #expect(!settings.film.adjusts && !settings.halation.adjusts && !settings.grain.adjusts)
+        #expect(!settings.film.isOn && !settings.halation.adjusts && !settings.grain.adjusts)
         #expect(try JSONDecoder().decode(EditSettings.self, from: Data("{}".utf8)).isIdentity)
     }
 
@@ -42,10 +42,9 @@ import Testing
         settings.film.exposure = 2
         settings.halation.scatter = 30
         settings.grain.crystalSize = 3
-        #expect(!settings.isIdentity && !settings.film.adjusts && !settings.halation.adjusts && !settings.grain.adjusts)
-        settings.film.isOn = true
+        #expect(!settings.isIdentity && !settings.halation.adjusts && !settings.grain.adjusts)
         settings.halation.isOn = true
         settings.grain.isOn = true
-        #expect(settings.film.adjusts && settings.halation.adjusts && settings.grain.adjusts)
+        #expect(settings.halation.adjusts && settings.grain.adjusts)
     }
 }

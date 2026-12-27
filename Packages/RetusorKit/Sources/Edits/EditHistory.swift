@@ -8,7 +8,8 @@ public struct EditHistory: Sendable {
     public init(_ settings: EditSettings) { current = settings }
 
     public var canUndo: Bool { !past.isEmpty || (dragStart != nil && dragStart != current) }
-    public var canRedo: Bool { !future.isEmpty }
+    /// Not once a drag has moved: that forgets them.
+    public var canRedo: Bool { !future.isEmpty && (dragStart == nil || dragStart == current) }
 
     public mutating func begin() {
         if dragStart == nil { dragStart = current }
@@ -26,8 +27,13 @@ public struct EditHistory: Sendable {
         if start != current { remember(start) }
     }
 
+    /// In the middle of a drag, what comes of it from here on is one step again.
     @discardableResult public mutating func undo() -> Bool {
+        // A step that leads nowhere leaves the drag as it is.
+        guard canUndo else { return false }
+        let isDrag = dragStart != nil
         end()
+        defer { if isDrag { begin() } }
         guard let last = past.popLast() else { return false }
         future.append(current)
         current = last
@@ -35,7 +41,10 @@ public struct EditHistory: Sendable {
     }
 
     @discardableResult public mutating func redo() -> Bool {
+        guard canRedo else { return false }
+        let isDrag = dragStart != nil
         end()
+        defer { if isDrag { begin() } }
         guard let next = future.popLast() else { return false }
         past.append(current)
         current = next
@@ -44,7 +53,9 @@ public struct EditHistory: Sendable {
 
     /// To settings that were reached elsewhere: a step back or forward if that leads there, and otherwise a new one.
     public mutating func go(to settings: EditSettings) {
+        let isDrag = dragStart != nil
         end()
+        defer { if isDrag { begin() } }
         if past.last == settings { undo() } else if future.last == settings { redo() } else { update(settings) }
     }
 

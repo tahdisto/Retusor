@@ -3,16 +3,6 @@ public enum FilmGroup: String, Decodable, CaseIterable, Sendable {
     case negative, slide, bw
 }
 
-/// How far to trust a group of a film's data.
-public enum DataOrigin: String, Decodable, Sendable {
-    /// From the film's own datasheet.
-    case measured
-    /// From a related film's.
-    case borrowed
-    /// Reconstructed or guessed.
-    case estimated
-}
-
 /// One film or paper, as its maker describes it. Made by tools/film-profiles. Lists by wavelength have 41 numbers, 380 to
 /// 780 nm; lists by layer go red, green, blue, or have the only layer of a black-and-white one.
 public struct FilmProfile: Decodable, Identifiable, Sendable {
@@ -45,10 +35,6 @@ public struct FilmProfile: Decodable, Identifiable, Sendable {
         public let a, w, s1, s2, s3: Double
     }
 
-    public struct Origins: Decodable, Sendable {
-        public let sensitivity, curves, dyes, granularity, sharpness: DataOrigin
-    }
-
     public let id: String
     public let name: String
     public let maker: String
@@ -66,11 +52,10 @@ public struct FilmProfile: Decodable, Identifiable, Sendable {
     /// Takes apart what the densitometer saw of each dye in the other two. By rows.
     public let unmixing: [[Double]]?
     public let sharpness: [Sharpness]
-    public let origins: Origins?
 
     public var layers: Int { dyes.count }
 
-    private enum Key: CodingKey { case id, name, maker, group, iso, separation, sensitivity, dyes, gamma, curves, unmixing, sharpness, origins }
+    private enum Key: CodingKey { case id, name, maker, group, iso, separation, sensitivity, dyes, gamma, curves, unmixing, sharpness }
 
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: Key.self)
@@ -86,7 +71,6 @@ public struct FilmProfile: Decodable, Identifiable, Sendable {
         curves = try values.decode([Curve].self, forKey: .curves)
         unmixing = try values.decodeIfPresent([[Double]].self, forKey: .unmixing)
         sharpness = try values.decodeIfPresent([Sharpness].self, forKey: .sharpness) ?? []
-        origins = try values.decodeIfPresent(Origins.self, forKey: .origins)
     }
 
     /// Whether the maker measured the film developed this way, or it's worked out from the usual development.

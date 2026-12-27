@@ -30,7 +30,7 @@ public struct EditSettings: Hashable, Sendable {
         return result
     }
 
-    /// The settings with every value inside its range, as they may be read from a file someone else wrote.
+    /// The settings with every value inside its range.
     public func normalized() -> Self {
         var result = self
         result.light = light.normalized()
@@ -76,6 +76,8 @@ extension EditSettings: Codable {
         halation = try group(.halation)
         grain = try group(.grain)
         hdr = try values.decodeIfPresent(Bool.self, forKey: .hdr)
+        // Whoever wrote it: beside the photo, in a preset or in Apple Photos.
+        self = normalized()
     }
 
     public func encode(to encoder: any Encoder) throws {

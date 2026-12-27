@@ -62,7 +62,7 @@ let rec2020FromXYZ = xyzFromRec2020.inverse
 
 /// What each layer of a film gets from light of any color: X + Y + Z times the number at its chromaticity.
 public struct ExposureTable: Sendable {
-    public static let side = Spectra.side
+    static let side = Spectra.side
     /// x first, y next to each other.
     public let values: [SIMD4<Float>]
 

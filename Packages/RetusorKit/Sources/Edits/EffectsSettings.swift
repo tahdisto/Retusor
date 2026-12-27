@@ -18,9 +18,9 @@ public struct EffectsSettings: SettingGroup {
         .init(\.clarity, SettingRange.tone),
         .init(\.dehaze, SettingRange.tone),
         .init(\.vignetteAmount, SettingRange.tone),
-        .init(\.vignetteMidpoint, SettingRange.unit, 50),
+        .init(\.vignetteMidpoint, SettingRange.unit),
         .init(\.vignetteRoundness, SettingRange.tone),
-        .init(\.vignetteFeather, SettingRange.unit, 50),
+        .init(\.vignetteFeather, SettingRange.unit),
         .init(\.vignetteHighlights, SettingRange.unit),
     ]
 

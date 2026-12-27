@@ -61,7 +61,7 @@ import Testing
         settings.effects.vignetteMidpoint = 20
         settings.optics.purpleHueLow = 200
         #expect(!settings.isIdentity)
-        #expect(!settings.detail.adjusts && !settings.effects.adjusts && !settings.optics.adjusts)
+        #expect(!settings.detail.adjustsSharpening && !settings.effects.adjusts && !settings.optics.defringes)
     }
 }
 
@@ -73,5 +73,23 @@ import Testing
         settings.hdr = false
         #expect(!settings.isIdentity && settings.normalized().hdr == false)
         #expect(try JSONDecoder().decode(EditSettings.self, from: JSONEncoder().encode(settings)) == settings)
+    }
+
+    /// Wherever they come from: a file beside the photo, a preset, or what Apple Photos keeps.
+    @Test func whatIsReadIsRepaired() throws {
+        let written = try JSONEncoder().encode(EditSettings.changed { $0.light.exposure = 1; $0.mixer.hue[0] = 5 })
+        var values = try #require(try JSONSerialization.jsonObject(with: written) as? [String: [String: Any]])
+        values["light"]?["exposure"] = 900
+        values["mixer"]?["hue"] = [5]
+        let settings = try JSONDecoder().decode(EditSettings.self, from: JSONSerialization.data(withJSONObject: values))
+        #expect(settings == settings.normalized() && settings.mixer.hue.count == 8 && settings.mixer.hue[0] == 5 && settings.light.exposure < 900)
+    }
+}
+
+private extension EditSettings {
+    static func changed(_ change: (inout Self) -> Void) -> Self {
+        var settings = Self()
+        change(&settings)
+        return settings
     }
 }

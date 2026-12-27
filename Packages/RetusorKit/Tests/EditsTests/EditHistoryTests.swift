@@ -50,6 +50,32 @@ import Testing
         #expect(!history.canRedo)
     }
 
+    /// Shift-Command-Z in the middle of a drag, or Command-Z before it has moved.
+    @Test func aStepThatLeadsNowhereDoesNotBreakUpTheDrag() {
+        var history = EditHistory(EditSettings())
+        history.begin()
+        let back = history.undo()
+        for step in 1...5 { history.update(exposed(Double(step) / 10)) }
+        #expect(!history.canRedo)
+        let forth = history.redo()
+        #expect(!back && !forth)
+        for step in 6...20 { history.update(exposed(Double(step) / 10)) }
+        history.end()
+        #expect(history.current.light.exposure == 2)
+        history.undo()
+        #expect(history.current.isIdentity && !history.canUndo)
+    }
+
+    @Test func whatADragWillForgetIsNotOffered() {
+        var history = EditHistory(EditSettings())
+        history.update(exposed(1))
+        history.undo()
+        history.begin()
+        #expect(history.canRedo)
+        history.update(exposed(3))
+        #expect(!history.canRedo)
+    }
+
     @Test func undoDuringADragReturnsToItsStart() {
         var history = EditHistory(exposed(1))
         history.begin()

@@ -544,8 +544,6 @@ import Retouch
 
     private func step(_ body: (inout EditHistory) -> Bool) {
         guard phase == .ready, !isReadOnly, !isLeaving, body(&history) else { return }
-        // What's left of a drag is one step too.
-        if isDragging { history.begin() }
         edited()
         showWhatIsUnchanged()
     }

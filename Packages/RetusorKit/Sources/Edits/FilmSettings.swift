@@ -42,15 +42,13 @@ public struct FilmSettings: SettingGroup {
     public static let fields: [SettingField<Self>] = [
         .init(\.exposure, -3...3),
         .init(\.push, -1...3),
-        .init(\.separation, SettingRange.unit, 50),
+        .init(\.separation, SettingRange.unit),
         .init(\.printExposure, -2...2),
         .init(\.cyan, -50...50),
         .init(\.magenta, -50...50),
         .init(\.yellow, -50...50),
-        .init(\.grade, -1...5, 2),
+        .init(\.grade, -1...5),
     ]
-
-    public var adjusts: Bool { isOn }
 
     public mutating func repair() { grade.round() }
 }

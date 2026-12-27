@@ -63,9 +63,9 @@ public struct CurveSettings: SettingGroup {
         .init(\.darks, SettingRange.tone),
         .init(\.lights, SettingRange.tone),
         .init(\.highlights, SettingRange.tone),
-        .init(\.shadowSplit, 5...90, 25),
-        .init(\.darkSplit, 7...95, 50),
-        .init(\.lightSplit, 9...98, 75),
+        .init(\.shadowSplit, 5...90),
+        .init(\.darkSplit, 7...95),
+        .init(\.lightSplit, 9...98),
     ]
 
     public var adjusts: Bool {
@@ -79,9 +79,10 @@ public struct CurveSettings: SettingGroup {
         red = Self.repaired(red)
         green = Self.repaired(green)
         blue = Self.repaired(blue)
-        if !shadowSplit.isFinite { shadowSplit = 25 }
-        if !darkSplit.isFinite { darkSplit = 50 }
-        if !lightSplit.isFinite { lightSplit = 75 }
+        let usual = Self()
+        if !shadowSplit.isFinite { shadowSplit = usual.shadowSplit }
+        if !darkSplit.isFinite { darkSplit = usual.darkSplit }
+        if !lightSplit.isFinite { lightSplit = usual.lightSplit }
         shadowSplit = min(90, max(5, shadowSplit))
         darkSplit = min(95, max(shadowSplit + 2, darkSplit))
         lightSplit = min(98, max(darkSplit + 2, lightSplit))
