@@ -269,6 +269,15 @@ struct Noise {
     }
 
     /// A lamp's glow goes from the gain map with the lamp.
+    /// A white page, a screenshot, a sky that's all white: every place is like what was painted over, and that's fine.
+    @Test func plainGroundIsNoTwinOfItself() throws {
+        let photo = TestImages.source(PixelSize(width: 900, height: 600), encoding: .sceneNeutral) { _, _ in SIMD4(1, 1, 1, 1) }
+        for (points, diameter) in [([CGPoint(x: 300, y: 300)], 30.0), ([CGPoint(x: 300, y: 300)], 120), ([CGPoint(x: 100, y: 100), CGPoint(x: 800, y: 500)], 24)] {
+            let (patch, _) = try #require(try Healing.heal(RetouchStroke(id: 1, points: points, diameter: diameter, hardness: 80), in: photo, below: []), "\(diameter)")
+            #expect(patch.color.allSatisfy { $0.pixels.allSatisfy { abs($0.x - 1) < 0.01 } })
+        }
+    }
+
     /// Waves are never quite like other waves, and a clear sky must not win by being like nothing.
     @Test func wavesAreCopiedFromWaves() throws {
         // Waves a dozen pixels long, soft at their edges.

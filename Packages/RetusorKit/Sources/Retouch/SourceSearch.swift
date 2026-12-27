@@ -116,6 +116,8 @@ private enum Weights {
     /// For a place smoother than what's around the hole. Two places of the same waves differ more from each other than waves do
     /// from a clear sky, which would win.
     static let smooth: Float = 4
+    /// From here on, two tones of 255 apart, something under the stroke stands out. On plain ground every place is like any other.
+    static let visible: Float = 4
 }
 
 /// Pixels of a field that are looked at, by their place in it.
@@ -463,7 +465,7 @@ private struct Comparison: @unchecked Sendable {
             let unlike = other / max(1e-6, hole.mean * count * hole.standing)
             if fitsInside {
                 cost += Weights.inside * inside.sum() / count + Weights.same * hole.mean * max(0, 0.5 - unlike)
-            } else if unlike < 0.35 {
+            } else if unlike < 0.35, hole.standing > Weights.visible {
                 // Here it's only kept from coming back: a cost would pull a seam to the side by a pixel.
                 return .infinity
             }
