@@ -24,7 +24,7 @@ import Observation
             return contents.damaged.count == 1 ? "A preset was damaged and couldn't be read. Its file is kept as \(first.lastPathComponent)."
                 : "\(contents.damaged.count.formatted()) presets were damaged and couldn't be read. Their files are kept as .bak files."
         } catch {
-            return "The presets couldn't be read. \(error.localizedDescription)"
+            return "The presets couldn't be read. \(EditorModel.words(error))"
         }
     }
 

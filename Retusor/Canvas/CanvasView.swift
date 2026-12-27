@@ -279,7 +279,12 @@ final class CanvasView: NSView, CALayerDelegate {
 
     override func mouseMoved(with event: NSEvent) { follow(event) }
     override func mouseEntered(with event: NSEvent) { follow(event) }
-    override func mouseExited(with event: NSEvent) { if !isToolPressed { pointer = nil; followPointer() } }
+    override func mouseExited(with event: NSEvent) {
+        guard !isToolPressed else { return }
+        pointer = nil
+        state.retouch.hover(at: nil, reach: 0)
+        followPointer()
+    }
 
     private func follow(_ event: NSEvent) {
         guard brush != nil else { return }

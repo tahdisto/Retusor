@@ -24,6 +24,7 @@ public struct PhotoHeader: Codable, Equatable, Sendable {
     }
 
     /// By the list of what's in the file: asking for the map itself would decode it.
+    /// As `ImageDecoder` in Decode does it.
     private static func hasGainMap(_ source: CGImageSource, _ index: Int) -> Bool {
         let contents = (CGImageSourceCopyProperties(source, nil) as? [CFString: Any])?[kCGImagePropertyFileContentsDictionary] as? [CFString: Any]
         let images = contents?[kCGImagePropertyImages] as? [[CFString: Any]] ?? []

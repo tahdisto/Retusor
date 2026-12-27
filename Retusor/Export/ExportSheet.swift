@@ -92,7 +92,8 @@ struct ExportSheet: View {
             } catch is CancellationError {
                 // Back to the choices, with nothing written.
             } catch {
-                problem = EditorModel.words(error)
+                // Closed by another photo, the sheet can't say it.
+                if visit == model.visit, state.exports { problem = EditorModel.words(error) } else { state.say("The photo couldn't be exported. \(EditorModel.words(error))") }
             }
         }
     }

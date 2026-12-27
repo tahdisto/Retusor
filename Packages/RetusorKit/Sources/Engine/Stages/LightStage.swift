@@ -139,8 +139,8 @@ struct LightStage: RenderStage {
             try gpu.run("light_lift", on: encoder, textures: [input.color.texture, lifted.texture, cut.color.texture, cut.surroundings.texture], uniforms: uniforms, size: size)
         }
         var glow: PooledTexture?
-        if let halo, let lifted, let settings = emulsion.halation {
-            let kernel = gpu.film.kernel(halo.model, settings, micrometersPerPixel: halo.micrometersPerPixel), small = uniforms.halo.pixels
+        if let halo, let lifted {
+            let kernel = halo.model.kernel(micrometersPerPixel: halo.micrometersPerPixel), small = uniforms.halo.pixels
             uniforms.taps = Int32(kernel.count)
             let shrunk = try gpu.pool.texture(small.width, small.height), spread = try gpu.pool.texture(small.width, small.height)
             try gpu.run("light_shrink_halo", on: encoder, textures: [lifted.texture, shrunk.texture], uniforms: uniforms, size: small)

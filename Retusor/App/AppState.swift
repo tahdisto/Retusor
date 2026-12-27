@@ -62,12 +62,20 @@ enum CenterMode { case grid, photo }
     private(set) var isCopying = false
     /// Goes up with every photo asked for, so that a slow copy knows it's no longer wanted.
     @ObservationIgnored private var request = 0
+    /// Goes up with every list asked for.
+    @ObservationIgnored private var listRequest = 0
+    /// The thumbnail that's shown first of a photo that's opening.
+    @ObservationIgnored private var firstLook: ThumbnailLoader.Request?
     /// The photo that was asked for last, until it's open or can't be.
     @ObservationIgnored private(set) var wanted: PhotoID?
     /// The space bar is down: a drag moves the photo, whatever tool is active.
     var isHandHeld = false
-    /// Whether there are other photos to go to from the one that's open.
-    var hasNeighbors: Bool { browser.list.count > 1 && model.openID.flatMap { browser.list.index(of: $0) } != nil }
+    /// The photo that was asked for, also when it couldn't be opened.
+    private var asked: PhotoID?
+    /// The one the center is about: open, on its way, or failed.
+    var centered: PhotoID? { model.openID ?? asked }
+    /// Whether there are other photos to go to from there.
+    var hasNeighbors: Bool { browser.list.count > 1 && centered.flatMap { browser.list.index(of: $0) } != nil }
     /// Whether commands may change the photo: it's on screen, and nothing is asked over it. In the grid the last one stays
     /// open, unseen.
     var canEdit: Bool { mode == .photo && model.phase == .ready && !hasSheet }
@@ -144,8 +152,12 @@ enum CenterMode { case grid, photo }
     // MARK: Browsing
 
     func show(_ source: BrowserSource) {
+        listRequest += 1
+        let request = listRequest
         Task {
             if mode == .photo { await leavePhoto() }
+            // Another was clicked while the edits were written.
+            guard request == listRequest else { return }
             await browser.show(source)
         }
     }
@@ -154,6 +166,9 @@ enum CenterMode { case grid, photo }
     func open(_ item: PhotoItem) {
         browser.select(item.id)
         if model.openID == item.id, model.phase == .ready {
+            // Whatever else was on its way.
+            request += 1
+            (isCopying, wanted) = (false, nil)
             mode = .photo
         } else {
             openPhoto(item.id, first: thumbnail(of: item))
@@ -163,7 +178,9 @@ enum CenterMode { case grid, photo }
     /// What there is, and a better one once it's there.
     private func thumbnail(of item: PhotoItem) -> ThumbnailPicture? {
         let picture = loader.picture(item)
-        if picture?.isDraft ?? true { loader.load(item) { [model] in model.show($0, of: item.id) } }
+        // That of a photo only passed by is for nobody.
+        firstLook?.cancel()
+        firstLook = picture?.isDraft ?? true ? loader.load(item) { [model] in model.show($0, of: item.id) } : nil
         return picture
     }
 
@@ -198,6 +215,12 @@ enum CenterMode { case grid, photo }
             guard let photo = left.photo else { return nil }
             return await edited.picture(photo, left.document)
         }
+    }
+
+    /// After edits were left behind: what it looks like now has to be found out.
+    private func showAnew(_ id: PhotoID) async {
+        await browser.editsChanged(id)
+        loader.forget(id)
     }
 
     func allowPhotos() { Task { await browser.allowAccess() } }
@@ -242,7 +265,9 @@ enum CenterMode { case grid, photo }
             if model.hasUnsavedEdits {
                 guard await confirm("Start over from the original?", "Your edits that aren't in Apple Photos yet are lost.", "Start Over") else { return }
             }
+            let id = model.openID
             await model.startFromOriginal()
+            if let id { await showAnew(id) }
         }
     }
 
@@ -264,7 +289,7 @@ enum CenterMode { case grid, photo }
     func choose(mine: Bool) {
         Task {
             if mine { await model.keepMine() } else { await model.useLibraryVersion() }
-            if let id = model.openID { await browser.editsChanged(id) }
+            if let id = model.openID { await showAnew(id) }
         }
     }
 
@@ -321,7 +346,7 @@ enum CenterMode { case grid, photo }
         let request = request
         isCopying = false
         mode = .photo
-        wanted = id
+        (wanted, asked) = (id, id)
         Task {
             defer { if request == self.request { wanted = nil } }
             let left = model.changedPicture()
@@ -367,14 +392,17 @@ enum CenterMode { case grid, photo }
                 let copy = try await photos.copy(item)
                 guard request == self.request else { return }
                 isCopying = false
+                let left = model.changedPicture()
                 leaveTools()
                 title = item.name
                 mode = .photo
+                asked = .photos(item.identifier)
                 await model.open(copy, as: .photos(item.identifier))
+                if let left { await showEdits(left) }
             } catch {
                 guard request == self.request else { return }
                 isCopying = false
-                model.notice = "The photo couldn't be copied from Photos. \(error.localizedDescription)"
+                model.notice = "The photo couldn't be copied from Photos. \(EditorModel.words(error))"
             }
         }
     }
@@ -388,6 +416,8 @@ enum CenterMode { case grid, photo }
         stopTrying()
         picksWhite = false
         exports = false
+        // It's about the photo that's left.
+        if case .save = presetSheet { presetSheet = nil }
         model.showsOriginal = false
     }
 

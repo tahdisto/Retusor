@@ -3,9 +3,10 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
-/// Lets others work until it's so. False after ten seconds: once something is broken, what a test waits for may never come.
+/// Lets others work until it's so. False after half a minute: once something is broken, what a test waits for may never come. All
+/// tests of this module share the main actor, so with a few hundred of them anything may take a while.
 @MainActor func waits(until isSo: @MainActor () async -> Bool) async -> Bool {
-    let end = ContinuousClock.now + .seconds(10)
+    let end = ContinuousClock.now + .seconds(30)
     var looks = 0
     while ContinuousClock.now < end {
         if await isSo() { return true }

@@ -217,11 +217,14 @@ import os
         try FixtureFiles.flat(at: still, type: .png, size: PixelSize(width: 1440, height: 1080), color: CGColor(gray: 0.5, alpha: 1), space: CGColorSpace.displayP3)
         var settings = EditSettings()
         (settings.film.isOn, settings.grain.isOn, settings.halation.isOn) = (true, true, true)
-        let look = try exporter.videoLook(try await decoder.decode(still), settings: settings, seed: 1), work = Task { try await LivePhotoFile.write(video: taken, look: look, identifier: "a", to: out) }
-        try await Task.sleep(for: .milliseconds(200))
-        let start = ContinuousClock.now
+        let look = try exporter.videoLook(try await decoder.decode(still), settings: settings, seed: 1), seen = OSAllocatedUnfairLock(initialState: 0.0)
+        let work = Task { try await LivePhotoFile.write(video: taken, look: look, identifier: "a", to: out) { progress in seen.withLock { $0 = max($0, progress) } } }
+        let end = ContinuousClock.now + .seconds(30)
+        while seen.withLock({ $0 }) == 0, ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(1)) }
         work.cancel()
         await #expect(throws: (any Error).self) { try await work.value }
-        #expect(ContinuousClock.now - start < .seconds(1))
+        // By frames and not by the clock, as other tests run beside it.
+        let share = seen.withLock { $0 }
+        #expect(share > 0 && share < 0.8, "\(share)")
     }
 }

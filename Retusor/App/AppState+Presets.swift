@@ -70,6 +70,6 @@ extension AppState {
     }
 
     private func keep(_ verb: String, _ body: @escaping () async throws -> Void) {
-        Task { do { try await body() } catch { say("The preset couldn't be \(verb). \(error.localizedDescription)") } }
+        Task { do { try await body() } catch { say("The preset couldn't be \(verb). \(EditorModel.words(error))") } }
     }
 }

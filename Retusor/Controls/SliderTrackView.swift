@@ -81,6 +81,8 @@ struct SliderTrackView: View {
                     lastKnobPress = onKnob ? Date() : nil
                     grab = onKnob ? drag.startLocation.x - center : 0
                     onBegin()
+                    // Only pressed, it stays where it is: a value between two steps would jump to one.
+                    if onKnob { return }
                 }
                 // A drag isn't half of a double click.
                 if abs(drag.translation.width) > 2 { lastKnobPress = nil }

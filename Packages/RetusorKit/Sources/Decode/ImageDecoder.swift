@@ -55,7 +55,8 @@ struct ImageDecoder {
         CIImage(cgImageSource: source, index: index, options: options.merging([.applyOrientationProperty: true]) { $1 })
     }
 
-    /// By the list of what's in the file: asking for the map itself would decode it.
+    /// By the list of what's in the file: asking for the map itself would decode it. `PhotoHeader` in Library does the same, so
+    /// that the grid and the open photo agree.
     private func hasGainMap(_ index: Int) -> Bool {
         let contents = (CGImageSourceCopyProperties(source, nil) as? [CFString: Any])?[kCGImagePropertyFileContentsDictionary] as? [CFString: Any]
         let images = contents?[kCGImagePropertyImages] as? [[CFString: Any]] ?? []

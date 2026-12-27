@@ -16,7 +16,7 @@ struct EmptyState: View {
                 // Most folders are there before anyone would see it.
                 ProgressView().opacity(isSlow ? 1 : 0).task {
                     try? await Task.sleep(for: .milliseconds(300))
-                    isSlow = true
+                    if !Task.isCancelled { isSlow = true }
                 }
                 .onDisappear { isSlow = false }
             case .nothingAdded:
