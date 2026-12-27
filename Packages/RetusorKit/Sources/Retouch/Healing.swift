@@ -88,9 +88,9 @@ enum Healing {
         if let sources = stroke.sources, !hasToSearch(stroke, in: photo.size) {
             guard !sources.pieces.isEmpty else { return nil }
             let work = Work(photo, coverage, StrokeShape(coverage, side: sources.side), below)
-            for piece in sources.pieces {
+            for round in work.rounds(sources.pieces) {
                 try Task.checkCancellation()
-                work.copy(piece)
+                parallel(round.count) { work.copy(round[$0]) }
             }
             return (try work.patch(sources), sources)
         }
@@ -188,6 +188,18 @@ enum Healing {
         }
 
         // MARK: Copying
+
+        /// Pieces that can be copied at the same time, as none of them looks at another. Those that do keep their order.
+        func rounds(_ pieces: [RetouchSources.Piece]) -> [[RetouchSources.Piece]] {
+            var rounds: [[RetouchSources.Piece]] = [], placed: [(cell: PixelBox, round: Int)] = []
+            for piece in pieces {
+                let cell = shape.cell(piece.index), around = cell.grown(shape.ring), round = placed.reduce(0) { $1.cell.meets(around) ? max($0, $1.round + 1) : $0 }
+                placed.append((cell, round))
+                if round == rounds.count { rounds.append([]) }
+                rounds[round].append(piece)
+            }
+            return rounds
+        }
 
         /// Copies one piece from its source and fits its tone.
         func copy(_ piece: RetouchSources.Piece) {
