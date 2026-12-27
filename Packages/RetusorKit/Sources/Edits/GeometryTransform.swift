@@ -193,7 +193,10 @@ public struct GeometryTransform: Equatable, Sendable {
         let shape = aspect ?? width / height
         let full = shape > width / height ? CGSize(width: width, height: width / shape) : CGSize(width: height * shape, height: height)
         let center = mindingTheLens(full, from: bestCenter(full))
-        return Self.rect(full, scale: largestScale(full, at: center), at: center)
+        let scale = largestScale(full, at: center)
+        // In whole pixels, or the last ones would lie half beside the photo.
+        let whole = CGSize(width: max(1, (full.width * scale + 0.001).rounded(.down)), height: max(1, (full.height * scale + 0.001).rounded(.down)))
+        return Self.rect(whole, scale: 1, at: center)
     }
 
     /// Lines bent by the lens move the best place for a crop a little from where it would be without that.

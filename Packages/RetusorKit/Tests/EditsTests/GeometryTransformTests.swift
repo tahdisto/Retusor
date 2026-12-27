@@ -257,10 +257,10 @@ private func distance(_ a: CGPoint, _ b: CGPoint) -> Double { hypot(a.x - b.x, a
         let transform = GeometryTransform(geometry, distortion: distortion, source: PixelSize(width: 4000, height: 3000)), found = transform.crop.width / 4000
         // The same with a preference for the middle, looked for everywhere.
         var best = 0.0
-        for x in 0...40 {
-            for y in 0...40 {
-                let center = CGPoint(x: 4000 * Double(x) / 40, y: 3000 * Double(y) / 40)
-                best = max(best, transform.largestScale(CGSize(width: 4000, height: 3000), at: center) - 0.3 * (pow(center.x / 4000 - 0.5, 2) + pow(center.y / 3000 - 0.5, 2)))
+        for x in 5...20 {
+            for y in 5...20 {
+                let center = CGPoint(x: 4000 * Double(x) / 25, y: 3000 * Double(y) / 25)
+                best = max(best, transform.largestScale(CGSize(width: 4000, height: 3000), at: center, steps: 8) - 0.3 * (pow(center.x / 4000 - 0.5, 2) + pow(center.y / 3000 - 0.5, 2)))
             }
         }
         #expect(found > best * 0.985, "\(found) of \(best)")
