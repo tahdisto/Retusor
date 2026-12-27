@@ -2,7 +2,7 @@
 #include "Tones.h"
 
 struct PrintUniforms {
-    /// The highest density each table goes to.
+    /// Where the film's table begins, and how much density each of the two covers.
     float filmFirst;
     float filmRange;
     float paperRange;

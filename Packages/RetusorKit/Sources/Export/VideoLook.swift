@@ -40,8 +40,9 @@ public final class VideoLook: @unchecked Sendable {
         request.seed = seed ^ (UInt32(truncatingIfNeeded: Int(max(0, seconds) * Self.grainRate + 0.001)) &* 0x9E37_79B9)
         let rendered = try await renderer.render(request, source: input)
         // Core Image reads it when it likes, while the engine uses its textures again as soon as the frame is gone.
-        let copy = try await copied(rendered, size)
-        guard let picture = CIImage(mtlTexture: copy, options: [.colorSpace: CGColorSpace(name: CGColorSpace.extendedLinearITUR_2020)!])?.oriented(.downMirrored) else { throw EngineError.allocation }
+        let copy = try FrameCopy.texture(device, size)
+        try await FrameCopy.copy(rendered, size, to: copy, on: queue)
+        guard let picture = CIImage.drawn(copy) else { throw EngineError.allocation }
         return fitted(picture, to: CGSize(width: (Double(stillSize.width) * scale).rounded(.up), height: (Double(stillSize.height) * scale).rounded(.up)))
     }
 
@@ -73,20 +74,5 @@ public final class VideoLook: @unchecked Sendable {
         let area = CGRect(origin: .zero, size: size)
         guard picture.extent != area else { return picture }
         return picture.transformed(by: CGAffineTransform(scaleX: size.width / picture.extent.width, y: size.height / picture.extent.height)).clampedToExtent().cropped(to: area)
-    }
-
-    private func copied(_ frame: RenderedFrame, _ size: PixelSize) async throws -> MTLTexture {
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: size.width, height: size.height, mipmapped: false)
-        descriptor.usage = [.shaderRead]
-        descriptor.storageMode = .private
-        guard let copy = device.makeTexture(descriptor: descriptor), let commands = queue.makeCommandBuffer(), let encoder = commands.makeBlitCommandEncoder() else { throw EngineError.allocation }
-        encoder.copy(from: frame.texture, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(), sourceSize: MTLSize(width: size.width, height: size.height, depth: 1),
-                     to: copy, destinationSlice: 0, destinationLevel: 0, destinationOrigin: MTLOrigin())
-        encoder.endEncoding()
-        commands.commit()
-        await commands.completed()
-        withExtendedLifetime(frame) {}
-        if let error = commands.error { throw EngineError.failed(error.localizedDescription) }
-        return copy
     }
 }

@@ -35,7 +35,7 @@ import os
 
     private func photo(_ image: CIImage) throws -> DecodedPhoto {
         DecodedPhoto(source: try FrameDecoder(device: TestGPU.device).source(image, asShot: nil), format: .heic,
-                     metadata: PhotoMetadata([:], pixelSize: PixelSize(width: Int(image.extent.width), height: Int(image.extent.height))))
+                     metadata: PhotoMetadata([:]))
     }
 
     private func look(_ image: CIImage, _ settings: EditSettings) throws -> VideoLook {
@@ -170,7 +170,7 @@ import os
         let taken = folder.appending(path: "taken.heic"), out = folder.appending(path: "out"), identifier = UUID().uuidString
         try FixtureFiles.gainMapPhoto(at: taken, type: .heic)
         let photo = try await decoder.decode(taken)
-        let live = DecodedPhoto(source: photo.source, format: .heic, metadata: PhotoMetadata([kCGImagePropertyMakerAppleDictionary: ["17": "old", "4": 1]], pixelSize: photo.source.size))
+        let live = DecodedPhoto(source: photo.source, format: .heic, metadata: PhotoMetadata([kCGImagePropertyMakerAppleDictionary: ["17": "old", "4": 1]]))
         try await exporter.export(live, settings: EditSettings(), options: .library(type.type), to: out, livePhotoIdentifier: identifier)
         #expect(try maker(out)["17"] as? String == identifier && maker(out)["4"] as? Int == 1)
         #expect(try await decoder.decode(out).source.headroom > 2)

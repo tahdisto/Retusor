@@ -47,7 +47,7 @@ struct ImageDecoder {
         // Many files have the channel with nothing in it.
         let hasAlpha = try properties[kCGImagePropertyHasAlpha] as? Bool ?? false && SourceImage.extremes(color).least.w < 1
         let image = try SourceImage(color: color, gain: map?.gain, colorGain: map?.color, headroom: headroom, encoding: .display, hasAlpha: hasAlpha)
-        return DecodedPhoto(source: image, format: format, metadata: PhotoMetadata(properties, pixelSize: size))
+        return DecodedPhoto(source: image, format: format, metadata: PhotoMetadata(properties))
     }
 
     /// Upright. Made from the image source: straight from a URL, Core Image turns some HEICs without swapping their sides.

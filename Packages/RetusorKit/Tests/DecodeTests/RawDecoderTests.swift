@@ -33,7 +33,7 @@ import simd
         let turned = url.deletingLastPathComponent().appending(path: "portrait.dng")
         try FixtureFiles.bayerDNG(at: turned, levels: [0.1, 0.8], orientation: 6)
         let photo = try await decoder.decode(turned)
-        #expect(photo.source.size == PixelSize(width: 384, height: 512) && photo.metadata.pixelSize == photo.source.size)
+        #expect(photo.source.size == PixelSize(width: 384, height: 512))
         #expect(photo.source.pixel(190, 100).y < 0.2 && photo.source.pixel(190, 400).y > 0.7)
     }
 

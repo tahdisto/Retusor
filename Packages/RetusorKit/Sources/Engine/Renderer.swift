@@ -11,8 +11,15 @@ public actor Renderer {
     private let denoise = DenoiseStage()
     private let geometry = GeometryStage()
     private let stages: [any RenderStage] = [LookStage(), LightStage(), DevelopStage(), PrintStage(), FinishStage()]
-    /// Each photo's surroundings, made once.
-    private var locals: [(photo: UUID, texture: PooledTexture)] = []
+    private struct Local {
+        let photo, version: UUID
+        let texture: PooledTexture
+        /// Done when the GPU is. Nil until it's sent there.
+        var work: Task<Void, any Error>?
+    }
+
+    /// The surroundings in the open photo, with and without its strokes.
+    private var locals: [Local] = []
     private var aberrations: [(photo: UUID, value: ChromaticAberration)] = []
 
     public init(device: MTLDevice) throws { gpu = try GPU(device: device) }
@@ -59,16 +66,17 @@ public actor Renderer {
         for (index, item) in active.enumerated() { add(item.stage.stage, item.key, grids[index + 1]) }
 
         // The last result that still holds is where the work starts.
-        let photo = plan.source.id
+        let photo = plan.source.photo, version = plan.source.id
         var found: (index: Int, entry: StageCache.Entry)?
         for index in names.indices.reversed() where found == nil {
-            if let entry = caches[caching]?.entry(names[index], keys[index], photo: photo) { found = (index, entry) }
+            if let entry = caches[caching]?.entry(names[index], keys[index], version: version) { found = (index, entry) }
         }
         if let found, found.index == names.count - 1 { return (found.entry.image, found.entry.work, []) }
 
         guard let commands = gpu.queue.makeCommandBuffer(), let encoder = commands.makeComputeCommandEncoder() else { throw EngineError.allocation }
         var results: [(stage: Stage, key: StageKey, image: StageImage)] = []
-        let hadLocal = locals.contains { $0.photo == photo }
+        let hadLocal = locals.contains { $0.version == version }
+        var earlier = [found?.entry.work].compactMap(\.self)
         do {
             var image = found?.entry.image
             for index in ((found?.index ?? -1) + 1)..<names.count {
@@ -79,7 +87,9 @@ public actor Renderer {
                 case .geometry:
                     let part = image.map { SourcePart(texture: $0.color.texture, rect: cleaning!.rect) }
                         ?? SourcePart(texture: plan.source.color, rect: CGRect(origin: .zero, size: plan.source.size.cgSize))
-                    next = try geometry.encode(part, local: try local(plan.source, encoder: encoder).texture, aberration: aberration(plan), grid: grids[0],
+                    let local = try local(plan.source, encoder: encoder)
+                    if let work = local.work { earlier.append(work) }
+                    next = try geometry.encode(part, local: local.texture.texture, aberration: aberration(plan), grid: grids[0],
                                                plan: plan, gpu: gpu, encoder: encoder)
                 default:
                     let step = index - (names.count - active.count)
@@ -93,13 +103,14 @@ public actor Renderer {
         } catch {
             encoder.endEncoding()
             // Never sent to the GPU, so there's nothing in it.
-            if !hadLocal { locals.removeAll { $0.photo == photo } }
+            if !hadLocal { locals.removeAll { $0.version == version } }
             throw error
         }
         encoder.endEncoding()
-        let work = submit(commands, holding: results.map(\.image))
+        let work = submit(commands, holding: results.map(\.image), after: earlier)
+        if !hadLocal, let index = locals.firstIndex(where: { $0.version == version }) { locals[index].work = work }
         if caching != .none {
-            for result in results { caches[caching, default: StageCache()].store(.init(key: result.key, image: result.image, work: work), result.stage, photo: photo) }
+            for result in results { caches[caching, default: StageCache()].store(.init(key: result.key, image: result.image, work: work), result.stage, photo: photo, version: version) }
         }
         return (results[results.count - 1].image, work, results.map(\.stage))
     }
@@ -129,20 +140,22 @@ public actor Renderer {
         if let measured = aberrations.first(where: { $0.photo == plan.source.photo }) { return measured.value }
         let value = ChromaticAberration.measure(plan.source.untouched ?? plan.source)
         aberrations.append((plan.source.photo, value))
-        if aberrations.count > StageCache.photos { aberrations.removeFirst() }
+        if aberrations.count > 2 { aberrations.removeFirst() }
         return value
     }
 
-    private func local(_ source: SourceImage, encoder: MTLComputeCommandEncoder) throws -> PooledTexture {
-        if let made = locals.first(where: { $0.photo == source.id }) { return made.texture }
-        let texture = try LocalLuminance.encode(source, gpu: gpu, encoder: encoder)
-        locals.append((source.id, texture))
-        if locals.count > StageCache.photos { locals.removeFirst() }
-        return texture
+    private func local(_ source: SourceImage, encoder: MTLComputeCommandEncoder) throws -> Local {
+        if let made = locals.first(where: { $0.version == source.id }) { return made }
+        let local = Local(photo: source.photo, version: source.id, texture: try LocalLuminance.encode(source, gpu: gpu, encoder: encoder))
+        locals.removeAll { $0.photo != local.photo }
+        locals.append(local)
+        if locals.count > StageCache.versions { locals.removeFirst() }
+        return local
     }
 
-    /// Starts the GPU. The task ends with it, and keeps the textures it writes from being reused until then.
-    func submit(_ commands: MTLCommandBuffer, holding images: [StageImage]) -> Task<Void, any Error> {
+    /// Starts the GPU. The task ends with it, and keeps the textures it writes from being reused until then. It fails too if
+    /// `earlier` work did, whose results it reads.
+    func submit(_ commands: MTLCommandBuffer, holding images: [StageImage], after earlier: [Task<Void, any Error>] = []) -> Task<Void, any Error> {
         let (done, finish) = AsyncStream.makeStream(of: String?.self)
         commands.addCompletedHandler { commands in
             finish.yield(commands.error?.localizedDescription)
@@ -151,6 +164,7 @@ public actor Renderer {
         commands.commit()
         let textures = images.flatMap { [$0.color, $0.surroundings, $0.colorGain, $0.grain] }
         return Task {
+            for work in earlier { try await work.value }
             for await error in done { if let error { throw EngineError.failed(error) } }
             withExtendedLifetime(textures) {}
         }

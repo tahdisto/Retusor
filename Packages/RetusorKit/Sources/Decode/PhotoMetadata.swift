@@ -6,25 +6,8 @@ import ImageIO
 public struct PhotoMetadata: @unchecked Sendable {
     /// ImageIO's dictionaries: EXIF, TIFF, GPS and the maker's own.
     public let properties: [CFString: Any]
-    public let captureDate: Date?
-    /// Upright.
-    public let pixelSize: PixelSize
 
-    init(_ properties: [CFString: Any], pixelSize: PixelSize) {
-        self.properties = properties
-        self.pixelSize = pixelSize
-        let exif = properties[kCGImagePropertyExifDictionary] as? [CFString: Any]
-        captureDate = (exif?[kCGImagePropertyExifDateTimeOriginal] as? String).flatMap { text in
-            let formatter = DateFormatter()
-            formatter.locale = Locale(identifier: "en_US_POSIX")
-            if let offset = exif?[kCGImagePropertyExifOffsetTimeOriginal] as? String {
-                formatter.dateFormat = "yyyy:MM:dd HH:mm:ssxxx"
-                if let date = formatter.date(from: text + offset) { return date }
-            }
-            formatter.dateFormat = "yyyy:MM:dd HH:mm:ss"
-            return formatter.date(from: text)
-        }
-    }
+    init(_ properties: [CFString: Any]) { self.properties = properties }
 
     /// The size of a photo once it's upright, from ImageIO's properties.
     static func uprightSize(_ properties: [CFString: Any]) -> PixelSize? {

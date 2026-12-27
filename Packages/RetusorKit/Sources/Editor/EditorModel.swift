@@ -813,7 +813,7 @@ import Retouch
             self.histogram = histogram
             histogramVersion = version
         } catch {
-            if source.photo == photo?.source.id { notice = "The photo couldn't be drawn. \(error.localizedDescription)" }
+            if source.photo == photo?.source.id { notice = "The photo couldn't be drawn. \(Self.words(error))" }
         }
     }
 
@@ -869,7 +869,7 @@ import Retouch
                 guard id == self.id else { return }
                 isDirty = true
                 saveFailed = true
-                notice = "The edits of \(url?.lastPathComponent ?? "this photo") couldn't be saved. \(error.localizedDescription)"
+                notice = "The edits of \(url?.lastPathComponent ?? "this photo") couldn't be saved. \(Self.words(error))"
             }
         }
         saving = task
@@ -912,6 +912,9 @@ import Retouch
 
     // MARK: Words
 
+    /// The system's reasons end in a period or don't.
+    private static func sentence(_ text: String) -> String { text.hasSuffix(".") ? text : text + "." }
+
     public static func words(_ error: any Error) -> String {
         switch error {
         case DecodeError.unreadable: "This photo can't be opened. The file may be damaged."
@@ -932,7 +935,13 @@ import Retouch
         case ExportError.busy: "Another photo is still being exported. Try again when it's done."
         case ExportError.exists: "There's already a file by that name."
         case ExportError.cannotWrite(let reason): "The file couldn't be written. \(reason)"
+        case DecodeError.failed(let reason): "This photo couldn't be read. \(sentence(reason))"
+        case EditStoreError.newerFormat: "They were made with a newer version of Retușor."
+        case EditStoreError.unreadable: "The file with its edits can't be read at the moment."
         case EngineError.allocation: "There isn't enough memory for this. Close other apps and try again."
+        case EngineError.failed(let reason): "The graphics processor says: \(sentence(reason))"
+        case EngineError.tooLarge(let width, let height): "\(width.formatted()) × \(height.formatted()) pixels are more than the graphics processor can hold."
+        case is EngineError: "The graphics processor couldn't do it."
         default: error.localizedDescription
         }
     }

@@ -13,7 +13,6 @@ public actor PhotoExporter {
     private static let tile = 2048
     /// How many times brighter than white the HDR version may get, as on iPhones.
     private static let peak = 8.0
-    private static let linear = CGColorSpace(name: CGColorSpace.extendedLinearITUR_2020)!
 
     /// Lays strokes over the photo, for the screen as well.
     public nonisolated let retoucher: Retoucher
@@ -27,7 +26,7 @@ public actor PhotoExporter {
         self.renderer = renderer
         self.device = device
         queue = device.makeCommandQueue()
-        context = CIContext(mtlDevice: device, options: [.workingFormat: CIFormat.RGBAh, .workingColorSpace: Self.linear, .cacheIntermediates: false])
+        context = CIContext(mtlDevice: device, options: [.workingFormat: CIFormat.RGBAh, .workingColorSpace: CIImage.engineSpace, .cacheIntermediates: false])
     }
 
     /// `livePhotoIdentifier` ties the still of a Live Photo to its video.
@@ -68,10 +67,8 @@ public actor PhotoExporter {
     /// screen, rather than made small afterwards.
     private func render(_ source: SourceImage, _ settings: EditSettings, size: PixelSize, peak: Double, seed: UInt32, progress: (Double) -> Void) async throws -> MTLTexture {
         let scale = min(1, Double(size.longSide) / Double(renderer.outputSize(settings, source: source).longSide))
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: size.width, height: size.height, mipmapped: false)
-        descriptor.usage = [.shaderRead]
-        descriptor.storageMode = .private
-        guard let queue, let picture = device.makeTexture(descriptor: descriptor) else { throw EngineError.allocation }
+        guard let queue else { throw EngineError.allocation }
+        let picture = try FrameCopy.texture(device, size)
         let columns = (size.width + Self.tile - 1) / Self.tile, rows = (size.height + Self.tile - 1) / Self.tile
         for index in 0..<columns * rows {
             try Task.checkCancellation()
@@ -83,14 +80,7 @@ public actor PhotoExporter {
             request.peak = peak
             request.seed = seed
             let frame = try await renderer.render(request, source: source)
-            guard let commands = queue.makeCommandBuffer(), let encoder = commands.makeBlitCommandEncoder() else { throw EngineError.allocation }
-            encoder.copy(from: frame.texture, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(), sourceSize: MTLSize(width: width, height: height, depth: 1),
-                         to: picture, destinationSlice: 0, destinationLevel: 0, destinationOrigin: MTLOrigin(x: x, y: y, z: 0))
-            encoder.endEncoding()
-            commands.commit()
-            await commands.completed()
-            withExtendedLifetime(frame) {}
-            if let error = commands.error { throw EngineError.failed(error.localizedDescription) }
+            try await FrameCopy.copy(frame, PixelSize(width: width, height: height), to: picture, x: x, y: y, on: queue)
             progress(Double(index + 1) / Double(columns * rows))
         }
         return picture
@@ -98,8 +88,7 @@ public actor PhotoExporter {
 
     /// On white where the format has no transparency.
     private func finished(_ picture: MTLTexture, _ options: ExportOptions) throws -> CIImage {
-        // Metal counts rows from the top, Core Image from the bottom.
-        guard let image = CIImage(mtlTexture: picture, options: [.colorSpace: Self.linear])?.oriented(.downMirrored).premultiplyingAlpha() else { throw EngineError.allocation }
+        guard let image = CIImage.drawn(picture) else { throw EngineError.allocation }
         return options.format.keepsTransparency ? image : image.composited(over: CIImage(color: .white).cropped(to: image.extent))
     }
 
@@ -132,7 +121,8 @@ public actor PhotoExporter {
         exif[kCGImagePropertyExifPixelXDimension] = size.width
         exif[kCGImagePropertyExifPixelYDimension] = size.height
         exif[kCGImagePropertyExifColorSpace] = nil
-        exif[kCGImagePropertyExifCompressedBitsPerPixel] = nil
+        for key in [kCGImagePropertyExifCompressedBitsPerPixel, kCGImagePropertyExifSubjectArea, kCGImagePropertyExifSubjectLocation,
+                    kCGImagePropertyExifFocalPlaneXResolution, kCGImagePropertyExifFocalPlaneYResolution, kCGImagePropertyExifFocalPlaneResolutionUnit] { exif[key] = nil }
         result[kCGImagePropertyExifDictionary] = exif
         var tiff = result[kCGImagePropertyTIFFDictionary] as? [CFString: Any] ?? [:]
         tiff[kCGImagePropertyTIFFOrientation] = 1
@@ -173,6 +163,9 @@ public actor PhotoExporter {
                 try files.moveItem(at: draft, to: url)
             }
         } catch let error as CancellationError {
+            throw error
+        } catch let error as EngineError {
+            // Not the file's fault.
             throw error
         } catch CocoaError.fileWriteFileExists {
             throw ExportError.exists

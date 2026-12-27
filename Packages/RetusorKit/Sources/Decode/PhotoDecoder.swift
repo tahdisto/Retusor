@@ -51,7 +51,7 @@ public actor PhotoDecoder {
     /// Photos decoded so far, for tests.
     public private(set) var decodes = 0
 
-    public init(device: MTLDevice) { canvas = DecodeCanvas(device: device) }
+    public init(device: MTLDevice) { canvas = DecodeCanvas(device: device, makesGainMaps: true) }
 
     /// The preview saved in the file, or a small copy when there's none. Upright. Doesn't wait for a photo being decoded.
     public nonisolated func preview(_ url: URL, maxPixel: Int) async throws -> CGImage {
@@ -83,8 +83,7 @@ public actor PhotoDecoder {
 
     /// Read from the file's header.
     public nonisolated func stamp(_ url: URL) async -> PhotoStamp? {
-        guard let (source, _) = try? Self.open(url), let properties = CGImageSourceCopyPropertiesAtIndex(source, CGImageSourceGetPrimaryImageIndex(source), nil) as? [CFString: Any],
-              let width = properties[kCGImagePropertyPixelWidth] as? Int, let height = properties[kCGImagePropertyPixelHeight] as? Int else { return nil }
+        guard let properties = Self.header(url), let width = properties[kCGImagePropertyPixelWidth] as? Int, let height = properties[kCGImagePropertyPixelHeight] as? Int else { return nil }
         return PhotoStamp(width: width, height: height, date: (properties[kCGImagePropertyExifDictionary] as? [CFString: Any])?[kCGImagePropertyExifDateTimeOriginal] as? String)
     }
 
@@ -96,9 +95,7 @@ public actor PhotoDecoder {
 
     /// Upright, read from the file's header.
     public nonisolated func size(of url: URL) async -> PixelSize? {
-        guard let (source, _) = try? Self.open(url), let properties = CGImageSourceCopyPropertiesAtIndex(source, CGImageSourceGetPrimaryImageIndex(source), nil) as? [CFString: Any],
-              let width = properties[kCGImagePropertyPixelWidth] as? Int, let height = properties[kCGImagePropertyPixelHeight] as? Int else { return nil }
-        return (properties[kCGImagePropertyOrientation] as? Int ?? 1) > 4 ? PixelSize(width: height, height: width) : PixelSize(width: width, height: height)
+        Self.header(url).flatMap(PhotoMetadata.uprightSize)
     }
 
     /// Gets Apple's files for the newest RAW decoder this photo can use. The app's only use of the network, and only
@@ -113,6 +110,11 @@ public actor PhotoDecoder {
         }
     }
 
+    private static func header(_ url: URL) -> [CFString: Any]? {
+        guard let (source, _) = try? open(url) else { return nil }
+        return CGImageSourceCopyPropertiesAtIndex(source, CGImageSourceGetPrimaryImageIndex(source), nil) as? [CFString: Any]
+    }
+
     private static func open(_ url: URL) throws -> (CGImageSource, UTType) {
         guard FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) else { throw DecodeError.missing }
         guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
@@ -125,29 +127,30 @@ public actor PhotoDecoder {
 public final class FrameDecoder: @unchecked Sendable {
     private let canvas: DecodeCanvas
 
-    public init(device: MTLDevice) { canvas = DecodeCanvas(device: device) }
+    public init(device: MTLDevice) { canvas = DecodeCanvas(device: device, makesGainMaps: false) }
 
     /// `asShot` is the photo's, whose white balance may be given in kelvins.
     public func source(_ image: CIImage, asShot: WhitePoint?) throws -> SourceImage {
         let plain = image.contentHeadroom > 1 ? image.applyingFilter("CIToneMapHeadroom", parameters: ["inputTargetHeadroom": 1.0]) : image
         let size = PixelSize(width: Int(image.extent.width.rounded()), height: Int(image.extent.height.rounded()))
         guard size.width > 0, size.height > 0 else { throw DecodeError.unreadable }
-        return try SourceImage(color: canvas.draw(plain, size: size), encoding: .display, asShot: asShot)
+        return try SourceImage(color: canvas.draw(plain, size: size), encoding: .display, asShot: asShot, queue: canvas.queue)
     }
 }
 
 /// Core Image set up to draw into the engine's textures: linear Rec.2020, half floats, nothing clipped.
 final class DecodeCanvas {
-    static let space = CGColorSpace(name: CGColorSpace.extendedLinearITUR_2020)!
-
     let device: MTLDevice
+    /// For what's done with each picture once it's drawn. A video has thirty of them a second.
+    let queue: MTLCommandQueue?
     let gainMaps: GainMapMaker?
     private let context: CIContext
 
-    init(device: MTLDevice) {
+    init(device: MTLDevice, makesGainMaps: Bool) {
         self.device = device
-        context = CIContext(mtlDevice: device, options: [.workingFormat: CIFormat.RGBAh, .workingColorSpace: Self.space, .cacheIntermediates: false])
-        gainMaps = try? GainMapMaker(device: device)
+        queue = device.makeCommandQueue()
+        context = CIContext(mtlDevice: device, options: [.workingFormat: CIFormat.RGBAh, .workingColorSpace: CIImage.engineSpace, .cacheIntermediates: false])
+        gainMaps = makesGainMaps ? try? GainMapMaker(device: device) : nil
     }
 
     /// Runs each on a thread of its own and waits for all.
@@ -165,7 +168,7 @@ final class DecodeCanvas {
     func draw(_ image: CIImage, size: PixelSize) throws -> MTLTexture {
         let texture = try SourceImage.makeTexture(device, size, .rgba16Float)
         let target = CIRenderDestination(mtlTexture: texture, commandBuffer: nil)
-        target.colorSpace = Self.space
+        target.colorSpace = CIImage.engineSpace
         target.isFlipped = true
         target.isClamped = false
         target.isDithered = false
@@ -176,7 +179,7 @@ final class DecodeCanvas {
         do {
             _ = try context.startTask(toRender: placed, from: CGRect(origin: .zero, size: size.cgSize), to: target, at: .zero).waitUntilCompleted()
         } catch {
-            throw DecodeError.unreadable
+            throw DecodeError.failed(error.localizedDescription)
         }
         return texture
     }

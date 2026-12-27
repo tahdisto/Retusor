@@ -22,7 +22,7 @@ enum ToneCurves {
         return max(1, exp2(moved(stops, by: light)))
     }
 
-    /// `toneMoved` in Tone.metal, for a tone with nothing brighter or darker around it.
+    /// `toneMoved` in Look.metal, for a tone with nothing brighter or darker around it.
     static func moved(_ stops: Double, by light: LightSettings) -> Double {
         func smoothstep(_ low: Double, _ high: Double, _ x: Double) -> Double {
             let t = min(1, max(0, (x - low) / (high - low)))
@@ -39,15 +39,8 @@ enum ToneCurves {
         return p
     }
 
-    /// The light in front of the camera that leaves a tone in a finished photo, middle gray staying where it is. Brighter
-    /// than white it goes on in step. What a phone does to each area can't be undone.
-    static func sceneLight(_ tone: Double) -> Double {
-        guard tone > 0 else { return 0 }
-        let place = min(1, tone).squareRoot() * Double(sceneTable.count - 1), low = min(sceneTable.count - 2, Int(place)), part = place - Double(low)
-        return (Double(sceneTable[low]) * (1 - part) + Double(sceneTable[low + 1]) * part) * max(1, tone)
-    }
-
-    /// 256 values for tones 0…1 whose square roots are evenly spaced.
+    /// The light in front of the camera that leaves a tone in a finished photo, middle gray staying where it is. What a phone does
+    /// to each area can't be undone. 256 values for tones 0…1 whose square roots are evenly spaced; the shader goes on in step above.
     static let sceneTable: [Float] = {
         let scale = 0.18 / light(0.18, under: apple)
         return (0..<256).map { Float(light(pow(Double($0) / 255, 2), under: apple) * scale) }

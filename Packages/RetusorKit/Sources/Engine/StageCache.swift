@@ -43,7 +43,7 @@ struct StageKey: Hashable {
     }
 }
 
-/// The last result of each stage, for the last two photos.
+/// The last result of each stage, for the open photo with and without its strokes.
 struct StageCache {
     struct Entry {
         let key: StageKey
@@ -52,23 +52,28 @@ struct StageCache {
         let work: Task<Void, any Error>
     }
 
-    static let photos = 2
-    private var recent: [(photo: UUID, entries: [Stage: Entry])] = []
+    static let versions = 2
+    private var photo: UUID?
+    private var recent: [(version: UUID, entries: [Stage: Entry])] = []
 
-    func entry(_ stage: Stage, _ key: StageKey, photo: UUID) -> Entry? {
-        guard let entry = recent.first(where: { $0.photo == photo })?.entries[stage], entry.key == key else { return nil }
+    func entry(_ stage: Stage, _ key: StageKey, version: UUID) -> Entry? {
+        guard let entry = recent.first(where: { $0.version == version })?.entries[stage], entry.key == key else { return nil }
         return entry
     }
 
-    mutating func store(_ entry: Entry, _ stage: Stage, photo: UUID) {
-        if let index = recent.firstIndex(where: { $0.photo == photo }) {
+    /// Another photo's results go: opened again, it's decoded again, and nothing would find them.
+    mutating func store(_ entry: Entry, _ stage: Stage, photo: UUID, version: UUID) {
+        if photo != self.photo {
+            recent.removeAll()
+            self.photo = photo
+        }
+        if let index = recent.firstIndex(where: { $0.version == version }) {
             recent.append(recent.remove(at: index))
         } else {
-            recent.append((photo, [:]))
-            if recent.count > Self.photos { recent.removeFirst() }
+            recent.append((version, [:]))
+            if recent.count > Self.versions { recent.removeFirst() }
         }
         recent[recent.count - 1].entries[stage] = entry
     }
 
-    mutating func removeAll() { recent.removeAll() }
 }

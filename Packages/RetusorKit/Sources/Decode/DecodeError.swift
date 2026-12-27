@@ -8,4 +8,6 @@ public enum DecodeError: Error, Equatable {
     /// More pixels across than the GPU can hold.
     case tooLarge(PixelSize)
     case missing
+    /// The file may be fine: there was no memory for it, or the graphics processor gave up.
+    case failed(String)
 }

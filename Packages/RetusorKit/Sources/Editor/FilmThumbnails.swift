@@ -1,5 +1,6 @@
 import CoreGraphics
 import CoreImage
+import Decode
 import Edits
 import Engine
 import Film
@@ -75,7 +76,7 @@ import Observation
     func settle() async { await work?.value }
 
     private func picture(_ frame: RenderedFrame) -> CGImage? {
-        guard let image = CIImage(mtlTexture: frame.texture, options: [.colorSpace: CGColorSpace(name: CGColorSpace.extendedLinearITUR_2020)!])?.oriented(.downMirrored) else { return nil }
+        guard let image = CIImage.drawn(frame.texture) else { return nil }
         return context.createCGImage(image, from: image.extent, format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.displayP3)!)
     }
 }

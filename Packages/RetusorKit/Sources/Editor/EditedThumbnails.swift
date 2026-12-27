@@ -70,7 +70,7 @@ public actor EditedThumbnails {
         request.caching = .none
         request.seed = document.seed
         guard let frame = try? await renderer.render(request, source: source),
-              let image = CIImage(mtlTexture: frame.texture, options: [.colorSpace: CGColorSpace(name: CGColorSpace.extendedLinearITUR_2020)!])?.oriented(.downMirrored).premultiplyingAlpha(),
+              let image = CIImage.drawn(frame.texture),
               // The texture may be larger than what was drawn.
               let picture = context.createCGImage(image, from: image.extent, format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.displayP3)!) else { return nil }
         return withExtendedLifetime(frame) { ThumbnailReader.picture(picture, isDraft: false) }

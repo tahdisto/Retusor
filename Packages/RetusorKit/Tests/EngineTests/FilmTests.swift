@@ -60,10 +60,10 @@ func film(_ id: String = "kodak-portra-400", _ change: (inout EditSettings) -> V
     }
 
     @Test func undoingTheCameraCurveKeepsGray() {
-        #expect(abs(ToneCurves.sceneLight(0.18) - 0.18) < 0.001 && ToneCurves.sceneLight(0) == 0)
-        #expect(abs(log2(ToneCurves.sceneLight(1) / 0.18) - 3.4) < 0.1)
-        let values = stride(from: 0.0, through: 8, by: 0.004).map(ToneCurves.sceneLight)
-        #expect(zip(values, values.dropFirst()).allSatisfy { $1 > $0 })
+        let table = ToneCurves.sceneTable, gray = Int((0.18.squareRoot() * 255).rounded())
+        #expect(table.count == 256 && table[0] == 0 && table[gray - 1] < 0.18 && table[gray + 1] > 0.18)
+        #expect(abs(log2(table[255] / 0.18) - 3.4) < 0.1)
+        #expect(zip(table, table.dropFirst()).allSatisfy { $1 > $0 })
     }
 
     /// A phone's photo and a RAW of the same gray card print alike.

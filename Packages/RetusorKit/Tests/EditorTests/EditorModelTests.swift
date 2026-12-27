@@ -283,6 +283,14 @@ import UniformTypeIdentifiers
         #expect(EditorModel.words(EngineError.allocation) == "There isn't enough memory for this. Close other apps and try again.")
     }
 
+    /// The system's own words for an error it doesn't know are its number.
+    @Test(arguments: [EngineError.noQueue, EngineError.missingFunction("light"), EngineError.tooLarge(width: 20_000, height: 10), EngineError.emptyRegion, EngineError.failed("Out of time."),
+                      EditStoreError.newerFormat(9), EditStoreError.unreadable] as [any Error]) func noErrorIsANumber(error: any Error) {
+        let words = EditorModel.words(error)
+        #expect(words != error.localizedDescription && !words.contains("Error") && words.hasSuffix("."), "\(words)")
+        if case EngineError.failed(let reason) = error { #expect(words.contains(reason)) }
+    }
+
     @Test func theFinishedSizeIsKnownWhileCropping() async throws {
         let url = try photo("a.png")
         await model.open(url, as: .file(url))

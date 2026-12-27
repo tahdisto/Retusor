@@ -31,7 +31,7 @@ import simd
         let url = folder.appending(path: "portrait.heic")
         try FixtureFiles.gainMapPhoto(at: url, type: .heic, orientation: .right)
         let photo = try await decoder.decode(url)
-        #expect(photo.source.size == PixelSize(width: 512, height: 1024) && photo.metadata.pixelSize == photo.source.size)
+        #expect(photo.source.size == PixelSize(width: 512, height: 1024))
         // Turned clockwise, what was on the right is at the bottom.
         #expect(photo.source.pixel(250, 800).x > 0.98 && photo.source.pixel(250, 200).x < 0.52)
         #expect(try #require(photo.source.gain(at: 0.5, 0.8)) > 1.9)
@@ -125,7 +125,7 @@ import simd
             kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFModel: "iPhone 17"],
         ])
         let metadata = try await decoder.decode(url).metadata
-        #expect(metadata.captureDate == ISO8601DateFormatter().date(from: "2026-07-14T15:30:05Z"))
+        #expect((metadata.properties[kCGImagePropertyExifDictionary] as? [CFString: Any])?[kCGImagePropertyExifDateTimeOriginal] as? String == "2026:07:14 18:30:05")
         #expect((metadata.properties[kCGImagePropertyTIFFDictionary] as? [CFString: Any])?[kCGImagePropertyTIFFModel] as? String == "iPhone 17")
     }
 

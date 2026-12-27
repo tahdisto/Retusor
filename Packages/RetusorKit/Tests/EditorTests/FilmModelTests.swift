@@ -282,6 +282,23 @@ import UniformTypeIdentifiers
         #expect(thumbnails["kodak-portra-400"] == nil)
     }
 
+    /// The lower half of the picture is half clear.
+    @Test func whatIsClearIsAsLightAsTheRest() async throws {
+        let url = folder.appending(path: "clear.png")
+        try FixtureFiles.png16(at: url, alpha: true)
+        await model.open(url, as: .file(url))
+        await model.settle()
+        let thumbnails = FilmThumbnails(delay: .milliseconds(1))
+        thumbnails.update(from: model)
+        await thumbnails.settle()
+        let picture = try #require(thumbnails["kodak-portra-400"]), width = picture.width, height = picture.height
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        CGContext(data: &pixels, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.displayP3)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            .draw(picture, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let solid = pixels[(width / 2) * 4 + 1], clear = pixels[((height - 1) * width + width / 2) * 4 + 1]
+        #expect(abs(Int(pixels[((height - 1) * width + width / 2) * 4 + 3]) - 128) < 4 && abs(Int(solid) - 2 * Int(clear)) < 12, "\(solid) \(clear)")
+    }
+
     @Test func thumbnailsFollowTheSliders() async throws {
         _ = try await open()
         await model.settle()

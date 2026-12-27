@@ -65,7 +65,7 @@ struct RawDecoder {
         let image = try SourceImage(color: color, gain: gain, headroom: headroom, encoding: isProRAW && options.localToneMap ? .sceneApple : .sceneNeutral,
                                     asShot: white, toneCurve: curve, filmLift: lift)
         var photo = DecodedPhoto(source: image, format: isProRAW ? .proRAW : .raw,
-                                 metadata: PhotoMetadata(filter.properties as? [CFString: Any] ?? [:], pixelSize: size))
+                                 metadata: PhotoMetadata(filter.properties as? [CFString: Any] ?? [:]))
         photo.decoderVersion = filter.decoderVersion.rawValue
         photo.newerDecoder = versions.last.flatMap { $0 == usual || $0 == filter.decoderVersion ? nil : $0.rawValue }
         photo.hasLensProfile = filter.isLensCorrectionSupported

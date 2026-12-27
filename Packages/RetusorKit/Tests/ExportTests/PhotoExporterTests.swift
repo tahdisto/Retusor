@@ -141,7 +141,8 @@ import simd
         let photo = try await photo(PixelSize(width: 60, height: 40), [
             kCGImagePropertyOrientation: 6,
             kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFModel: "iPhone 17", kCGImagePropertyTIFFMake: "Apple", kCGImagePropertyTIFFOrientation: 6],
-            kCGImagePropertyExifDictionary: [kCGImagePropertyExifLensModel: "back camera", kCGImagePropertyExifDateTimeOriginal: "2026:07:14 18:30:05", kCGImagePropertyExifISOSpeedRatings: [100]],
+            kCGImagePropertyExifDictionary: [kCGImagePropertyExifLensModel: "back camera", kCGImagePropertyExifDateTimeOriginal: "2026:07:14 18:30:05", kCGImagePropertyExifISOSpeedRatings: [100],
+                                            kCGImagePropertyExifSubjectArea: [30, 20, 10, 10], kCGImagePropertyExifFocalPlaneXResolution: 4000, kCGImagePropertyExifFocalPlaneYResolution: 4000, kCGImagePropertyExifFocalPlaneResolutionUnit: 3],
             kCGImagePropertyGPSDictionary: [kCGImagePropertyGPSLatitude: 64.15, kCGImagePropertyGPSLatitudeRef: "N", kCGImagePropertyGPSLongitude: 21.94, kCGImagePropertyGPSLongitudeRef: "W"],
             kCGImagePropertyIPTCDictionary: [kCGImagePropertyIPTCCity: "Reykjavik", kCGImagePropertyIPTCKeywords: ["summer"]],
         ], type: .jpeg)
@@ -158,6 +159,10 @@ import simd
         #expect(group(all, kCGImagePropertyExifDictionary)[kCGImagePropertyExifLensModel] as? String == "back camera")
         #expect(group(all, kCGImagePropertyExifDictionary)[kCGImagePropertyExifDateTimeOriginal] as? String == "2026:07:14 18:30:05")
         #expect(abs((group(all, kCGImagePropertyGPSDictionary)[kCGImagePropertyGPSLatitude] as? Double ?? 0) - 64.15) < 0.001)
+        // Places and measures in the pixels of the original, which it no longer has.
+        for key in [kCGImagePropertyExifSubjectArea, kCGImagePropertyExifSubjectLocation, kCGImagePropertyExifFocalPlaneXResolution, kCGImagePropertyExifFocalPlaneYResolution] {
+            #expect(group(all, kCGImagePropertyExifDictionary)[key] == nil, "\(key)")
+        }
 
         let noPlace = try await export(ExportOptions(format: format, keepsLocation: false))
         #expect(group(noPlace, kCGImagePropertyGPSDictionary).isEmpty && group(noPlace, kCGImagePropertyIPTCDictionary)[kCGImagePropertyIPTCCity] == nil)
@@ -286,7 +291,7 @@ import simd
             kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFModel: "iPhone 17"], kCGImagePropertyExifDictionary: [kCGImagePropertyExifISOSpeedRatings: [64]],
             kCGImagePropertyGPSDictionary: [kCGImagePropertyGPSLatitude: 64.1, kCGImagePropertyGPSLatitudeRef: "N", kCGImagePropertyGPSLongitude: 21.9, kCGImagePropertyGPSLongitudeRef: "W"],
         ]
-        let photo = DecodedPhoto(source: original.source, format: .heic, metadata: PhotoMetadata(properties, pixelSize: original.source.size))
+        let photo = DecodedPhoto(source: original.source, format: .heic, metadata: PhotoMetadata(properties))
         for (keeps, location) in [(true, true), (true, false), (false, false)] {
             let url = folder.appending(path: "\(keeps)\(location).heic")
             try await exporter.export(photo, settings: EditSettings(), options: ExportOptions(format: .heic, longSide: 512, keepsMetadata: keeps, keepsLocation: location), to: url)
@@ -370,7 +375,7 @@ import simd
     /// The ordinary picture has rolled such light off to a paler color, so one number a pixel can't bring it back.
     @Test(arguments: [ExportOptions.Format.heic, .jpeg]) func coloredLightKeepsItsColorInHDR(format: ExportOptions.Format) async throws {
         let sunset = TestImages.source(PixelSize(width: 256, height: 128), headroom: 4, gain: { x, _ in x > 128 ? 1.5 : 0 }) { x, _ in x > 128 ? SIMD4(0.9, 0.5, 0.15, 1) : SIMD4(0.2, 0.25, 0.3, 1) }
-        let photo = DecodedPhoto(source: sunset, format: .heic, metadata: PhotoMetadata([:], pixelSize: sunset.size)), url = folder.appending(path: "sunset.\(format.fileExtension)")
+        let photo = DecodedPhoto(source: sunset, format: .heic, metadata: PhotoMetadata([:])), url = folder.appending(path: "sunset.\(format.fileExtension)")
         var settings = EditSettings()
         settings.light.exposure = 1.3
         try await exporter.export(photo, settings: settings, options: ExportOptions(format: format, quality: 1), to: url)
@@ -381,7 +386,7 @@ import simd
     /// A lamp on a dark wall got a dark line around it.
     @Test func aSmallerFileLooksLikeThePreview() async throws {
         let lamp = TestImages.source(PixelSize(width: 1200, height: 800)) { x, y in TestImages.gray((400..<800).contains(x) && (300..<500).contains(y) ? 1 : 0.1) }
-        let photo = DecodedPhoto(source: lamp, format: .png, metadata: PhotoMetadata([:], pixelSize: lamp.size)), url = folder.appending(path: "small.tiff")
+        let photo = DecodedPhoto(source: lamp, format: .png, metadata: PhotoMetadata([:])), url = folder.appending(path: "small.tiff")
         try await exporter.export(photo, settings: EditSettings(), options: ExportOptions(format: .tiff, longSide: 1000), to: url)
         let file = try await decoder.decode(url).source, preview = try await seen(lamp, EditSettings(), scale: 1000.0 / 1200, peak: 1)
         #expect(file.size == PixelSize(width: 1000, height: 667) && preview.size == file.size)
@@ -391,7 +396,7 @@ import simd
 
     @Test func hdrFilesKeepThePrintResolutionToo() async throws {
         let original = try await hdrPhoto()
-        let photo = DecodedPhoto(source: original.source, format: .heic, metadata: PhotoMetadata([kCGImagePropertyDPIWidth: 300, kCGImagePropertyDPIHeight: 300], pixelSize: original.source.size))
+        let photo = DecodedPhoto(source: original.source, format: .heic, metadata: PhotoMetadata([kCGImagePropertyDPIWidth: 300, kCGImagePropertyDPIHeight: 300]))
         for format in [ExportOptions.Format.heic, .jpeg] {
             let url = folder.appending(path: "print.\(format.fileExtension)")
             try await exporter.export(photo, settings: EditSettings(), options: ExportOptions(format: format), to: url)

@@ -63,7 +63,7 @@ public final class SourceImage: @unchecked Sendable {
     public func isHDR(_ choice: Bool?) -> Bool { choice ?? opensInHDR }
 
     public init(color: MTLTexture, gain: MTLTexture? = nil, colorGain: MTLTexture? = nil, headroom: Float = 1, encoding: Encoding, asShot: WhitePoint? = nil,
-                toneCurve: [Float]? = nil, hasAlpha: Bool = false, filmLift: Float? = nil) throws {
+                toneCurve: [Float]? = nil, hasAlpha: Bool = false, filmLift: Float? = nil, queue: MTLCommandQueue? = nil) throws {
         precondition(toneCurve?.count ?? ToneCurves.apple.count == ToneCurves.apple.count)
         untouched = nil
         self.color = color
@@ -75,7 +75,7 @@ public final class SourceImage: @unchecked Sendable {
         self.toneCurve = toneCurve
         self.hasAlpha = hasAlpha
         self.filmLift = filmLift ?? (encoding == .sceneApple ? Self.lift(for: toneCurve ?? ToneCurves.apple) : 1)
-        guard let queue = color.device.makeCommandQueue(), let commands = queue.makeCommandBuffer(),
+        guard let queue = queue ?? color.device.makeCommandQueue(), let commands = queue.makeCommandBuffer(),
               let blit = commands.makeBlitCommandEncoder() else { throw EngineError.allocation }
         for texture in [color, gain, colorGain].compactMap(\.self) where texture.mipmapLevelCount > 1 { blit.generateMipmaps(for: texture) }
         blit.endEncoding()

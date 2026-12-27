@@ -35,9 +35,15 @@ final class FilmTables {
     private var sizes = Recent<SizesKey, CrystalSizes>()
     private var tones = Recent<ToneKey, GrainTone>()
     private var prints = Recent<PrintKey, PrintSetup>()
+    private struct KernelKey: Hashable { var settings: HalationSettings, micrometersPerPixel: Double }
+    private var kernels = Recent<KernelKey, [SIMD3<Float>]>()
 
     func exposure(_ emulsion: Emulsion, _ film: FilmProfile) -> ExposureTable {
         exposures.value(ExposureKey(film: film.id, exposure: emulsion.settings.exposure)) { ExposureTable(film, exposure: emulsion.settings.exposure) }
+    }
+
+    func kernel(_ model: HalationModel, _ settings: HalationSettings, micrometersPerPixel: Double) -> [SIMD3<Float>] {
+        kernels.value(KernelKey(settings: settings, micrometersPerPixel: micrometersPerPixel)) { model.kernel(micrometersPerPixel: micrometersPerPixel) }
     }
 
     func curves(_ emulsion: Emulsion, _ film: FilmProfile) -> FilmCurves {

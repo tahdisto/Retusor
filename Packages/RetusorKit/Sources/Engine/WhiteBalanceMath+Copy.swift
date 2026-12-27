@@ -4,7 +4,7 @@ extension WhiteBalanceMath {
     /// A white balance given in kelvins as a shift from the light its photo was taken in, for photos that don't know theirs.
     public static func shift(_ balance: WhiteBalance, asShot: WhitePoint) -> WhiteBalance {
         guard case .kelvin(let temperature, let tint) = balance else { return balance }
-        func clamp(_ value: Double) -> Double { min(100, max(-100, value)) }
+        func clamp(_ value: Double) -> Double { min(SettingRange.tone.upperBound, max(SettingRange.tone.lowerBound, value)) }
         return .relative(temperature: clamp((1e6 / asShot.temperature - 1e6 / temperature) / relativeReach.mireds * 100), tint: clamp((tint - asShot.tint) / relativeReach.tint * 100))
     }
 

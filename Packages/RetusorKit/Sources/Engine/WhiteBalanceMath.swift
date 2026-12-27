@@ -91,14 +91,7 @@ public enum WhiteBalanceMath {
     private static func original(_ source: SourceImage) -> WhitePoint { source.asShot ?? assumed }
 
     private static func chosen(_ balance: WhiteBalance, _ source: SourceImage) -> WhitePoint? {
-        switch balance {
-        case .original: return nil
-        case .kelvin(let temperature, let tint): return WhitePoint(temperature: temperature, tint: tint)
-        case .relative(let temperature, let tint):
-            let from = original(source)
-            let mireds = max(10, 1e6 / from.temperature - temperature / 100 * relativeReach.mireds)
-            return WhitePoint(temperature: 1e6 / mireds, tint: from.tint + tint / 100 * relativeReach.tint)
-        }
+        balance == .original ? nil : white(balance, asShot: original(source))
     }
 
     /// Turns what's neutral under the chosen light gray. Nil when there's nothing to change.
@@ -121,12 +114,9 @@ public enum WhiteBalanceMath {
         let xyz = cat16.inverse * light
         guard light.min() > 0, xyz.min() > 0 else { return .original }
         let white = whitePoint(SIMD2(xyz.x, xyz.y) / (xyz.x + xyz.y + xyz.z))
+        guard source.asShot != nil else { return shift(.kelvin(temperature: white.temperature, tint: white.tint), asShot: from) }
         func clamp(_ value: Double, _ range: ClosedRange<Double>) -> Double { min(range.upperBound, max(range.lowerBound, value)) }
-        if source.asShot != nil {
-            return .kelvin(temperature: clamp(white.temperature, WhiteBalance.kelvinRange), tint: clamp(white.tint, WhiteBalance.kelvinTintRange))
-        }
-        return .relative(temperature: clamp((1e6 / from.temperature - 1e6 / white.temperature) / relativeReach.mireds * 100, SettingRange.tone),
-                         tint: clamp((white.tint - from.tint) / relativeReach.tint * 100, SettingRange.tone))
+        return .kelvin(temperature: clamp(white.temperature, WhiteBalance.kelvinRange), tint: clamp(white.tint, WhiteBalance.kelvinTintRange))
     }
 
     /// The balance that makes the nearly gray things in the photo gray. `.original` when there are none to go by.

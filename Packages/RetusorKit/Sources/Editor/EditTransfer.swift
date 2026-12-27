@@ -295,7 +295,7 @@ import Observation
                         }
                         note(item, again, done.settings)
                     case .failure(let left as Left): outcome.left[item.id] = left.reason
-                    case .failure(let error): outcome.left[item.id] = .failed(error.localizedDescription)
+                    case .failure(let error): outcome.left[item.id] = .failed(EditorModel.words(error))
                     }
                 }
             }
