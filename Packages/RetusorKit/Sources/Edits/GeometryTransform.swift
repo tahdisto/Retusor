@@ -167,12 +167,15 @@ public struct GeometryTransform: Equatable, Sendable {
     // MARK: Crop
 
     /// Whether `rect`, in frame pixels, is in the frame and every part of it shows the photo.
-    public func contains(_ rect: CGRect) -> Bool {
+    public func contains(_ rect: CGRect) -> Bool { contains(rect, steps: 48) }
+
+    /// `steps` along each side.
+    private func contains(_ rect: CGRect, steps: Int) -> Bool {
         let tolerance = 0.01
         guard CGRect(origin: .zero, size: frame.cgSize).insetBy(dx: -tolerance, dy: -tolerance).contains(rect) else { return false }
         let limit = CGRect(x: -tolerance, y: -tolerance, width: Double(source.width) + 2 * tolerance, height: Double(source.height) + 2 * tolerance)
         // Edges can bend over the photo's, so the points between the corners count too.
-        let steps = distortionK == 0 ? 1 : 8
+        let steps = distortionK == 0 ? 1 : steps
         for step in 0..<steps {
             let t = Double(step) / Double(steps)
             let points = [CGPoint(x: rect.minX + t * rect.width, y: rect.minY), CGPoint(x: rect.maxX, y: rect.minY + t * rect.height),
@@ -189,17 +192,47 @@ public struct GeometryTransform: Equatable, Sendable {
         let width = Double(frame.width), height = Double(frame.height)
         let shape = aspect ?? width / height
         let full = shape > width / height ? CGSize(width: width, height: width / shape) : CGSize(width: height * shape, height: height)
-        let center = bestCenter(full)
+        let center = mindingTheLens(full, from: bestCenter(full))
         return Self.rect(full, scale: largestScale(full, at: center), at: center)
     }
+
+    /// Lines bent by the lens move the best place for a crop a little from where it would be without that.
+    private func mindingTheLens(_ shape: CGSize, from start: CGPoint) -> CGPoint {
+        // Bent, the hill is flat on top: with less of a preference for the middle the crop would jump about it.
+        let width = Double(frame.width), height = Double(frame.height), reach = 0.12, aside = 2.0
+        guard distortionK != 0, fromFrame != matrix_identity_double3x3 else { return start }
+        func worth(_ x: Double, _ y: Double) -> Double { largestScale(shape, at: CGPoint(x: x * width, y: y * height), steps: 8) - aside * ((x - 0.5) * (x - 0.5) + (y - 0.5) * (y - 0.5)) }
+        // One hill here too. Each step keeps one of the two places looked at, by the golden section.
+        func top(_ middle: Double, _ worth: (Double) -> Double) -> (place: Double, worth: Double) {
+            let part = 0.6180339887498949
+            var low = middle - reach, high = middle + reach, a = high - part * (high - low), b = low + part * (high - low), atA = worth(a), atB = worth(b)
+            for _ in 0..<12 {
+                if atA > atB {
+                    (high, b, atB) = (b, a, atA)
+                    a = high - part * (high - low)
+                    atA = worth(a)
+                } else {
+                    (low, a, atA) = (a, b, atB)
+                    b = low + part * (high - low)
+                    atB = worth(b)
+                }
+            }
+            return atA > atB ? (a, atA) : (b, atB)
+        }
+        func bestX(_ y: Double) -> (place: Double, worth: Double) { top(start.x / width) { worth($0, y) } }
+        let y = top(start.y / height) { bestX($0).worth }.place
+        return CGPoint(x: bestX(y).place * width, y: y * height)
+    }
+
+    /// How much less a crop is worth for lying away from the middle.
+    private static let aside = 0.3
 
     /// Where a crop of a shape can be the largest. Many places are nearly as good once the photo is turned, so nearer to
     /// the middle counts for a little: otherwise the crop would jump among them while a slider is dragged.
     private func bestCenter(_ shape: CGSize) -> CGPoint {
         let width = Double(frame.width), height = Double(frame.height), middle = CGPoint(x: width / 2, y: height / 2)
         if fromFrame == matrix_identity_double3x3 { return middle }
-        // The photo and the frame are both cut out by straight lines, `normal · point ≤ limit`. The lens's distortion hardly
-        // moves the best center.
+        // The photo and the frame are both cut out by straight lines, `normal · point ≤ limit`.
         let corners = [(0, 0), (source.width, 0), (source.width, source.height), (0, source.height)].compactMap { Self.apply(fromSource, SIMD2(Double($0.0), Double($0.1))) }
         guard corners.count == 4 else { return middle }
         let inner = corners.reduce(SIMD2()) { $0 + $1 / 4 }
@@ -219,7 +252,7 @@ public struct GeometryTransform: Equatable, Sendable {
             room -= down * y
             let scale: Double = (room / reaches).min()
             let aside = (x - middle.x) / width, below = (y - middle.y) / height
-            return scale - 0.3 * (aside * aside + below * below)
+            return scale - Self.aside * (aside * aside + below * below)
         }
         // One hill, so each step can leave out the lower third.
         func top(_ range: ClosedRange<Double>, _ worth: (Double) -> Double) -> Double {
@@ -240,11 +273,12 @@ public struct GeometryTransform: Equatable, Sendable {
                width: size.width * scale, height: size.height * scale)
     }
 
-    private func largestScale(_ size: CGSize, at center: CGPoint) -> Double {
+    /// With few `steps` it's quick, and may leave a pixel empty where an edge bends.
+    func largestScale(_ size: CGSize, at center: CGPoint, steps: Int = 48) -> Double {
         var low = 0.0, high = 2.0
         for _ in 0..<30 {
             let middle = (low + high) / 2
-            if contains(Self.rect(size, scale: middle, at: center)) { low = middle } else { high = middle }
+            if contains(Self.rect(size, scale: middle, at: center), steps: steps) { low = middle } else { high = middle }
         }
         return low
     }

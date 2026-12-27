@@ -89,6 +89,12 @@ enum CenterMode { case grid, photo }
     @ObservationIgnored var pointedAt: UUID?
     @ObservationIgnored var pointing: Task<Void, Never>?
     var message: Message?
+    /// The keyboard is in a text field, whose own undo comes first.
+    private(set) var isTyping = false
+    func noteTyping(_ window: NSWindow?) {
+        let isTyping = window?.firstResponder is NSText
+        if isTyping != self.isTyping { self.isTyping = isTyping }
+    }
     /// A question about the open photo waits for its answer.
     private var isAsking = false
     /// Thumbnails wait for that. Behind the grid it may take as long as it likes.

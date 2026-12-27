@@ -19,8 +19,8 @@ struct AppCommands: Commands {
         }
         CommandGroup(before: .toolbar) { ViewItems(state: state, model: model) }
         CommandMenu("Image") { ImageItems(state: state, model: model) }
-        // The system's own items there have nothing to open.
-        CommandGroup(replacing: .help) {}
+        // The system's own item there has nothing to open.
+        CommandGroup(replacing: .help) { Button("Retușor Help", systemImage: "questionmark.circle") { NSWorkspace.shared.open(About.page) } }
         CommandGroup(replacing: .sidebar) {}
     }
 }
@@ -53,15 +53,17 @@ private struct EditItems: View {
     let model: EditorModel
 
     var body: some View {
-        // Never disabled: they also undo typing, which the model knows nothing about.
         Button(title("Undo", state.transfer.undoTitle(in: state.browser.source)), systemImage: "arrow.uturn.backward") {
             if !typing(#selector(UndoManager.undo)) { if state.canEdit { model.undo() } else if isInGrid { state.undoInGrid() } }
         }
             .keyboardShortcut("z")
+            // What can be undone of typing, only the text knows.
+            .disabled(!state.isTyping && !(state.canEdit ? model.canUndo : isInGrid && state.transfer.undoTitle(in: state.browser.source) != nil))
         Button(title("Redo", state.transfer.redoTitle(in: state.browser.source)), systemImage: "arrow.uturn.forward") {
             if !typing(#selector(UndoManager.redo)) { if state.canEdit { model.redo() } else if isInGrid { state.redoInGrid() } }
         }
             .keyboardShortcut("z", modifiers: [.command, .shift])
+            .disabled(!state.isTyping && !(state.canEdit ? model.canRedo : isInGrid && state.transfer.redoTitle(in: state.browser.source) != nil))
         Divider()
         Button("Reset All Edits", systemImage: "arrow.counterclockwise") { model.resetAll() }
             .disabled(!model.canReset || !state.canEdit)

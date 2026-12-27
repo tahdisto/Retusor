@@ -25,6 +25,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification] {
             NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(disksChanged), name: name, object: nil)
         }
+        // Nothing tells when the keyboard goes from one view to another, but a window is updated after each event.
+        NotificationCenter.default.addObserver(forName: NSWindow.didUpdateNotification, object: nil, queue: .main) { _ in MainActor.assumeIsolated { AppState.shared.noteTyping(NSApp.keyWindow) } }
         // The canvas's keys work wherever the focus is, except while typing.
         keys = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { event in
             // Let go of over a sheet or a text field, they'd stay held.

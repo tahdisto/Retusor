@@ -26,6 +26,8 @@ enum Appearance: String, CaseIterable {
 
     /// Around the photo.
     static let canvas = gray(dark: 0.11, light: 0.86)
+    /// The squares behind what's clear in a picture.
+    static let clear = (gray(dark: 0.2, light: 1), gray(dark: 0.27, light: 0.93))
     /// The knob of a slider that can't be used now.
     static let idleKnob = Color(nsColor: gray(dark: 0.42, light: 0.78))
     static let ink = Color(nsColor: gray(dark: 1, light: 0))

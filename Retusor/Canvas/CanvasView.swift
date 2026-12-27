@@ -166,11 +166,16 @@ final class CanvasView: NSView, CALayerDelegate {
         CATransaction.commit()
         guard let pipeline, metal.drawableSize.width > 0, let commands = queue?.makeCommandBuffer(), let drawable = metal.nextDrawable() else { return }
 
-        var background = SIMD4<Float>(0, 0, 0, 1)
+        var background = SIMD4<Float>(0, 0, 0, 1), clear = SIMD4<Float>.zero
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            let gray = Double(Appearance.canvas.usingColorSpace(.sRGB)?.redComponent ?? 0)
-            let light = Float(gray <= 0.04045 ? gray / 12.92 : pow((gray + 0.055) / 1.055, 2.4))
-            background = SIMD4(light, light, light, 1)
+            func light(_ color: NSColor) -> Float {
+                let gray = Double(color.usingColorSpace(.sRGB)?.redComponent ?? 0)
+                return Float(gray <= 0.04045 ? gray / 12.92 : pow((gray + 0.055) / 1.055, 2.4))
+            }
+            let canvas = light(Appearance.canvas)
+            background = SIMD4(canvas, canvas, canvas, 1)
+            // Not while cropping, when the corners beside a turned photo are clear too.
+            if model.photo?.source.hasAlpha == true, !model.showsWholeFrame { clear = SIMD4(light(Appearance.clear.0), light(Appearance.clear.1), Float(8 * pixels), 0) }
         }
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = drawable.texture
@@ -189,6 +194,7 @@ final class CanvasView: NSView, CALayerDelegate {
             encoder.setVertexBytes(&edges, length: 16, index: 0)
             encoder.setFragmentBytes(&background, length: 16, index: 0)
             encoder.setFragmentBytes(&isSmooth, length: 1, index: 1)
+            encoder.setFragmentBytes(&clear, length: 16, index: 2)
             encoder.setFragmentTexture(frame.texture, index: 0)
             encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
             // Its texture goes back to the engine once nobody holds the frame.

@@ -19,6 +19,8 @@ struct CurveEditor: View {
                 .buttonSizing(.flexible)
                 .controlSize(.small)
                 .onChange(of: page) { selected = nil }
+                // By undo, a preset or Reset: the number may be another point's by now.
+                .onChange(of: page.points(of: curve)) { if drag == nil { selected = nil } }
             graph
                 .aspectRatio(1.6, contentMode: .fit)
                 .help(page == .parametric ? "Drag up or down to lift or lower the tones under the pointer. Drag a mark along the bottom to change where they end."

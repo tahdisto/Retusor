@@ -23,7 +23,11 @@ final class PhotoCell: NSCollectionViewItem {
         picture.showsMarks = showsMarks
         picture.describe(item, open: open)
         guard kept?.isDraft ?? true else { return }
-        request = loader.load(item) { [weak self] picture in self?.picture.picture = picture }
+        load(item, from: loader)
+    }
+
+    private func load(_ item: PhotoItem, from loader: ThumbnailLoader) {
+        request = loader.load(item, failed: { [weak self] in self?.picture.isBroken = true }) { [weak self] picture in self?.picture.picture = picture }
     }
 
     /// The same photo looks different now.
@@ -32,7 +36,7 @@ final class PhotoCell: NSCollectionViewItem {
         request?.cancel()
         if let kept = loader.picture(item) { picture.picture = kept }
         guard loader.picture(item)?.isDraft ?? true else { return }
-        request = loader.load(item) { [weak self] picture in self?.picture.picture = picture }
+        load(item, from: loader)
     }
 
     /// Off the screen.
@@ -47,15 +51,24 @@ final class PhotoCell: NSCollectionViewItem {
 
 /// Only layers, and nothing drawn while scrolling: a cell comes on screen many times a second.
 final class PhotoCellView: NSView {
-    private let image = CALayer(), border = CALayer(), marks = CALayer()
+    private let image = CALayer(), border = CALayer(), marks = CALayer(), broken = CALayer()
     private var item: PhotoItem?
     private var open: (() -> Void)?
 
     var picture: ThumbnailPicture? {
         didSet {
+            isBroken = false
             image.contents = picture?.surface
-            image.backgroundColor = picture == nil ? NSColor.quaternarySystemFill.cgColor : nil
+            color()
             if picture?.size != oldValue?.size { needsLayout = true }
+        }
+    }
+    /// There's no picture to show: the file is damaged, or can't be reached.
+    var isBroken = false {
+        didSet {
+            guard isBroken != oldValue else { return }
+            broken.isHidden = !isBroken
+            showBroken()
         }
     }
     var showsMarks = true
@@ -73,7 +86,9 @@ final class PhotoCellView: NSView {
         border.isHidden = true
         marks.contentsGravity = .bottomLeft
         let still: [String: any CAAction] = Dictionary(uniqueKeysWithValues: ["contents", "bounds", "position", "hidden", "backgroundColor", "borderColor", "contentsScale"].map { ($0, NSNull()) })
-        for part in [border, image, marks] {
+        broken.isHidden = true
+        broken.contentsGravity = .center
+        for part in [border, image, broken, marks] {
             part.actions = still
             layer?.addSublayer(part)
         }
@@ -96,6 +111,7 @@ final class PhotoCellView: NSView {
             place = CGRect(x: room.midX - width / 2, y: room.midY - height / 2, width: width, height: height)
         }
         image.frame = place
+        broken.frame = place
         border.frame = place.insetBy(dx: -5, dy: -5)
         marks.frame = CGRect(x: place.minX + 4, y: place.minY + 3, width: max(0, place.width - 8), height: 20)
     }
@@ -103,16 +119,34 @@ final class PhotoCellView: NSView {
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         colorBorder()
+        showBroken()
+        if picture == nil { color() }
     }
 
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
+        showBroken()
         if let item { showMarks(item) }
     }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         colorBorder()
+    }
+
+    private func color() {
+        effectiveAppearance.performAsCurrentDrawingAppearance { image.backgroundColor = picture == nil ? NSColor.quaternarySystemFill.cgColor : nil }
+    }
+
+    private func showBroken() {
+        guard isBroken else { return broken.contents = nil }
+        let scale = window?.backingScaleFactor ?? 2
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            let symbol = NSImage(systemSymbolName: "photo.badge.exclamationmark", accessibilityDescription: nil)?
+                .withSymbolConfiguration(.init(pointSize: 22, weight: .regular).applying(.init(paletteColors: [.tertiaryLabelColor])))
+            broken.contentsScale = scale
+            broken.contents = symbol?.layerContents(forContentsScale: scale)
+        }
     }
 
     /// Also when the window becomes active or stops being it.
@@ -135,6 +169,7 @@ final class PhotoCellView: NSView {
         guard let item else { return nil }
         var words = [item.name, item.taken?.formatted(date: .long, time: .omitted)].compactMap(\.self)
         for (mark, word) in [(PhotoMarks.edited, "edited"), (.live, "Live Photo"), (.raw, "RAW"), (.hdr, "HDR"), (.inCloud, "in iCloud")] where item.marks.contains(mark) { words.append(word) }
+        if isBroken { words.append("can't be shown") }
         return words.joined(separator: ", ")
     }
 

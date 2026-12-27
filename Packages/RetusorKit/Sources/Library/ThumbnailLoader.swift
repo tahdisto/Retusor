@@ -9,6 +9,9 @@ import os
     @MainActor public final class Request {
         fileprivate let item: PhotoItem
         fileprivate let show: @MainActor (ThumbnailPicture) -> Void
+        /// Called when there's nothing to show.
+        fileprivate let failed: (@MainActor () -> Void)?
+        fileprivate var hasShown = false
         fileprivate var operation: Operation?
         fileprivate var task: Task<Void, Never>?
         fileprivate var key = ""
@@ -16,13 +19,13 @@ import os
         fileprivate var unedited: ThumbnailPicture?
         fileprivate weak var loader: ThumbnailLoader?
 
-        fileprivate init(_ item: PhotoItem, _ loader: ThumbnailLoader, _ show: @escaping @MainActor (ThumbnailPicture) -> Void) { (self.item, self.loader, self.show) = (item, loader, show) }
+        fileprivate init(_ item: PhotoItem, _ loader: ThumbnailLoader, _ show: @escaping @MainActor (ThumbnailPicture) -> Void, _ failed: (@MainActor () -> Void)?) { (self.item, self.loader, self.show, self.failed) = (item, loader, show, failed) }
 
         /// Nothing more will be shown. What has begun to be decoded is kept for the next time.
         public func cancel() {
             operation?.cancel()
             task?.cancel()
-            loader?.finish(self)
+            loader?.finish(self, isCancelled: true)
         }
     }
 
@@ -81,9 +84,9 @@ import os
         return kept.picture.with(isDraft: kept.picture.isDraft || kept.version != item.version || kept.isEdited != item.marks.contains(.edited))
     }
 
-    /// Shows drafts first, if there are any, and then the good one.
-    @discardableResult public func load(_ item: PhotoItem, _ show: @escaping @MainActor (ThumbnailPicture) -> Void) -> Request {
-        let request = Request(item, self, show)
+    /// Shows drafts first, if there are any, and then the good one. `failed` is called if there's none at all.
+    @discardableResult public func load(_ item: PhotoItem, failed: (@MainActor () -> Void)? = nil, _ show: @escaping @MainActor (ThumbnailPicture) -> Void) -> Request {
+        let request = Request(item, self, show, failed)
         active.insert(ObjectIdentifier(request))
         Task {
             // What the lister marks may be edits that can't be read.
@@ -239,6 +242,7 @@ import os
     private func deliver(_ picture: ThumbnailPicture, to request: Request) {
         guard isActive(request) else { return }
         keep(picture, request.item)
+        request.hasShown = true
         request.show(picture)
     }
 
@@ -246,9 +250,10 @@ import os
 
     private func isActive(_ request: Request) -> Bool { active.contains(ObjectIdentifier(request)) }
 
-    fileprivate func finish(_ request: Request) {
+    fileprivate func finish(_ request: Request, isCancelled: Bool = false) {
         (request.operation, request.task) = (nil, nil)
-        active.remove(ObjectIdentifier(request))
+        let wasActive = active.remove(ObjectIdentifier(request)) != nil
+        if wasActive, !isCancelled, !request.hasShown { request.failed?() }
     }
 
     /// Waits until nothing is asked for anymore, for tests.

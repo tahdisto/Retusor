@@ -182,11 +182,11 @@ public final class ApplePhotos: PhotoLibrary {
         try files.createDirectory(at: folder, withIntermediateDirectories: true)
         let place: URL
         if base == .taken {
-            guard let original = Self.original(asset) else { throw PhotoLibraryError.failed("Photos has no original.") }
+            guard let original = Self.original(asset) else { throw PhotoLibraryError.refused("Apple Photos has no original of it.") }
             place = folder.appending(path: UUID().uuidString, directoryHint: .notDirectory).appendingPathExtension(((original.filename ?? "") as NSString).pathExtension)
             try await Self.write(original, to: place, progress: progress)
         } else {
-            guard let source = input?.value.fullSizeImageURL else { throw PhotoLibraryError.failed("Photos gave no file.") }
+            guard let source = input?.value.fullSizeImageURL else { throw PhotoLibraryError.refused("Apple Photos gave no file.") }
             place = folder.appending(path: UUID().uuidString, directoryHint: .notDirectory).appendingPathExtension(source.pathExtension)
             // On one disk this takes no time and no space. Photos' own file may be used only as long as `input` lives.
             try files.copyItem(at: source, to: place)
@@ -292,7 +292,7 @@ public final class ApplePhotos: PhotoLibrary {
         let (input, found) = try await input(of: asset, base: .underOurs) { _ in }
         // Its video comes with what's under our edit, while the still is the one that was taken: the halves would differ.
         if case .live = save.content, save.edits.base == .taken, found == .foreign || Self.isMadeOnAnEdit(asset) {
-            throw PhotoLibraryError.failed("The video of this Live Photo has edits from another app, which can't be left out.")
+            throw PhotoLibraryError.refused("The video of this Live Photo has edits from another app, which can't be left out.")
         }
         let output = PHContentEditingOutput(contentEditingInput: input.value)
         output.adjustmentData = PHAdjustmentData(formatIdentifier: StoredEdits.format, formatVersion: String(EditDocument.currentFormat), data: try JSONEncoder().encode(save.edits))
@@ -320,7 +320,7 @@ public final class ApplePhotos: PhotoLibrary {
     /// makes the video, and ours is written over that one, with what ties it to the new video.
     private static func write(_ input: PHContentEditingInput, to output: PHContentEditingOutput, size: PixelSize, frame render: @escaping @Sendable (PhotoSave.Frame) throws -> CIImage,
                               still: @Sendable (URL, UTType, String) async throws -> Void, progress: @escaping @Sendable (Double) -> Void) async throws {
-        guard let editing = PHLivePhotoEditingContext(livePhotoEditingInput: input) else { throw PhotoLibraryError.failed("It isn't a Live Photo.") }
+        guard let editing = PHLivePhotoEditingContext(livePhotoEditingInput: input) else { throw PhotoLibraryError.refused("It isn't a Live Photo.") }
         let context = Box(value: editing), length = editing.duration.seconds
         // Only once, and before anything is written: it changes where that goes.
         let isHEIC = output.supportedRenderedContentTypes.contains(.heic), place = isHEIC ? try output.renderedContentURL(for: .heic) : output.renderedContentURL
@@ -345,7 +345,7 @@ public final class ApplePhotos: PhotoLibrary {
         }
         try Task.checkCancellation()
         guard let source = CGImageSourceCreateWithURL(place as CFURL, nil), let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-              let identifier = (properties[kCGImagePropertyMakerAppleDictionary] as? [String: Any])?["17"] as? String else { throw PhotoLibraryError.failed("The Live Photo couldn't be put together.") }
+              let identifier = (properties[kCGImagePropertyMakerAppleDictionary] as? [String: Any])?["17"] as? String else { throw PhotoLibraryError.refused("The Live Photo couldn't be put together.") }
         try await still(place, isHEIC ? .heic : .jpeg, identifier)
     }
 
@@ -483,7 +483,7 @@ private extension LibraryAccess {
 
 private extension PhotoLibraryError {
     init(_ error: (any Error)?) {
-        guard let error else { self = .failed("Photos gave no reason."); return }
+        guard let error else { self = .refused("Apple Photos gave no reason."); return }
         self = switch (error as? PHPhotosError)?.code {
         case .userCancelled: .declined
         case .accessUserDenied, .accessRestricted: .noAccess

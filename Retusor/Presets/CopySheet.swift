@@ -61,7 +61,7 @@ struct GroupPicker: View {
                     }
                 }
                 .toggleStyle(.checkbox)
-                .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
+                .frame(maxWidth: .infinity, minHeight: 30, alignment: .topLeading)
             }
         }
     }

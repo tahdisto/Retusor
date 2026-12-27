@@ -284,6 +284,12 @@ import UniformTypeIdentifiers
         #expect(EditorModel.words(EngineError.allocation) == "There isn't enough memory for this. Close other apps and try again.")
     }
 
+    /// Only what Photos says is said to be from Photos.
+    @Test func ourOwnReasonsAreOurs() {
+        #expect(EditorModel.words(PhotoLibraryError.refused("It isn't a Live Photo.")) == "It isn't a Live Photo.")
+        #expect(EditorModel.words(PhotoLibraryError.failed("The library is busy")) == "Apple Photos says: The library is busy.")
+    }
+
     /// The system's own words for an error it doesn't know are its number.
     @Test(arguments: [EngineError.noQueue, EngineError.missingFunction("light"), EngineError.tooLarge(width: 20_000, height: 10), EngineError.emptyRegion, EngineError.failed("Out of time."),
                       EditStoreError.newerFormat(9), EditStoreError.unreadable] as [any Error]) func noErrorIsANumber(error: any Error) {

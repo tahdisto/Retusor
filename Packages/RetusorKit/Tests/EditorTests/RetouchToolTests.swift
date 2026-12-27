@@ -133,6 +133,16 @@ import Testing
         #expect(tool.selected == 2)
     }
 
+    /// Straight from painting to the panel, or out of the window.
+    @Test func theMarkOfANewStrokeComesWhenThePointerIsGone() {
+        #expect(tool.press(at: CGPoint(x: 200, y: 150), reach: 24))
+        tool.release()
+        tool.hover(at: CGPoint(x: 201, y: 150), reach: 24)
+        #expect(tool.marks.isEmpty)
+        tool.hover(at: nil, reach: 24)
+        #expect(tool.marks.map(\.id) == [1])
+    }
+
     /// With strong perspective, a part of the canvas shows nothing of the photo's plane at all.
     @Test func aStrokeBeyondTheHorizonStaysInReach() throws {
         model.change { $0.geometry.vertical = 100; $0.geometry.horizontal = 100; $0.optics.distortion = 60 }

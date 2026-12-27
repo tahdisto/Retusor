@@ -27,7 +27,10 @@ public enum PhotoLibraryError: Error, Equatable {
     case noSpace
     /// It was moved or its disk is gone. Only starting the app again helps.
     case unavailable
+    /// In the system's words.
     case failed(String)
+    /// In ours.
+    case refused(String)
 }
 
 public enum LibrarySource: Hashable, Sendable {

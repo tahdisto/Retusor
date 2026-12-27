@@ -245,6 +245,20 @@ import os
         #expect(color(try #require(loader.picture(items[0])), 0.8, 0.5).z < 10)
     }
 
+    @Test func whatCannotBeShownIsToldOf() async throws {
+        try photo("whole.jpg", embeds: false)
+        try Data("no photo".utf8).write(to: file("damaged.jpg"))
+        let items = try await items()
+        var failed: [String] = []
+        for item in items { loader.load(item, failed: { failed.append(item.name ?? "") }) { _ in } }
+        await loader.settle()
+        #expect(failed == ["damaged.jpg"])
+        // Nobody is waiting for it anymore.
+        loader.load(items[0], failed: { failed.append("cancelled") }) { _ in }.cancel()
+        await loader.settle()
+        #expect(failed.count == 1)
+    }
+
     /// Pasted onto while the picture of its last edits was being drawn.
     @Test func aPictureOfOlderEditsIsNotKept() async throws {
         try photo("a.jpg", embeds: false)

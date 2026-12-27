@@ -156,7 +156,9 @@ import Observation
 
     /// The pointer moved without painting. Nil when it left.
     public func hover(at point: CGPoint?, reach: Double) {
-        if let fresh = hand.fresh, let stroke = strokes.first(where: { $0.id == fresh }), let transform = model.geometry, let point {
+        if point == nil {
+            hand.fresh = nil
+        } else if let fresh = hand.fresh, let stroke = strokes.first(where: { $0.id == fresh }), let transform = model.geometry, let point {
             let away = stroke.points.map { onCanvas($0, transform) }.map { hypot($0.x - point.x, $0.y - point.y) }.min() ?? .infinity
             if away > stroke.diameter / 2 * scale(at: stroke.points[0], transform) + reach { hand.fresh = nil }
         }

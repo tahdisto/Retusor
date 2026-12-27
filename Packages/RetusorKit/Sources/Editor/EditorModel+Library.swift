@@ -257,7 +257,10 @@ extension EditorModel {
         default:
             notice = "\(title) wasn't saved to Apple Photos. \(Self.words(error)) Its edits are kept in Retușor."
             // Another try would end the same way.
-            if self.id == id, case PhotoLibraryError.failed = error { noticeAction = .saveAsNewPhoto }
+            switch error {
+            case PhotoLibraryError.failed where self.id == id, PhotoLibraryError.refused where self.id == id: noticeAction = .saveAsNewPhoto
+            default: break
+            }
         }
     }
 

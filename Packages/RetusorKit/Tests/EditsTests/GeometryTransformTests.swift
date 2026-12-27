@@ -248,4 +248,22 @@ private func distance(_ a: CGPoint, _ b: CGPoint) -> Double { hypot(a.x - b.x, a
         let solved = GuidedUpright.solve(guides, frame: frame)
         #expect((-100...100).contains(solved.vertical) && (-45...45).contains(solved.angle))
     }
+
+    /// The lens bends the photo's edges, and the best place for a crop is somewhere else than without it.
+    @Test(arguments: [(100.0, 60.0, 40.0, 0.0), (-100, 60, 40, 0), (100, 100, -100, 5), (-100, -80, 60, -12), (60, 100, 0, 20), (-60, 0, 100, 30)])
+    func theLargestCropMindsTheLens(distortion: Double, vertical: Double, horizontal: Double, angle: Double) {
+        var geometry = GeometrySettings()
+        (geometry.vertical, geometry.horizontal, geometry.angle) = (vertical, horizontal, angle)
+        let transform = GeometryTransform(geometry, distortion: distortion, source: PixelSize(width: 4000, height: 3000)), found = transform.crop.width / 4000
+        // The same with a preference for the middle, looked for everywhere.
+        var best = 0.0
+        for x in 0...40 {
+            for y in 0...40 {
+                let center = CGPoint(x: 4000 * Double(x) / 40, y: 3000 * Double(y) / 40)
+                best = max(best, transform.largestScale(CGSize(width: 4000, height: 3000), at: center) - 0.3 * (pow(center.x / 4000 - 0.5, 2) + pow(center.y / 3000 - 0.5, 2)))
+            }
+        }
+        #expect(found > best * 0.985, "\(found) of \(best)")
+        #expect(transform.contains(transform.crop))
+    }
 }

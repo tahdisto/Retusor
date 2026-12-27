@@ -959,7 +959,8 @@ import Retouch
         case PhotoLibraryError.changedElsewhere: "The photo was changed elsewhere in the meantime."
         case PhotoLibraryError.noSpace: "There isn't enough space left on the disk."
         case PhotoLibraryError.unavailable: "Apple Photos can't be reached. Quit Retușor and open it again."
-        case PhotoLibraryError.failed(let reason): "Apple Photos says: \(reason)"
+        case PhotoLibraryError.failed(let reason): "Apple Photos says: \(sentence(reason))"
+        case PhotoLibraryError.refused(let reason): reason
         case ExportError.isOriginal: "That's the photo itself, which Retușor never changes. Choose another name or folder."
         case ExportError.busy: "Another photo is still being exported. Try again when it's done."
         case ExportError.exists: "There's already a file by that name."

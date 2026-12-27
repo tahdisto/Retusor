@@ -98,13 +98,15 @@ onFilm.film.isOn = true
 onFilm.halation.isOn = true
 onFilm.grain.isOn = true
 
-@MainActor func slider(_ name: String, target: Double, from start: EditSettings = everything, _ move: (inout EditSettings, Double) -> Void) async throws {
+@MainActor func slider(_ name: String, target: Double, from start: EditSettings = everything, peak: Double = 1, _ move: (inout EditSettings, Double) -> Void) async throws {
     var settings = start
     try await measure("\(name) slider", target: target, runs: 200, warmUp: 10) { run in
         // Never the same value twice, or the answer would come from the cache.
         move(&settings, 0.1 + 0.8 * abs(sin(Double(run) * 0.7)) + Double(run) * 1e-4)
         let layout = Viewport().layout(canvas: canvas, output: renderer.outputSize(settings, source: source))
-        _ = try await renderer.render(RenderRequest(settings: settings, region: layout.region, scale: min(1, layout.scale)), source: source)
+        var request = RenderRequest(settings: settings, region: layout.region, scale: min(1, layout.scale))
+        request.peak = peak
+        _ = try await renderer.render(request, source: source)
     }
 }
 
@@ -118,6 +120,11 @@ try await slider("Print", target: 16, from: onFilm) { $0.film.magenta = $1 * 20 
 try await slider("Halation", target: 16, from: onFilm) { $0.halation.scatter = $1 * 20 }
 try await slider("Grain", target: 16, from: onFilm) { $0.grain.crystalSize = 0.5 + $1 }
 try await slider("Light with film", target: 16, from: onFilm) { $0.light.exposure = $1 }
+/// As it's on the Mac's own screen, with light up to four times white.
+var inHDR = everything
+inHDR.hdr = true
+try await slider("Light in HDR", target: 16, from: inHDR, peak: 4) { $0.light.exposure = $1 }
+try await slider("Effects in HDR", target: 16, from: inHDR, peak: 4) { $0.effects.clarity = $1 * 30 }
 try await slider("Noise", target: 50) { $0.detail.noiseLuminance = 30 + $1 * 30 }
 try await slider("Perspective", target: 50) { $0.geometry.vertical = $1 * 20 }
 
@@ -126,6 +133,7 @@ try heic(large, at: heicURL)
 try FixtureFiles.bayerDNG(at: rawURL, levels: (0..<64).map { Double($0) / 63 }, size: largest)
 try await measure("HEIC 24 MP, first image", target: 100, runs: 10) { _ in _ = try await decoder.preview(heicURL, maxPixel: 2048) }
 try await measure("HEIC 24 MP, final", target: 500, runs: 10) { _ in _ = try await decoder.decode(heicURL) }
+try await measure("RAW 48 MP, first image", target: 100, runs: 10) { _ in _ = try await decoder.preview(rawURL, maxPixel: 2048) }
 try await measure("RAW 48 MP, final", target: 2000, runs: 5) { _ in _ = try await decoder.decode(rawURL) }
 
 let proRAW = URL(filePath: #filePath).appending(path: "../../../../../Samples/iphone12pro-proraw.dng").standardizedFileURL
