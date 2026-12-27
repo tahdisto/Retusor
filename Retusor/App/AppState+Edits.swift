@@ -57,7 +57,9 @@ extension AppState {
         guard canCopyEdits, let item = copiedFrom else { return }
         endTyping()
         Task {
-            guard let settings = await transfer.settings(of: item), !settings.isIdentity else { return say(TransferWords.copied(.nothing, name: nil)) }
+            let found: EditSettings?
+            do throws(EditTransfer.Left) { found = try await transfer.settings(of: item) } catch { return say(TransferWords.copied(.unreadable(error.reason), name: nil)) }
+            guard let settings = found, !settings.isIdentity else { return say(TransferWords.copied(.nothing, name: nil)) }
             guard canCopyEdits else { return }
             copies = CopyRequest(item: item, name: name(of: item), settings: settings)
         }

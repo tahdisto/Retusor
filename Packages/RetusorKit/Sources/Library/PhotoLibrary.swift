@@ -44,7 +44,7 @@ public struct LibraryAlbum: Hashable, Identifiable, Sendable {
     public init(id: String, title: String, children: [LibraryAlbum]? = nil) { (self.id, self.title, self.children) = (id, title, children) }
 }
 
-public struct LibraryPhoto: Sendable {
+public struct LibraryPhoto: Equatable, Sendable {
     public var item: PhotoItem
     public var mark: EditMark
     /// Not only by the camera itself.

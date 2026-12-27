@@ -420,7 +420,7 @@ import os
         _ = try await store.save(document, for: .photos("2"))
         await browser.editsChanged(.photos("2"))
         let edited = try #require(ThumbnailReader.decoded({ let url = root.appending(path: "e.png"); try FixtureFiles.flat(at: url, type: .png, size: PixelSize(width: 50, height: 20), color: CGColor(gray: 1, alpha: 1), space: CGColorSpace.sRGB); return url }()))
-        await loader.replace(browser.list[0], with: edited)
+        await loader.replace(browser.list[0]) { edited }
         try await Task.sleep(for: .milliseconds(200))
         let again = ThumbnailLoader(cache: cache, store: store, library: library)
         let kept = await withCheckedContinuation { done in again.load(browser.list[0]) { if !$0.isDraft { done.resume(returning: $0) } } }

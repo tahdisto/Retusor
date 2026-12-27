@@ -42,8 +42,7 @@ public actor PresetStore {
                 result.presets.append(preset)
             } else {
                 let kept = backup(for: url)
-                guard (try? files.moveItem(at: url, to: kept)) != nil else { continue }
-                result.damaged.append(kept)
+                result.damaged.append((try? files.moveItem(at: url, to: kept)) == nil ? url : kept)
             }
         }
         result.presets.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }

@@ -37,10 +37,12 @@ import Observation
         }
     }
 
-    public enum Copying: Sendable {
+    public enum Copying: Equatable, Sendable {
         case copied
-        /// The photo has no edits, or none that can be read.
+        /// The photo has no edits.
         case nothing
+        /// It has some, but they're out of reach.
+        case unreadable(Reason)
         case onlyCropOrRetouching
         /// Its white balance is in kelvins, and the light they were chosen for isn't known without opening the photo.
         case copiedForRawOnly
@@ -115,7 +117,9 @@ import Observation
     /// picked these groups, so ones with nothing in them are meant too.
     public func copy(from item: PhotoItem, _ groups: Set<EditGroup>, isChosen: Bool = false) async -> Copying {
         if model.openID == item.id, model.phase == .ready { return take(model.copy(groups), of: model.settings, isChosen) }
-        guard let settings = await settings(of: item) else { return .nothing }
+        let found: EditSettings?
+        do { found = try await settings(of: item) } catch { return .unreadable(error.reason) }
+        guard let settings = found else { return .nothing }
         var size = item.size, light: WhitePoint?
         if case .file(let url) = item.id, !item.marks.contains(.inCloud) {
             if size == nil { size = await model.decoder.size(of: url) }
@@ -136,16 +140,30 @@ import Observation
     }
 
     /// The edits of a photo, open or not. Nil without any.
-    public func settings(of item: PhotoItem) async -> EditSettings? {
+    public func settings(of item: PhotoItem) async throws(Left) -> EditSettings? {
         if model.openID == item.id, model.phase == .ready { return model.settings }
-        guard !model.store.isInCloud(item.id) else { return nil }
-        let here = await model.store.peek(item.id)
-        guard case .photos(let id) = item.id else { return here?.settings }
-        guard let there = try? await model.library?.edits(of: id) else { return here?.settings }
-        return switch LibraryEdits.choose(unsaved: here.map { .edits($0) } ?? .none, library: there.edits, mark: there.photo.mark) {
-        case .unsaved(let document): document.settings
-        case .saved(let stored): stored.document.settings
-        case .none, .viewOnly, .ask: nil
+        guard !model.store.isInCloud(item.id) else { throw Left(reason: .offline) }
+        let here = await model.store.look(at: item.id)
+        if case .newerFormat = here { throw Left(reason: .viewOnly) }
+        if case .unreadable = here { throw Left(reason: .failed(EditorModel.words(EditStoreError.unreadable))) }
+        guard case .photos(let id) = item.id, let library = model.library else {
+            switch here {
+            case .edits(let document): return document.settings
+            case .damaged: throw Left(reason: .failed("The file with them is damaged."))
+            default: return nil
+            }
+        }
+        let there: (photo: LibraryPhoto, edits: OpenedPhoto.Edits)
+        do { there = try await library.edits(of: id) } catch {
+            if case .edits(let document) = here { return document.settings }
+            throw Left(error)
+        }
+        switch LibraryEdits.choose(unsaved: here, library: there.edits, mark: there.photo.mark) {
+        case .unsaved(let document): return document.settings
+        case .saved(let stored): return stored.document.settings
+        case .none: return nil
+        case .viewOnly: throw Left(reason: .viewOnly)
+        case .ask: throw Left(reason: .unanswered)
         }
     }
 
@@ -294,8 +312,7 @@ import Observation
                             model.wentElsewhere(item.id, base: change.base, from: change.before, to: change.after)
                         }
                         note(item, again, done.settings)
-                    case .failure(let left as Left): outcome.left[item.id] = left.reason
-                    case .failure(let error): outcome.left[item.id] = .failed(EditorModel.words(error))
+                    case .failure(let error): outcome.left[item.id] = Left(error).reason
                     }
                 }
             }
@@ -305,7 +322,19 @@ import Observation
         return (outcome, changes, sizes)
     }
 
-    private struct Left: Error { var reason: Reason }
+    /// Why a photo's edits can't be read or changed.
+    public struct Left: Error {
+        public let reason: Reason
+        fileprivate init(reason: Reason) { self.reason = reason }
+        fileprivate init(_ error: any Error) {
+            reason = switch error {
+            case let left as Left: left.reason
+            case PhotoLibraryError.offline: .offline
+            case PhotoLibraryError.gone: .gone
+            default: .failed(EditorModel.words(error))
+            }
+        }
+    }
     private struct Done: Sendable { var change: Change?, settings = EditSettings(), size: PixelSize?, isDamaged = false, isShownLater = false }
 
     /// By the same rules as when it's opened.
@@ -321,7 +350,7 @@ import Observation
                 if size == nil { size = await decoder.size(of: url) }
             }
         case .photos(let id):
-            do { there = try await library?.edits(of: id) } catch { throw Left(reason: error as? PhotoLibraryError == .offline ? .offline : .gone) }
+            do { there = try await library?.edits(of: id) } catch { throw Left(error) }
             guard there != nil else { throw Left(reason: .gone) }
         }
         let library = there, known = size

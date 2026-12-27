@@ -29,4 +29,13 @@ import Testing
         #expect(try await store.load().damaged.map(\.lastPathComponent) == ["x.retusorpreset.2.bak"])
         #expect(try Data(contentsOf: folder.appending(path: "x.retusorpreset.bak")) == Data("{".utf8))
     }
+
+    @Test func aDamagedPresetThatCannotBeMovedIsToldOfToo() async throws {
+        _ = try await store.load()
+        let damaged = folder.appending(path: "x.retusorpreset"), path = folder.path(percentEncoded: false)
+        try Data("{".utf8).write(to: damaged)
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path) }
+        #expect(try await store.load().damaged.map(\.lastPathComponent) == ["x.retusorpreset"])
+    }
 }

@@ -913,9 +913,9 @@ import Retouch
     // MARK: Words
 
     /// The system's reasons end in a period or don't.
-    private static func sentence(_ text: String) -> String { text.hasSuffix(".") ? text : text + "." }
+    private nonisolated static func sentence(_ text: String) -> String { text.hasSuffix(".") ? text : text + "." }
 
-    public static func words(_ error: any Error) -> String {
+    public nonisolated static func words(_ error: any Error) -> String {
         switch error {
         case DecodeError.unreadable: "This photo can't be opened. The file may be damaged."
         case DecodeError.unsupported: "Retușor doesn't open this kind of file."

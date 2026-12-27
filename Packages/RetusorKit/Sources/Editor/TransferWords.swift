@@ -11,7 +11,18 @@ public enum TransferWords {
         case .copied: name.map { "Edits of \($0) copied." } ?? "Edits copied."
         case .copiedForRawOnly: copied(.copied, name: name) + " Its white balance goes only onto RAW files. To take it along to others, open the photo and copy from there."
         case .nothing: "This photo has no edits to copy."
+        case .unreadable(let reason): "This photo's edits can't be copied. \(why(reason))"
         case .onlyCropOrRetouching: "Only the crop or the retouching was changed here. Press ⇧⌘C to copy those."
+        }
+    }
+
+    private static func why(_ reason: EditTransfer.Reason) -> String {
+        switch reason {
+        case .viewOnly: "They were made with a newer version of Retușor."
+        case .unanswered: "It was also edited elsewhere. Open it to choose which edits to keep."
+        case .gone: "It isn't there anymore."
+        case .offline: "It's in iCloud and can't be reached now."
+        case .failed(let words): words
         }
     }
 

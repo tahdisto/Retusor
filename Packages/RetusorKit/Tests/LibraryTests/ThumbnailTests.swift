@@ -242,7 +242,23 @@ import os
         try photo("b.jpg", embeds: false, blue: 0)
         let items = try await items(), other = try #require(ThumbnailReader.decoded(file("b.jpg")))
         _ = await load(items[0])
-        await loader.replace(items[0], with: other)
+        await loader.replace(items[0]) { other }
         #expect(color(try #require(loader.picture(items[0])), 0.8, 0.5).z < 10)
+    }
+
+    /// Pasted onto while the picture of its last edits was being drawn.
+    @Test func aPictureOfOlderEditsIsNotKept() async throws {
+        try photo("a.jpg", embeds: false)
+        try photo("b.jpg", embeds: false, blue: 0)
+        var document = EditDocument(seed: 1)
+        document.settings.light.exposure = 1
+        _ = try await store.save(document, for: .file(file("a.jpg")))
+        let item = try #require(try await items().first), other = try #require(ThumbnailReader.decoded(file("b.jpg")))
+        await loader.replace(item) {
+            document.settings.light.exposure = 1.25
+            _ = try? await store.save(document, for: item.id)
+            return other
+        }
+        #expect(loader.picture(item) == nil)
     }
 }

@@ -26,10 +26,13 @@ public final class ApplePhotos: PhotoLibrary {
 
     public func albums() -> AsyncStream<[LibraryAlbum]> {
         AsyncStream(bufferingPolicy: .bufferingNewest(1)) { stream in
-            let observer = Observer { _ in stream.yield(Self.tree()) }
+            // One after the other, so that what's read last is also told last.
+            let reading = Mutex(())
+            @Sendable func tell() { reading.withLock { _ in _ = stream.yield(Self.tree()) } }
+            let observer = Observer { _ in tell() }
             stream.onTermination = { _ in observer.stop() }
             observer.start()
-            Task.detached { stream.yield(Self.tree()) }
+            Task.detached { tell() }
         }
     }
 
@@ -109,14 +112,23 @@ public final class ApplePhotos: PhotoLibrary {
             // The edits as they are, without the pictures they go with if these aren't on this Mac.
             _ = try await input(of: asset, base: .current, mayDownload: false, found: { edits in found.withLock { $0 = edits } }) { _ in }
         } catch {
-            guard found.withLock({ $0 }) != nil else { throw PhotoLibraryError.offline }
+            guard found.withLock({ $0 }) != nil else { throw error }
         }
         return (photo, found.withLock { $0 } ?? .none)
     }
 
     public func changes(of id: String) -> AsyncStream<LibraryPhoto?> {
         AsyncStream { stream in
-            let observer = Observer { _ in stream.yield(Self.asset(id).map(LibraryPhoto.init)) }
+            // Photos tells of every change to any photo.
+            let last = Mutex<LibraryPhoto??>(.none)
+            let observer = Observer { _ in
+                last.withLock { last in
+                    let photo = Self.asset(id).map(LibraryPhoto.init)
+                    guard last != .some(photo) else { return }
+                    last = .some(photo)
+                    stream.yield(photo)
+                }
+            }
             stream.onTermination = { _ in observer.stop() }
             observer.start()
         }
@@ -160,7 +172,13 @@ public final class ApplePhotos: PhotoLibrary {
 
     public func open(_ id: String, base: EditBase, into folder: URL, progress: @escaping @Sendable (Double) -> Void) async throws -> OpenedPhoto {
         guard let asset = Self.asset(id) else { throw PhotoLibraryError.gone }
-        let (input, found) = try await input(of: asset, base: base, progress: progress), files = FileManager.default
+        let files = FileManager.default, input: Box<PHContentEditingInput>?, found: OpenedPhoto.Edits
+        if base == .taken, LibraryPhoto(asset).mark.format != StoredEdits.format {
+            // Whose edits they are is known, and the picture with them isn't wanted.
+            (input, found) = (nil, asset.hasAdjustments ? .foreign : .none)
+        } else {
+            (input, found) = try await self.input(of: asset, base: base, progress: progress)
+        }
         try files.createDirectory(at: folder, withIntermediateDirectories: true)
         let place: URL
         if base == .taken {
@@ -168,7 +186,7 @@ public final class ApplePhotos: PhotoLibrary {
             place = folder.appending(path: UUID().uuidString, directoryHint: .notDirectory).appendingPathExtension(((original.filename ?? "") as NSString).pathExtension)
             try await Self.write(original, to: place, progress: progress)
         } else {
-            guard let source = input.value.fullSizeImageURL else { throw PhotoLibraryError.failed("Photos gave no file.") }
+            guard let source = input?.value.fullSizeImageURL else { throw PhotoLibraryError.failed("Photos gave no file.") }
             place = folder.appending(path: UUID().uuidString, directoryHint: .notDirectory).appendingPathExtension(source.pathExtension)
             // On one disk this takes no time and no space. Photos' own file may be used only as long as `input` lives.
             try files.copyItem(at: source, to: place)
@@ -190,8 +208,18 @@ public final class ApplePhotos: PhotoLibrary {
         options.isNetworkAccessAllowed = true
         options.progressHandler = progress
         do {
-            try await PHAssetResourceManager.default().writeData(for: resource, toFile: place, options: options)
-            try Task.checkCancellation()
+            let waiting = Once<Void>()
+            try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { continuation in
+                    waiting.set(continuation)
+                    PHAssetResourceManager.default().writeData(for: resource, toFile: place, options: options) { error in
+                        waiting.finish(error.map { .failure($0) } ?? .success(()))
+                    }
+                }
+            } onCancel: {
+                // There's no way to stop it, but nobody has to wait for it.
+                waiting.finish(.failure(CancellationError()))
+            }
         } catch let error as CancellationError {
             throw error
         } catch {

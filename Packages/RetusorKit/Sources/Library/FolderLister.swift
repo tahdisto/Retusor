@@ -63,12 +63,16 @@ public actor FolderLister {
     public func headers(of listing: FolderListing, in folder: URL) async -> FolderListing {
         var headers = headers(for: folder), result = listing
         let missing = listing.photos.filter { headers[$0.version] == nil && !$0.marks.contains(.inCloud) }
+        var isNew = false
         if !missing.isEmpty {
             headersRead += missing.count
-            for (version, header) in await read(missing) { headers[version] = header }
+            let found = await read(missing)
+            // Others may have been read meanwhile.
+            headers = self.headers(for: folder).merging(found) { $1 }
+            isNew = !found.isEmpty
         }
         let versions = Set(listing.photos.map(\.version))
-        if !missing.isEmpty || headers.count > versions.count {
+        if isNew || headers.count > versions.count {
             headers = headers.filter { versions.contains($0.key) }
             known = (folder, headers)
             try? FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)

@@ -21,7 +21,7 @@ public final class StubLibrary: PhotoLibrary {
 
     /// What a test wants to happen on the way. Called without any lock held.
     public struct Hooks: Sendable {
-        public var onOpen: (@Sendable (String) async throws -> Void)?
+        public var onOpen, onEdits: (@Sendable (String) async throws -> Void)?
         /// Before the picture is rendered, after it, and once the library has changed but `save` hasn't returned.
         public var onSave, onFrame, onRendered, onSaved: (@Sendable (String) async throws -> Void)?
         public init() {}
@@ -131,6 +131,7 @@ public final class StubLibrary: PhotoLibrary {
 
     public func edits(of id: String) async throws -> (photo: LibraryPhoto, edits: OpenedPhoto.Edits) {
         note("edits")
+        try await hooks.onEdits?(id)
         guard let photo = state.withLockUnchecked({ $0.photos[id] }) else { throw PhotoLibraryError.gone }
         return (Self.look(id, photo), photo.edits.last?.edits ?? .none)
     }

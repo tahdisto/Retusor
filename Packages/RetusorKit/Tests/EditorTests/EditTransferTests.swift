@@ -277,6 +277,33 @@ import UniformTypeIdentifiers
         #expect(await store.peek(tall.id)?.settings.retouch.strokes.isEmpty == true)
     }
 
+    /// There are edits, and saying there are none would be wrong.
+    @Test func editsThatCannotBeReadAreNotCalledNone() async throws {
+        let newer = try file("newer.png"), damaged = try file("damaged.png")
+        try Data(#"{"format":99}"#.utf8).write(to: sidecar(newer))
+        try Data("{".utf8).write(to: sidecar(damaged))
+        func words(_ item: PhotoItem) async -> String { TransferWords.copied(await transfer.copy(from: item, EditGroup.usual), name: nil) }
+        #expect(await words(newer) == "This photo's edits can't be copied. They were made with a newer version of Retușor.")
+        #expect(await words(damaged) == "This photo's edits can't be copied. The file with them is damaged.")
+        #expect(exists(sidecar(damaged)))
+        guard case .file(let url) = try file("in.png", in: folder).id else { return }
+        library.put("one", url)
+        let one = PhotoItem(id: .photos("one"))
+        #expect(await words(one) == "This photo has no edits to copy.")
+        for (error, words) in [(PhotoLibraryError.offline, "It's in iCloud and can't be reached now."), (.gone, "It isn't there anymore."), (.noAccess, EditorModel.words(PhotoLibraryError.noAccess))] {
+            library.hooks.onEdits = { _ in throw error }
+            #expect(await transfer.copy(from: one, EditGroup.usual) != .nothing)
+            #expect(TransferWords.copied(await transfer.copy(from: one, EditGroup.usual), name: nil).hasSuffix(words), "\(error)")
+        }
+        // Pasting says the same.
+        #expect(await transfer.apply(film, title: "Paste Edits", to: [one], in: .recents).left == [one.id: .failed(EditorModel.words(PhotoLibraryError.noAccess))])
+        // What's kept here can be copied without the library.
+        var document = EditDocument(seed: 1)
+        document.settings.film.isOn = true
+        try await store.save(document, for: one.id)
+        #expect(await transfer.copy(from: one, EditGroup.usual) == .copied)
+    }
+
     @Test func editsAreCopiedFromAPhotoThatIsNotOpen() async throws {
         let edited = try file("edited.png"), plain = try file("plain.png"), cropped = try file("cropped.png")
         var document = EditDocument(seed: 1)

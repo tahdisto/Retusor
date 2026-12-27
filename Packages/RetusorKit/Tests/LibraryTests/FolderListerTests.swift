@@ -119,6 +119,19 @@ import UniformTypeIdentifiers
         #expect(whole.photos[0].version != half.photos[0].version)
     }
 
+    /// Looked at again after every autosave beside it, for nothing.
+    @Test func aDamagedPhotoDoesNotHaveEverythingWrittenAgain() async throws {
+        try photo("whole.jpg", taken: "2026:01:01 10:00:00", offset: "+00:00")
+        try Data("no photo".utf8).write(to: file("damaged.jpg"))
+        let kept = folder.appending(path: "Headers")
+        func written() throws -> [Int] { try files.contentsOfDirectory(atPath: kept.path(percentEncoded: false)).map { try files.attributesOfItem(atPath: kept.appending(path: $0).path(percentEncoded: false))[.systemFileNumber] as? Int ?? 0 } }
+        let lister = FolderLister(cache: kept)
+        _ = await lister.headers(of: try await lister.list(folder, sort: .name), in: folder)
+        let before = try written()
+        _ = await lister.headers(of: try await lister.list(folder, sort: .name), in: folder)
+        #expect(try before.count == 1 && written() == before)
+    }
+
     @Test func editedPhotosAreMarked() async throws {
         try put("IMG_1.HEIC", "IMG_1.HEIC.retusor", "IMG_2.HEIC")
         #expect(try await lister.list(folder, sort: .name).photos.map { $0.marks.contains(.edited) } == [true, false])

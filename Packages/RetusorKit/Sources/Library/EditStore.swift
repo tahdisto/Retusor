@@ -47,11 +47,11 @@ public actor EditStore {
         if let stamp { bringBack(photo, stamp) }
         for copy in copies(of: photo) {
             switch read(copy) {
-            case .damaged: return .damaged(backup: (try? setAside(copy, for: photo)) ?? copy)
+            case .damaged: return .damaged(backup: (try? setAside(copy)) ?? copy)
             case .edits(let document):
                 guard let stamp, let made = document.photo, !made.isSamePhoto(as: stamp) else { return .edits(document) }
                 // The other copy may be the right one.
-                result = .anotherPhoto(backup: (try? copy == ownCopy(of: photo) ? leave(copy, for: made, of: photo) : setAside(copy, for: photo)) ?? copy)
+                result = .anotherPhoto(backup: (try? copy == ownCopy(of: photo) ? leave(copy, for: made, of: photo) : setAside(copy)) ?? copy)
             case let other: return other
             }
         }
@@ -63,7 +63,7 @@ public actor EditStore {
         for copy in copies(of: photo) {
             switch read(copy) {
             case .newerFormat(let format): throw EditStoreError.newerFormat(format)
-            case .damaged: _ = try? setAside(copy, for: photo)
+            case .damaged: _ = try? setAside(copy)
             case .unreadable: throw EditStoreError.unreadable
             default: break
             }
@@ -172,7 +172,7 @@ public actor EditStore {
 
     private func move(_ copy: URL, to new: URL, _ photo: PhotoID) {
         guard copy != new, exists(copy) else { return }
-        if exists(new) { _ = try? setAside(new, for: photo) }
+        if exists(new) { _ = try? setAside(new) }
         guard (try? files.moveItem(at: copy, to: new)) != nil else { return }
         // It says where its photo is. Whatever else it says stays as it is, and so does its date, which tells the newer of two.
         let date = try? files.attributesOfItem(atPath: new.path(percentEncoded: false))[.modificationDate]
@@ -189,7 +189,7 @@ public actor EditStore {
     /// for theirs.
     private func leave(_ copy: URL, for made: PhotoStamp, of photo: PhotoID) throws -> URL {
         let place = ownCopy(of: photo, left: made)
-        if exists(place) { _ = try setAside(place, for: photo) }
+        if exists(place) { _ = try setAside(place) }
         try files.moveItem(at: copy, to: place)
         return place
     }
@@ -213,12 +213,17 @@ public actor EditStore {
 
     /// The edits as they are, for a thumbnail or a mark. Unlike `load`, it leaves every file where it is.
     public func peek(_ photo: PhotoID, stamp: PhotoStamp? = nil) -> EditDocument? {
+        if case .edits(let document) = look(at: photo, stamp: stamp) { document } else { nil }
+    }
+
+    /// The same, and why there are none.
+    public func look(at photo: PhotoID, stamp: PhotoStamp? = nil) -> LoadedEdits {
         for copy in copies(of: photo) {
-            guard case .edits(let document) = read(copy) else { return nil }
-            if let stamp, let made = document.photo, !made.isSamePhoto(as: stamp) { continue }
-            return document
+            let found = read(copy)
+            if case .edits(let document) = found, let stamp, let made = document.photo, !made.isSamePhoto(as: stamp) { continue }
+            return found
         }
-        return nil
+        return .none
     }
 
     /// Another one whenever the edits may be others. Nil without any.
@@ -230,7 +235,6 @@ public actor EditStore {
     /// What's in the app's own folder now, to be asked about one photo after another without waiting.
     public struct Names: Sendable {
         fileprivate let names: Set<String>
-        public static let none = Self(names: [])
         public func contains(_ photo: PhotoID) -> Bool { !names.isEmpty && names.contains(EditStore.ownName(of: photo)) }
     }
 
@@ -333,7 +337,7 @@ public actor EditStore {
     }
 
     /// Renames a file so that a new one doesn't replace it.
-    private func setAside(_ url: URL, for photo: PhotoID) throws -> URL {
+    private func setAside(_ url: URL) throws -> URL {
         let place = backup(for: url)
         try files.moveItem(at: url, to: place)
         return place

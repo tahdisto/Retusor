@@ -21,7 +21,7 @@ public enum ThumbnailReader {
     /// The long side, in pixels.
     public static let side = 512
     /// Of a thumbnail saved in the file that's good enough for the grid.
-    public static let leastEmbedded = 320
+    private static let leastEmbedded = 320
 
     private static let space = CGColorSpace(name: CGColorSpace.displayP3)!
 

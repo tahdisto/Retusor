@@ -95,11 +95,15 @@ import os
         return request
     }
 
-    /// After a photo's edits have changed, with what it looks like now.
-    public func replace(_ item: PhotoItem, with picture: ThumbnailPicture) async {
+    /// After a photo's edits have changed and were written, with what it looks like now. If they change again while that's
+    /// drawn, it's found out anew.
+    public func replace(_ item: PhotoItem, drawing draw: () async -> ThumbnailPicture?) async {
+        func version() async -> String? { item.marks.contains(.edited) ? await store.version(item.id) : nil }
+        let edits = await version(), picture = await draw()
+        guard let picture, await version() == edits else { return forget(item.id) }
         keep(picture, item)
         for watcher in watchers.values { watcher(item.id) }
-        cache.write(picture, ThumbnailCache.key(item, edits: item.marks.contains(.edited) ? await store.version(item.id) : nil))
+        cache.write(picture, ThumbnailCache.key(item, edits: edits))
     }
 
     /// After a photo's edits have changed, when what it looks like has to be found out.

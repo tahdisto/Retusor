@@ -194,10 +194,9 @@ enum CenterMode { case grid, photo }
     private func showEdits(_ left: (id: PhotoID, photo: DecodedPhoto?, document: EditDocument)) async {
         await browser.editsChanged(left.id)
         guard let item = browser.list.index(of: left.id).map({ browser.list[$0] }) else { return }
-        if let photo = left.photo, let picture = await edited.picture(photo, left.document) {
-            await loader.replace(item, with: picture)
-        } else {
-            loader.forget(item.id)
+        await loader.replace(item) {
+            guard let photo = left.photo else { return nil }
+            return await edited.picture(photo, left.document)
         }
     }
 
