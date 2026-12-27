@@ -147,7 +147,7 @@ try await measure("Export JPEG 24 MP with film", target: 3000, runs: 5) { _ in
 func spot(_ number: Int, _ diameter: Double = 60) -> RetouchStroke {
     RetouchStroke(id: number + 1, points: [CGPoint(x: 400 + number * 997 % (large.width - 800), y: 400 + number * 613 % (large.height - 800))], diameter: diameter, hardness: 70)
 }
-if filter.map({ "Retouch stroke 200 px, Light, strokes worked out beside it, 50 known strokes laid, HEIC 24 MP with 20 strokes, final".localizedCaseInsensitiveContains($0) }) ?? true {
+if filter.map({ "Retouch stroke 200 px, Retouch a wire across 24 MP, Light, strokes worked out beside it, 50 known strokes laid, HEIC 24 MP with 20 strokes, final, 5 known wires laid".localizedCaseInsensitiveContains($0) }) ?? true {
     let photo = decoded.source, twenty = try await retoucher.retouched(photo, (0..<20).map { spot($0) }).strokes
     let model = EditorModel(renderer: try Renderer(device: device), decoder: decoder, store: EditStore(appData: folder.appending(path: "Edits")), exporter: exporter, folders: FolderAccess(storage: folder.appending(path: "Folders.plist")))
     model.canvasSize = canvas
@@ -159,6 +159,11 @@ if filter.map({ "Retouch stroke 200 px, Light, strokes worked out beside it, 50 
         model.change { $0.retouch.strokes = twenty + [spot(run + 40, 200)] }
         while !model.strokesInWork.isEmpty { await Task.yield() }
     }
+    /// From one end of the photo to the other, each a little lower.
+    func wire(_ number: Int) -> RetouchStroke { RetouchStroke(id: number + 1, points: [CGPoint(x: 200, y: 200 + number * 60), CGPoint(x: 5500, y: 3400 + number * 60)], diameter: 30, hardness: 70) }
+    try await measure("Retouch a wire across 24 MP", target: 1000, runs: 5) { run in _ = try await Retoucher(device: device).retouched(photo, [wire(run)]) }
+    let wires = try await retoucher.retouched(photo, (0..<5).map(wire)).strokes
+    try await measure("5 known wires laid", target: 500, runs: 5) { _ in _ = try await Retoucher(device: device).retouched(photo, wires) }
     let working = Task.detached {
         var number = 0
         while !Task.isCancelled { number += 1; _ = try? await retoucher.retouched(photo, twenty + [spot(number + 100, 200)]) }

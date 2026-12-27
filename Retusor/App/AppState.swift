@@ -62,6 +62,8 @@ enum CenterMode { case grid, photo }
     private(set) var isCopying = false
     /// Goes up with every photo asked for, so that a slow copy knows it's no longer wanted.
     @ObservationIgnored private var request = 0
+    /// The photo that was asked for last, until it's open or can't be.
+    @ObservationIgnored private(set) var wanted: PhotoID?
     /// The space bar is down: a drag moves the photo, whatever tool is active.
     var isHandHeld = false
     /// Whether there are other photos to go to from the one that's open.
@@ -246,14 +248,14 @@ enum CenterMode { case grid, photo }
     }
 
     /// A yes is only for the photo it was asked about.
-    private func confirm(_ question: String, _ consequence: String, _ yes: String) async -> Bool {
+    func confirm(_ question: String, _ consequence: String, _ yes: String, isDestructive: Bool = false) async -> Bool {
         let photo = model.openID
         isAsking = true
         defer { isAsking = false }
         let alert = NSAlert()
         alert.messageText = question
         alert.informativeText = consequence
-        alert.addButton(withTitle: yes)
+        alert.addButton(withTitle: yes).hasDestructiveAction = isDestructive
         alert.addButton(withTitle: "Cancel")
         let answer = if let window = NSApp.mainWindow { await alert.beginSheetModal(for: window) } else { alert.runModal() }
         return answer == .alertFirstButtonReturn && model.openID == photo
@@ -318,7 +320,9 @@ enum CenterMode { case grid, photo }
         let request = request
         isCopying = false
         mode = .photo
+        wanted = id
         Task {
+            defer { if request == self.request { wanted = nil } }
             let left = model.changedPicture()
             leaveTools()
             switch id {
@@ -329,6 +333,7 @@ enum CenterMode { case grid, photo }
                 title = ""
                 await model.open(library: name, first: first, after: pause)
             }
+            if request == self.request { wanted = nil }
             if let left { Task { await showEdits(left) } }
             // Passed by for another one.
             guard model.openID == id else { return }
@@ -355,6 +360,7 @@ enum CenterMode { case grid, photo }
         request += 1
         let request = request
         isCopying = true
+        wanted = nil
         Task {
             do {
                 let copy = try await photos.copy(item)

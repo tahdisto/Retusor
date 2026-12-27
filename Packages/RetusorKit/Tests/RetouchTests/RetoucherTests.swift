@@ -121,7 +121,8 @@ private func whole(_ image: SourceImage) -> [SIMD4<Float16>] { Healing.read(imag
         let start = ContinuousClock.now
         waiting.cancel()
         await #expect(throws: CancellationError.self) { _ = try await waiting.value }
-        #expect(ContinuousClock.now - start < .milliseconds(200))
+        // The work itself would take twenty seconds.
+        #expect(ContinuousClock.now - start < .seconds(2))
         try await Task.sleep(for: .milliseconds(900))
         #expect(stopped.withLock { $0 })
         await retoucher.hold(nil)

@@ -23,7 +23,8 @@ extension AppState {
     }
 
     /// The photo that's open, as the browser has it if it does.
-    private var openItem: PhotoItem? { model.openID.map { id in browser.list.index(of: id).map { browser.list[$0] } ?? PhotoItem(id: id, name: title) } }
+    /// Right after an arrow key that's the next one, while the last one's edits are still being written.
+    private var openItem: PhotoItem? { (wanted ?? model.openID).map { id in browser.list.index(of: id).map { browser.list[$0] } ?? PhotoItem(id: id, name: title) } }
     private var selectedItems: [PhotoItem] { browser.selection.filter { $0 < browser.list.count }.map { browser.list[$0] } }
     /// The one that was selected last.
     private var currentItem: PhotoItem? {
@@ -48,7 +49,8 @@ extension AppState {
 
     func copyEdits(of item: PhotoItem, _ groups: Set<EditGroup> = EditGroup.usual, isChosen: Bool = false) {
         endTyping()
-        Task { say(TransferWords.copied(await transfer.copy(from: item, groups, isChosen: isChosen), name: name(of: item))) }
+        let copying = transfer.beginCopying(from: item, groups, isChosen: isChosen)
+        Task { say(TransferWords.copied(await copying.value, name: name(of: item))) }
     }
 
     func askWhatToCopy() {
@@ -65,16 +67,18 @@ extension AppState {
 
     func pasteEdits() {
         guard canPasteEdits else { return }
-        guard let copied = transfer.copied else { return say(TransferWords.nothingCopied) }
-        applyToChosen(copied)
+        pasteEdits(onto: chosen)
     }
 
+    private var chosen: [PhotoItem] { mode == .photo ? [openItem].compactMap(\.self) : selectedItems }
+
     /// To the photo on screen, or to those selected in the grid.
-    func applyToChosen(_ copy: EditCopy, preset: String? = nil) { apply(copy, preset: preset, to: mode == .photo ? [openItem].compactMap(\.self) : selectedItems) }
+    func applyToChosen(_ copy: EditCopy, preset: String? = nil) { apply(copy, preset: preset, to: chosen) }
 
     func pasteEdits(onto items: [PhotoItem]) {
-        guard let copied = transfer.copied else { return say(TransferWords.nothingCopied) }
-        apply(copied, to: items)
+        func paste(_ copied: EditCopy?) { if let copied { apply(copied, to: items) } else { say(TransferWords.nothingCopied) } }
+        // ⌘C a moment ago may still be reading: these are the edits that are meant.
+        if transfer.isCopying { Task { paste(await transfer.latestCopy()) } } else { paste(transfer.copied) }
     }
 
     /// `preset` is the name of one, if that's what this is.
@@ -82,11 +86,11 @@ extension AppState {
         endTyping()
         let source = browser.source, title = preset == nil ? "Paste Edits" : "Apply Preset"
         // On the one on screen it's a step like any other, and can be seen.
-        if mode == .photo, let item = items.first, items.count == 1, item.id == model.openID {
-            if model.phase == .ready {
-                guard !model.isReadOnly else { return say(TransferWords.viewOnly) }
+        if mode == .photo, let item = items.first, items.count == 1, item.id == wanted ?? model.openID {
+            if item.id == model.openID, model.phase == .ready, model.isReadOnly { return say(TransferWords.viewOnly) }
+            if item.id == model.openID, model.apply(copy) {
                 if copy.leavesStrokesOut(on: model.photo?.source.size) { say(TransferWords.otherShape) }
-                return model.apply(copy)
+                return
             }
             Task { if let outcome = await transfer.apply(copy, title: title, toOpen: item, in: source) { await show(outcome, TransferWords.pasted(outcome, preset: preset)) } }
             return

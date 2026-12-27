@@ -559,11 +559,13 @@ import Retouch
     /// What the open photo's edits are with these in their place.
     public func settings(with copy: EditCopy) -> EditSettings? { photo.map { copy.applied(to: settings, isRaw: $0.source.asShot != nil, size: $0.source.size) } }
 
-    public func apply(_ copy: EditCopy) {
-        guard let new = settings(with: copy) else { return }
+    /// False if the photo can't be changed now: it's view only, still opening, or about to be left for another.
+    @discardableResult public func apply(_ copy: EditCopy) -> Bool {
+        guard phase == .ready, !isReadOnly, !isLeaving, let new = settings(with: copy) else { return false }
         // Hidden, it would look as if nothing had happened.
         hiddenSections = []
         change { $0 = new }
+        return true
     }
 
     public func copy(_ groups: Set<EditGroup>) -> EditCopy? {

@@ -37,6 +37,7 @@ import Testing
         #expect(TransferWords.copied(.copied, name: "IMG_0012.HEIC") == "Edits of IMG_0012.HEIC copied.")
         #expect(TransferWords.copied(.copied, name: nil) == "Edits copied.")
         #expect(TransferWords.copied(.nothing, name: "a") == "This photo has no edits to copy.")
+        #expect(TransferWords.copied(.copiedForRawOnly, name: "a.DNG") == "Edits of a.DNG copied. Its white balance goes only onto RAW files. To take it along to others, open the photo and copy from there.")
         #expect(TransferWords.copied(.onlyCropOrRetouching, name: "a") == "Only the crop or the retouching was changed here. Press ⇧⌘C to copy those.")
     }
 }

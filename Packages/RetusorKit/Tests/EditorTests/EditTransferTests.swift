@@ -306,6 +306,89 @@ import UniformTypeIdentifiers
         #expect(transfer.undoTitle(in: here) == nil)
     }
 
+    // MARK: At the wrong moment
+
+    /// ⌘V right after an arrow key: the photo that's left is still the open one while its edits are written.
+    @Test func aPasteWhileLeavingGoesToTheNextPhoto() async throws {
+        let first = try file("a.png"), second = try file("b.png")
+        await model.open(url(first), as: first.id)
+        model.change { $0.light.exposure = 1 }
+        let next = Task { await model.open(url(second), as: second.id) }
+        while !model.isLeaving { await Task.yield() }
+        #expect(!model.apply(film))
+        await transfer.apply(film, title: "Paste Edits", toOpen: second, in: here)
+        await next.value
+        #expect(model.openID == second.id && model.settings.film.isOn)
+        #expect(await store.peek(first.id)?.settings.film.isOn == false)
+    }
+
+    /// Quitting while a photo comes from iCloud: what was pasted is written, and nobody waits for the photo.
+    @Test func quittingDoesNotWaitForADownload() async throws {
+        let one = try file("a.png"), two = try file("b.png"), taken = try url(file("taken.png", in: folder)), gate = Gate()
+        library.put("cloud", taken)
+        library.hooks.onOpen = { _ in await gate.pass() }
+        await gate.close()
+        let opening = Task { await model.open(library: "cloud") }
+        while await gate.arrivals == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        let paste = Task { await transfer.apply(film, title: "Paste Edits", to: [one], in: nil) }, other = Task { await transfer.apply(film, title: "Paste Edits", toOpen: PhotoItem(id: .photos("cloud")), in: nil) }
+        try await Task.sleep(for: .milliseconds(50))
+        let start = ContinuousClock.now
+        await transfer.finish()
+        #expect(ContinuousClock.now - start < .seconds(2))
+        #expect(await store.peek(one.id)?.settings.film.isOn == true)
+        #expect(await store.peek(.photos("cloud"))?.settings.film.isOn == true)
+        await gate.open()
+        (_, _, _) = (await opening.value, await paste.value, await other.value)
+        // The app stayed after all: the next one works as before.
+        await model.open(url(two), as: two.id)
+        #expect(await transfer.apply(film, title: "Paste Edits", to: [two], in: nil).changed == [two.id])
+    }
+
+    @Test func aViewOnlyPhotoSaysSoAlsoWhileItOpens() async throws {
+        let item = try file("a.png"), other = try file("b.png")
+        try Data(#"{"format": 99}"#.utf8).write(to: sidecar(item))
+        let opening = Task { await model.open(url(item), as: item.id) }
+        while model.phase != .loading { await Task.yield() }
+        let outcome = await transfer.apply(film, title: "Paste Edits", toOpen: item, in: here)
+        await opening.value
+        #expect(model.isReadOnly && outcome?.left == [item.id: .viewOnly])
+        // The same for strokes from a photo of another shape.
+        var strokes = EditSettings()
+        strokes.retouch.strokes = [RetouchStroke(id: 1, points: [CGPoint(x: 100, y: 100)], diameter: 20, hardness: 100)]
+        let copy = EditCopy(strokes, groups: [.light, .retouch], size: PixelSize(width: 300, height: 600)), next = Task { await model.open(url(other), as: other.id) }
+        while model.openID != other.id { await Task.yield() }
+        #expect(await transfer.apply(copy, title: "Paste Edits", toOpen: other, in: here)?.withoutStrokes == [other.id])
+        await next.value
+    }
+
+    /// ⌘C and at once ⌘V: it's the new copy that's pasted, however long it takes to read.
+    @Test func aPasteWaitsForTheCopy() async throws {
+        let first = try file("a.png"), second = try file("b.png")
+        for (item, exposure) in [(first, 1.0), (second, 2)] {
+            var document = EditDocument(seed: 1)
+            document.settings.light.exposure = exposure
+            try await store.save(document, for: item.id)
+        }
+        _ = await transfer.copy(from: first, EditGroup.usual)
+        let copying = transfer.beginCopying(from: second, EditGroup.usual)
+        #expect(transfer.isCopying && transfer.copied?.settings.light.exposure == 1)
+        #expect(await transfer.latestCopy()?.settings.light.exposure == 2)
+        #expect(await copying.value == .copied)
+        #expect(!transfer.isCopying)
+    }
+
+    /// The light a RAW in Apple Photos was taken in isn't known until it's opened, and kelvins mean nothing to a HEIC.
+    @Test func kelvinsWithoutTheirLightAreToldOf() async throws {
+        let raw = try url(file("raw.png", in: folder))
+        library.put("raw", raw)
+        var document = EditDocument(seed: 1)
+        document.settings.color.whiteBalance = .kelvin(temperature: 4000, tint: 0)
+        document.origin = LibraryOrigin(base: .current, mark: EditMark())
+        try await store.save(document, for: .photos("raw"))
+        #expect(await transfer.copy(from: PhotoItem(id: .photos("raw")), EditGroup.usual) == .copiedForRawOnly)
+        #expect(await transfer.copy(from: PhotoItem(id: .photos("raw")), [.light, .film], isChosen: true) == .copied)
+    }
+
     // MARK: Trying
 
     @Test func tryingChangesNothing() async throws {

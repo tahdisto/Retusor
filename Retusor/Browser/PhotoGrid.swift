@@ -239,6 +239,15 @@ final class GridKeeper: NSObject, NSCollectionViewDataSource, NSCollectionViewDe
         }
     }
 
+    fileprivate func open(at path: IndexPath) { if path.item < list.count { open?(list[path.item]) } }
+
+    /// A click on one of many that are selected is about that one. The system leaves all of them selected, for a drag.
+    fileprivate func chooseOnly(_ path: IndexPath) {
+        guard collection.selectionIndexPaths.count > 1, collection.selectionIndexPaths.contains(path) else { return }
+        collection.selectionIndexPaths = [path]
+        chosen()
+    }
+
     fileprivate func openChosen() {
         guard let index = browser.current.flatMap({ list.index(of: $0) }) ?? collection.selectionIndexPaths.map(\.item).min(), index < list.count else { return }
         open?(list[index])
@@ -322,7 +331,10 @@ private final class PhotoCollectionView: NSCollectionView {
 
     override func mouseDown(with event: NSEvent) {
         super.mouseDown(with: event)
-        if event.clickCount == 2, allowsMultipleSelection, indexPathForItem(at: convert(event.locationInWindow, from: nil)) != nil { keeper?.openChosen() }
+        guard allowsMultipleSelection, let path = indexPathForItem(at: convert(event.locationInWindow, from: nil)) else { return }
+        if event.modifierFlags.isDisjoint(with: [.command, .shift]) { keeper?.chooseOnly(path) }
+        // The one under the pointer, whichever was selected last.
+        if event.clickCount == 2 { keeper?.open(at: path) }
     }
 
     override func menu(for event: NSEvent) -> NSMenu? { keeper?.menu(at: convert(event.locationInWindow, from: nil)) }

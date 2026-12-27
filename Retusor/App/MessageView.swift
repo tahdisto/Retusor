@@ -30,7 +30,8 @@ struct MessageView: View {
                 .pointerStyle(.default)
                 .task(id: Lasting(message: message.id, isHovered: isHovered)) {
                     guard !isHovered else { return }
-                    try? await Task.sleep(for: .seconds(6))
+                    // Longer if there's something to press.
+                    try? await Task.sleep(for: .seconds(message.undo == nil ? 6 : 12))
                     if !Task.isCancelled, state.message?.id == message.id { state.message = nil }
                 }
                 .onAppear { AccessibilityNotification.Announcement(message.text).post() }

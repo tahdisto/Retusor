@@ -42,6 +42,8 @@ import Observation
         /// The photo has no edits, or none that can be read.
         case nothing
         case onlyCropOrRetouching
+        /// Its white balance is in kelvins, and the light they were chosen for isn't known without opening the photo.
+        case copiedForRawOnly
     }
 
     struct Change: Sendable {
@@ -66,6 +68,12 @@ import Observation
     @ObservationIgnored private var last: Task<Void, Never>?
     /// The step that's writing now.
     @ObservationIgnored private var underWay: Task<Void, Never>?
+    /// The copy that's being read now.
+    @ObservationIgnored private var copying: Task<Void, Never>?
+    /// Pastes that wait for their photo to open.
+    @ObservationIgnored private var expecting = 0
+    /// The app is about to quit, and a photo that's being opened isn't needed.
+    @ObservationIgnored private var isFinishing = false
     private static let batch = 64
 
     public init(model: EditorModel) {
@@ -76,6 +84,32 @@ import Observation
     // MARK: Copying
 
     public func copy(_ edits: EditCopy) { copied = edits }
+
+    /// Whether a copy was asked for and isn't there yet.
+    public var isCopying: Bool { copying != nil }
+
+    /// Reading edits can take a moment. Whoever pastes meanwhile means these: `latestCopy` waits for them.
+    public func beginCopying(from item: PhotoItem, _ groups: Set<EditGroup>, isChosen: Bool = false) -> Task<Copying, Never> {
+        let previous = copying, task = Task {
+            await previous?.value
+            return await copy(from: item, groups, isChosen: isChosen)
+        }
+        let waiting = Task { _ = await task.value }
+        copying = waiting
+        Task {
+            await waiting.value
+            if copying == waiting { copying = nil }
+        }
+        return task
+    }
+
+    public func latestCopy() async -> EditCopy? {
+        while let copying {
+            await copying.value
+            if self.copying == copying { self.copying = nil }
+        }
+        return copied
+    }
 
     /// From a photo that may not be open. What was copied before stays if there's nothing to copy. `isChosen`: the person has
     /// picked these groups, so ones with nothing in them are meant too.
@@ -97,6 +131,7 @@ import Observation
             return !changed.isEmpty && changed.isSubset(of: [.crop, .retouch]) ? .onlyCropOrRetouching : .nothing
         }
         copied = copy
+        if copy.groups.contains(.whiteBalance), copy.shift == nil, case .kelvin = copy.settings.color.whiteBalance { return .copiedForRawOnly }
         return .copied
     }
 
@@ -127,12 +162,18 @@ import Observation
     }
 
     /// On the photo on screen, as a step of its own. One that's still opening gets them once it's there, or beside it if the
-    /// person has gone on by then.
+    /// person has gone on by then. It may not even have begun to open, while the one before it is left. Nil if there's nothing
+    /// to say about it.
     @discardableResult public func apply(_ copy: EditCopy, title: String, toOpen item: PhotoItem, in source: BrowserSource?) async -> Outcome? {
-        while model.openID == item.id, model.phase == .loading { try? await Task.sleep(for: .milliseconds(5)) }
+        expecting += 1
+        defer { expecting -= 1 }
+        while model.isLeaving || (model.openID == item.id && model.phase == .loading) {
+            if isFinishing { model.letGo() }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
         guard model.openID == item.id, model.phase == .ready else { return await apply(copy, title: title, to: [item], in: source) }
-        model.apply(copy)
-        return nil
+        guard model.apply(copy) else { return Outcome(left: [item.id: model.asksWhichEdits ? .unanswered : .viewOnly]) }
+        return copy.leavesStrokesOut(on: model.photo?.source.size) ? Outcome(changed: [item.id], withoutStrokes: [item.id]) : nil
     }
 
     public func undoTitle(in source: BrowserSource?) -> String? { steps.past.last { $0.source == source }?.title }
@@ -161,8 +202,13 @@ import Observation
         await change(changes.map { ($0.item, isBack ? Change(item: $0.item, seed: $0.seed, base: $0.base, before: $0.after, after: $0.before) : $0) }) { now, _, _ in now }.0
     }
 
-    /// Before quitting.
-    public func finish() async { await last?.value }
+    /// Before quitting. What was pasted is written, and a photo that's still being opened is let go of.
+    public func finish() async {
+        isFinishing = true
+        defer { isFinishing = false }
+        while expecting > 0 { try? await Task.sleep(for: .milliseconds(5)) }
+        await last?.value
+    }
 
     /// One after the other, in the order they were asked for. A photo that's being opened is waited for first, as it has read
     /// its edits already. From then on, opening waits for the step.
@@ -170,7 +216,7 @@ import Observation
         let previous = last, task = Task { @MainActor in
             await previous?.value
             while model.phase == .loading || model.isLeaving {
-                if model.phase == .loading, !isPhotoShown() { model.letGo() } else { try? await Task.sleep(for: .milliseconds(5)) }
+                if model.phase == .loading, isFinishing || !isPhotoShown() { model.letGo() } else { try? await Task.sleep(for: .milliseconds(5)) }
             }
             let step = Task { @MainActor in
                 // Left at the very moment this began: its own edits are written before it's closed.

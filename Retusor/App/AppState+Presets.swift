@@ -63,6 +63,7 @@ extension AppState {
     func delete(_ preset: Preset) {
         stopTrying()
         keep("deleted") { [self] in
+            guard await confirm("Delete the preset “\(preset.name)”?", "Photos it was applied to stay as they are.", "Delete", isDestructive: true) else { return }
             guard let gone = try await presets.remove(preset.id) else { return }
             say("“\(gone.name)” deleted.") { [self] in keep("brought back") { try await self.presets.bringBack(gone) } }
         }
