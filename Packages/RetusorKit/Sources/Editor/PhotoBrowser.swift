@@ -140,19 +140,22 @@ public enum BrowserSource: Hashable, Sendable {
         }
     }
 
-    /// Call with a folder the person has just chosen or dropped.
-    public func addFolder(_ url: URL) async {
-        guard let id = try? await folders.add(url) else { return }
-        await lookAtFolders()
-        watch()
-        if let folder = savedFolders.first(where: { $0.id == id }) { await show(.folder(folder.url)) }
+    /// Call with a folder the person has just chosen or dropped. Returns words for them if it can't be added.
+    @discardableResult public func addFolder(_ url: URL) async -> String? {
+        await choose(url) { try await folders.add(url) }
     }
 
-    public func locateFolder(_ id: UUID, at url: URL) async {
-        guard (try? await folders.locate(id, at: url)) != nil else { return }
+    @discardableResult public func locateFolder(_ id: UUID, at url: URL) async -> String? {
+        await choose(url) { try await folders.locate(id, at: url); return id }
+    }
+
+    private func choose(_ url: URL, _ remember: () async throws -> UUID) async -> String? {
+        let id: UUID
+        do { id = try await remember() } catch { return "The folder “\(url.lastPathComponent)” couldn't be added. \(EditorModel.words(error))" }
         await lookAtFolders()
         watch()
         if let folder = savedFolders.first(where: { $0.id == id }) { await show(.folder(folder.url)) }
+        return nil
     }
 
     public func removeFolder(_ id: UUID) async {
@@ -256,13 +259,14 @@ public enum BrowserSource: Hashable, Sendable {
         await relist()
     }
 
-    /// The same for many, in one change of the list.
+    /// After edits were saved or reset, in one change of the list.
     public func editsChanged(_ ids: [PhotoID]) async {
         if list is MarkedList {
             let names = await store.names()
             guard let library = list as? MarkedList else { return }
             // Looking for each would take longer than showing the list anew.
             let places = ids.count > Self.mostSearches ? nil : IndexSet(ids.compactMap { library.index(of: $0) })
+            guard places?.isEmpty != true else { return }
             return adopt(ListUpdate(list: MarkedList(library.unmarked, names), steps: places.map { .init(changed: $0) }))
         }
         let edited = await Self.edited(ids, store)
@@ -275,25 +279,16 @@ public enum BrowserSource: Hashable, Sendable {
         }
         guard !changed.isEmpty else { return }
         items = photos
-        adopt(ListUpdate(list: ItemList(photos), steps: .init(changed: changed)))
+        // With one changed, where the others are needn't be worked out again.
+        adopt(ListUpdate(list: changed.count == 1 ? ItemList(list, changing: changed.first!, to: photos[changed.first!]) : ItemList(photos), steps: .init(changed: changed)))
     }
+
+    public func editsChanged(_ id: PhotoID) async { await editsChanged([id]) }
 
     private nonisolated static func edited(_ ids: [PhotoID], _ store: EditStore) async -> Set<PhotoID> {
         var found = Set<PhotoID>()
         for id in ids where await store.version(id) != nil { found.insert(id) }
         return found
-    }
-
-    /// After edits were saved or reset.
-    public func editsChanged(_ id: PhotoID) async {
-        if case .photos = id { return await markLibrary(id) }
-        let isEdited = await store.version(id) != nil
-        guard let index = list.index(of: id), items.indices.contains(index), items[index].marks.contains(.edited) != isEdited else { return }
-        var photos = items
-        if isEdited { photos[index].marks.insert(.edited) } else { photos[index].marks.remove(.edited) }
-        guard let list = list as? ItemList else { return }
-        items = photos
-        adopt(ListUpdate(list: ItemList(list, changing: index, to: photos[index]), steps: .init(changed: [index])))
     }
 
     // MARK: Apple Photos
@@ -347,15 +342,6 @@ public enum BrowserSource: Hashable, Sendable {
                 first?.resume()
             }
         }
-    }
-
-    /// Edits kept in the app came or went, which the library knows nothing of.
-    private func markLibrary(_ id: PhotoID) async {
-        guard list is MarkedList else { return }
-        let names = await store.names()
-        // By now it may be another list.
-        guard let library = list as? MarkedList, let index = library.index(of: id) else { return }
-        adopt(ListUpdate(list: MarkedList(library.unmarked, names), steps: .init(changed: [index])))
     }
 
     /// Looking for a photo in the library's list takes a while, and after ⌘A there may be very many.

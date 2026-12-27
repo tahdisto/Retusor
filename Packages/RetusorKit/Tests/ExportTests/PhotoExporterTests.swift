@@ -222,17 +222,27 @@ import simd
         #expect(try FileManager.default.contentsOfDirectory(atPath: locked.path(percentEncoded: false)).isEmpty)
     }
 
-    @Test func progressReachesTheEndAndCancellingLeavesNothing() async throws {
+    @Test func progressReachesTheEnd() async throws {
         let photo = try await photo(PixelSize(width: 3000, height: 2200)), url = folder.appending(path: "progress.jpg")
         let seen = Seen()
         try await exporter.export(photo, settings: EditSettings(), options: ExportOptions(), to: url) { seen.add($0) }
         #expect(seen.values == seen.values.sorted() && seen.values.last == 1 && seen.values.count >= 4)
 
-        let other = folder.appending(path: "cancelled.jpg"), exporter = exporter
-        let task = Task { try await exporter.export(photo, settings: EditSettings(), options: ExportOptions(), to: other) }
-        task.cancel()
+    }
+
+    /// Between two tiles, and after the last one.
+    @Test(arguments: [0.3, 0.8]) func cancellingLeavesNothing(at share: Double) async throws {
+        let photo = try await photo(PixelSize(width: 3000, height: 2200)), place = folder.appending(path: "Cancelled", directoryHint: .isDirectory), exporter = exporter, seen = Seen()
+        try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
+        let task = Task {
+            try await exporter.export(photo, settings: EditSettings(), options: ExportOptions(), to: place.appending(path: "a.jpg")) { progress in
+                seen.add(progress)
+                if progress >= share { withUnsafeCurrentTask { $0?.cancel() } }
+            }
+        }
         await #expect(throws: CancellationError.self) { try await task.value }
-        #expect(!FileManager.default.fileExists(atPath: other.path(percentEncoded: false)))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: place.path(percentEncoded: false)).isEmpty)
+        #expect(seen.values.count { $0 >= share } == 1, "\(seen.values)")
     }
 
     private final class Seen: @unchecked Sendable {

@@ -172,7 +172,7 @@ import Testing
         tool.close()
         await model.flush()
         let opening = Task { await model.open(url, as: .file(url)) }
-        while model.phase != .loading { await Task.yield() }
+        try #require(await waits { model.phase == .loading })
         tool.open()
         await opening.value
         tool.cancel()

@@ -268,10 +268,12 @@ enum CenterMode { case grid, photo }
         }
     }
 
-    func addFolderPanel() { chooseFolder("Choose a folder with photos.", "Add") { [browser] in await browser.addFolder($0) } }
+    private func tell(_ problem: String?) { if let problem { say(problem) } }
+
+    func addFolderPanel() { chooseFolder("Choose a folder with photos.", "Add") { [weak self] in self?.tell(await self?.browser.addFolder($0)) } }
 
     func locatePanel(_ folder: SavedFolder) {
-        chooseFolder("Choose where “\(folder.name)” is now.", folder.state == .needsAccess ? "Allow" : "Choose", at: folder.url) { [browser] in await browser.locateFolder(folder.id, at: $0) }
+        chooseFolder("Choose where “\(folder.name)” is now.", folder.state == .needsAccess ? "Allow" : "Choose", at: folder.url) { [weak self] in self?.tell(await self?.browser.locateFolder(folder.id, at: $0)) }
     }
 
     func remove(_ folder: SavedFolder) { Task { await browser.removeFolder(folder.id) } }
@@ -306,7 +308,7 @@ enum CenterMode { case grid, photo }
         if (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true {
             Task {
                 if mode == .photo { await leavePhoto() }
-                await browser.addFolder(url)
+                tell(await browser.addFolder(url))
             }
         } else {
             openPhoto(.file(url))

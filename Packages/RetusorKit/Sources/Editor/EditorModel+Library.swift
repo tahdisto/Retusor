@@ -156,7 +156,7 @@ extension EditorModel {
     /// Whether there's nothing here that the library doesn't have.
     var isAsInLibrary: Bool {
         guard coversOurs, let inLibrary else { return settings.isIdentity && !coversOurs }
-        return settings == inLibrary.document.settings && (document.origin?.base == .taken) == (inLibrary.base == .taken)
+        return settings == inLibrary.document.settings && !hasNewDecoder && (document.origin?.base == .taken) == (inLibrary.base == .taken)
     }
 
     public var canSaveToPhotos: Bool {
@@ -172,7 +172,7 @@ extension EditorModel {
 
     /// Saves the finished photo with its settings, to go on from later. It goes on when another photo is opened.
     public func saveToPhotos() async {
-        guard canSaveToPhotos, let library, let id, case .photos(let name) = id, var photo, var origin = document.origin else { return }
+        guard canSaveToPhotos, let library, let id, case .photos(let name) = id, var origin = document.origin, let read = photoForFile(settings) else { return }
         (saveProgress, beingSaved) = (0, id)
         var settings = settings
         let title = libraryName ?? "The photo", isLive = libraryPhoto?.isLive == true
@@ -181,9 +181,7 @@ extension EditorModel {
         kept.settings = settings
         let work = Task {
             do {
-                let needed = decodeOptions(showing: settings)
-                // What's on screen may be without the film.
-                if photo.format == .proRAW, needed != decodedWith, let url { photo = try await reading(needed, of: url) }
+                let photo = try await read()
                 // They may not be on screen yet, or never get there. With their sources, the library's edits are complete.
                 settings.retouch.strokes = try await exporter.retoucher.retouched(photo.source, settings.retouch.strokes).strokes
                 kept.settings = settings
@@ -201,16 +199,16 @@ extension EditorModel {
                 }
                 var stored = kept
                 stored.origin = nil
-                let finished = photo, settings = settings, exporter = exporter, seed = kept.seed
+                let settings = settings, exporter = exporter, seed = kept.seed
                 let show: @Sendable (Double) -> Void = { progress in Task { @MainActor in if let shown = self.saveProgress { self.saveProgress = max(shown, progress) } } }
                 let content: PhotoSave.Content
                 if isLive {
-                    let look = try exporter.videoLook(finished, settings: settings, seed: seed)
+                    let look = try exporter.videoLook(photo, settings: settings, seed: seed)
                     content = .live(size: look.stillSize, frame: { try look.blocking($0.image, seconds: $0.seconds, scale: $0.scale) }, still: { place, type, identifier in
-                        try await exporter.export(finished, settings: settings, options: .library(type), to: place, replacing: true, seed: seed, livePhotoIdentifier: identifier) { show(0.8 + $0 * 0.15) }
+                        try await exporter.export(photo, settings: settings, options: .library(type), to: place, replacing: true, seed: seed, livePhotoIdentifier: identifier) { show(0.8 + $0 * 0.15) }
                     })
                 } else {
-                    content = .still { place, type in try await exporter.export(finished, settings: settings, options: .library(type), to: place, replacing: true, seed: seed) { show($0 * 0.9) } }
+                    content = .still { place, type in try await exporter.export(photo, settings: settings, options: .library(type), to: place, replacing: true, seed: seed) { show($0 * 0.9) } }
                 }
                 let save = PhotoSave(edits: StoredEdits(revision: revision, base: origin.base, document: stored), expected: origin.mark, content: content)
                 let after = try await library.save(save, to: name, progress: show)
@@ -237,6 +235,7 @@ extension EditorModel {
             // What was shown there before is under our edit now.
             if document.origin?.base == .current { document.origin?.base = .underOurs }
             inLibrary = stored
+            if kept.decoder == document.decoder { hasNewDecoder = false }
             noteUnsaved()
             // Changed and changed back, there's nothing to write. Otherwise once more, as taking everything back is a change
             // now that the library has it.
@@ -264,14 +263,13 @@ extension EditorModel {
 
     /// Adds the finished photo to the library as a new one, with the date and the place of this. This one stays as it is.
     public func saveAsNewPhoto() async {
-        guard phase == .ready, saveProgress == nil, let library, let id, case .photos(let name) = id, var photo else { return }
+        guard phase == .ready, saveProgress == nil, let library, let id, case .photos(let name) = id, let read = photoForFile(settings) else { return }
         (saveProgress, beingSaved) = (0, id)
         let settings = settings, seed = document.seed, base = document.origin?.base ?? .current, isLive = libraryPhoto?.isLive == true, title = libraryName ?? "Photo"
         let folder = copies.appending(path: "New-\(UUID().uuidString)", directoryHint: .isDirectory)
         let work = Task {
             do {
-                let needed = decodeOptions(showing: settings)
-                if photo.format == .proRAW, needed != decodedWith, let url { photo = try await reading(needed, of: url) }
+                let photo = try await read()
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 let show: @Sendable (Double) -> Void = { progress in Task { @MainActor in if let shown = self.saveProgress { self.saveProgress = max(shown, progress) } } }
                 let still = folder.appending(path: ((title as NSString).deletingPathExtension) + ".HEIC"), identifier = UUID().uuidString

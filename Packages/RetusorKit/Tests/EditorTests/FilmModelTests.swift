@@ -14,8 +14,6 @@ import UniformTypeIdentifiers
 
 @MainActor @Suite struct FilmModelTests {
     private static let renderer = try! Renderer(device: TestGPU.device)
-    private nonisolated static let proRAW = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../../../Samples/iphone12pro-proraw.dng").standardizedFileURL
-    private nonisolated static var hasProRAW: Bool { FileManager.default.fileExists(atPath: proRAW.path(percentEncoded: false)) }
     private let folder: URL
     private let model: EditorModel
 
@@ -124,9 +122,9 @@ import UniformTypeIdentifiers
 
     /// Compared with film, the original is what Photos shows, and not the same RAW without Apple's part of it. A file is
     /// written with film whatever is on screen.
-    @Test(.enabled(if: hasProRAW, "Run scripts/fetch-samples.sh first.")) func theOriginalOfAProRAWLooksAsBefore() async throws {
+    @Test(.enabled(if: Sample.hasProRAW, "Run scripts/fetch-samples.sh first.")) func theOriginalOfAProRAWLooksAsBefore() async throws {
         let url = folder.appending(path: "a.dng")
-        try FileManager.default.copyItem(at: Self.proRAW, to: url)
+        try FileManager.default.copyItem(at: Sample.proRAW, to: url)
         await model.open(url, as: .file(url))
         await model.settle()
         let before = try #require(model.frame).read()
@@ -153,9 +151,9 @@ import UniformTypeIdentifiers
 
     /// The phone underexposes to spare the sky and lightens the rest itself. Film gets the light the photo is seen in, and a
     /// thumbnail made before it was chosen is as light as the film turns out.
-    @Test(.enabled(if: hasProRAW, "Run scripts/fetch-samples.sh first.")) func filmIsExposedAsThePhotoIsSeen() async throws {
+    @Test(.enabled(if: Sample.hasProRAW, "Run scripts/fetch-samples.sh first.")) func filmIsExposedAsThePhotoIsSeen() async throws {
         let url = folder.appending(path: "a.dng")
-        try FileManager.default.copyItem(at: Self.proRAW, to: url)
+        try FileManager.default.copyItem(at: Sample.proRAW, to: url)
         await model.open(url, as: .file(url))
         let source = try #require(model.photo).source
         func stops(_ source: SourceImage, _ settings: EditSettings) async throws -> Double {
@@ -170,9 +168,9 @@ import UniformTypeIdentifiers
     }
 
     /// A choice taken back before the file was read for it.
-    @Test(.enabled(if: hasProRAW, "Run scripts/fetch-samples.sh first."), arguments: [0, 40, 120]) func theLastChoiceWinsWhileAProRAWIsRead(milliseconds: Int) async throws {
+    @Test(.enabled(if: Sample.hasProRAW, "Run scripts/fetch-samples.sh first."), arguments: [0, 40, 120]) func theLastChoiceWinsWhileAProRAWIsRead(milliseconds: Int) async throws {
         let url = folder.appending(path: "a.dng")
-        try FileManager.default.copyItem(at: Self.proRAW, to: url)
+        try FileManager.default.copyItem(at: Sample.proRAW, to: url)
         await model.open(url, as: .file(url))
         await model.settle()
         let before = try #require(model.frame).read()

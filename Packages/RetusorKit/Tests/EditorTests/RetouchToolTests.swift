@@ -125,7 +125,32 @@ import Testing
         tool.showsMarks = true
         var seen: [Int?] = []
         for _ in 1...4 { click(120, 100); seen.append(tool.selected) }
-        #expect(seen == [1, 2, 1, 2] || Set(seen.compactMap(\.self)) == [1, 2, 3], "\(seen)")
+        #expect(seen == [1, 2, 3, 1], "\(seen)")
+        // Elsewhere it begins with the nearest again.
+        click(300, 300)
+        #expect(tool.selected == nil)
+        click(124, 100)
+        #expect(tool.selected == 2)
+    }
+
+    /// With strong perspective, a part of the canvas shows nothing of the photo's plane at all.
+    @Test func aStrokeBeyondTheHorizonStaysInReach() throws {
+        model.change { $0.geometry.vertical = 100; $0.geometry.horizontal = 100; $0.optics.distortion = 60 }
+        model.viewport.zoom = .scale(0.25)
+        let transform = try #require(model.geometry), middle = CGPoint(x: 320, y: 200)
+        #expect(tool.press(at: middle, reach: 0))
+        var places: [CGPoint] = []
+        for step in 1...40 { places.append(CGPoint(x: 320 + 40 * Double(step), y: 200 + 40 * Double(step))) }
+        for step in 1...40 { places.append(CGPoint(x: 320 - 40 * Double(step), y: 200 - 40 * Double(step))) }
+        let isBeyond = places.contains { tool.inPhoto($0, transform).x < -1e8 }
+        #expect(isBeyond)
+        for place in places { tool.drag(to: place) }
+        for place in [places[39], places[79]] { tool.drag(to: place, isStraight: true) }
+        let clock = ContinuousClock(), drawing = clock.measure { _ = tool.washes }
+        #expect(drawing < .milliseconds(500), "\(drawing)")
+        tool.release()
+        let points = try #require(strokes.last).points
+        #expect(points.allSatisfy { abs($0.x) < 1e6 && abs($0.y) < 1e6 } && model.settings.retouch.strokes.count == 1)
     }
 
     @Test func stepsGoThroughAllOfThemAndBringThemOnScreen() {

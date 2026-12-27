@@ -1,4 +1,5 @@
 import CoreGraphics
+import CoreImage
 import Decode
 import Edits
 import Engine
@@ -96,7 +97,7 @@ import UniformTypeIdentifiers
     @Test func theLastPhotoAskedForIsTheOneShown() async throws {
         let a = try photo("a.png", size: PixelSize(width: 4000, height: 3000)), b = try photo("b.png", size: PixelSize(width: 300, height: 200))
         let first = Task { await model.open(a, as: .file(a)) }
-        while model.phase != .loading { await Task.yield() }
+        try #require(await waits { model.phase == .loading })
         await model.open(b, as: .file(b))
         await first.value
         await model.settle()
@@ -436,7 +437,7 @@ import UniformTypeIdentifiers
         let url = try photo("a.png", size: PixelSize(width: 3000, height: 2500)), other = folder.appending(path: "two.jpg")
         await model.open(url, as: .file(url))
         let first = Task { try await model.export(ExportOptions(), to: folder.appending(path: "one.jpg"), replacing: false) }
-        while model.exportProgress == nil { await Task.yield() }
+        try #require(await waits { model.exportProgress != nil })
         await #expect(throws: ExportError.busy) { try await model.export(ExportOptions(), to: other, replacing: false) }
         try await first.value
         #expect(!exists(other) && EditorModel.words(ExportError.busy) == "Another photo is still being exported. Try again when it's done.")
@@ -565,6 +566,51 @@ import UniformTypeIdentifiers
         #expect(model.frame?.scale == 1)
     }
 
+    /// The control was still held when the next photo was opened.
+    @Test func theNextPhotoIsNotDrawnCoarsely() async throws {
+        let url = try photo("a.png"), next = try photo("b.png")
+        await model.open(url, as: .file(url))
+        await model.settle()
+        model.beginDrag()
+        model.frameBudget = -1
+        for step in 1...4 {
+            model.change { $0.light.exposure = Double(step) / 10 }
+            await model.settle()
+        }
+        #expect(model.frame?.scale == 0.5)
+        await model.open(next, as: .file(next))
+        await model.settle()
+        model.endDrag()
+        model.change { $0.light.exposure = 1 }
+        await model.settle()
+        #expect(model.frame?.scale == 1)
+    }
+
+    /// Asked for with a button, on a photo that was edited before.
+    @Test func anotherRawDecoderIsKept() async throws {
+        let url = folder.appending(path: "raw.dng")
+        try FixtureFiles.bayerDNG(at: url)
+        let versions = CIRAWFilter(imageURL: url)?.supportedDecoderVersions.map(\.rawValue) ?? []
+        await model.open(url, as: .file(url))
+        let usual = try #require(model.photo?.decoderVersion), other = try #require(versions.last { $0 != usual && $0.hasSuffix("dng") == usual.hasSuffix("dng") })
+        model.change { $0.light.exposure = 1 }
+        await model.flush()
+        model.use(decoder: other)
+        await model.settle()
+        #expect(model.photo?.decoderVersion == other)
+        await model.flush()
+        #expect(await model.store.peek(.file(url))?.decoder == other)
+    }
+
+    @Test func aFolderThatCannotBeRememberedIsToldOf() async throws {
+        let url = try photo("a.png"), place = folder.appending(path: "folders.plist"), files = FileManager.default
+        await model.open(url, as: .file(url))
+        // A folder where the list should be: nothing can be written there.
+        try files.createDirectory(at: place.appending(path: "x"), withIntermediateDirectories: true)
+        await model.folderWasOpened(folder)
+        #expect(model.notice?.contains("remember") == true, "\(model.notice ?? "nothing")")
+    }
+
     /// A slider's step redraws the views that show something of it, not the whole window.
     @Test func viewsAreToldOnlyOfWhatTheyShow() async throws {
         let url = try photo("a.png")
@@ -642,14 +688,13 @@ import UniformTypeIdentifiers
         #expect(model.notice == nil)
     }
 
-    private nonisolated static let proRAW = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../../../Samples/iphone12pro-proraw.dng").standardizedFileURL
 
     /// Film is exposed by the light that was there, so the file is read again without what Apple does to it. Sliders moved in
     /// the meantime stay, and the last choice is the one that counts.
-    @Test(.enabled(if: FileManager.default.fileExists(atPath: proRAW.path(percentEncoded: false)), "Run scripts/fetch-samples.sh first."))
+    @Test(.enabled(if: Sample.hasProRAW, "Run scripts/fetch-samples.sh first."))
     func aProRAWIsReadAgainForFilm() async throws {
         let url = folder.appending(path: "a.dng")
-        try FileManager.default.copyItem(at: Self.proRAW, to: url)
+        try FileManager.default.copyItem(at: Sample.proRAW, to: url)
         await model.open(url, as: .file(url))
         #expect(model.photo?.source.encoding == .sceneApple)
         model.change { $0.film.isOn = true }
@@ -736,7 +781,7 @@ import UniformTypeIdentifiers
         let a = try photo("a.png"), b = try photo("b.png")
         await model.open(a, as: .file(a))
         let opening = Task { await model.open(b, as: .file(b)) }
-        while model.phase != .loading { await Task.yield() }
+        try #require(await waits { model.phase == .loading })
         model.beginDrag()
         await opening.value
         for step in 1...20 { model.change { $0.light.contrast = Double(step) } }
@@ -846,7 +891,7 @@ import UniformTypeIdentifiers
     @Test func theThumbnailIsShownFirst() async throws {
         let url = try photo("a.png"), first = try #require(ThumbnailReader.decoded(url))
         let opening = Task { await model.open(url, as: .file(url), first: first) }
-        while model.phase != .loading { await Task.yield() }
+        try #require(await waits { model.phase == .loading })
         #expect(model.thumbnail?.surface === first.surface)
         await opening.value
         // The preview in the file would only have held things up.
@@ -858,7 +903,7 @@ import UniformTypeIdentifiers
     @Test func aLateThumbnailIsStillOfUse() async throws {
         let a = try photo("a.png"), b = try photo("b.png"), picture = try #require(ThumbnailReader.decoded(a))
         let opening = Task { await model.open(a, as: .file(a), after: .milliseconds(100)) }
-        while model.phase != .loading { await Task.yield() }
+        try #require(await waits { model.phase == .loading })
         model.show(picture, of: .file(b))
         #expect(model.thumbnail == nil)
         model.show(picture, of: .file(a))

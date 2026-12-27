@@ -159,13 +159,13 @@ import UniformTypeIdentifiers
         let first = try file("a.png"), second = try file("b.png")
         guard case .file(let a) = first.id, case .file(let b) = second.id else { return }
         let opening = Task { await model.open(a, as: first.id, after: .milliseconds(100)) }
-        while model.openID != first.id { await Task.yield() }
+        try #require(await waits { model.openID == first.id })
         await transfer.apply(film, title: "Paste Edits", toOpen: first, in: here)
         await opening.value
         #expect(model.settings.film.isOn && model.canUndo)
         // On to the next before this one was there.
         let slow = Task { await model.open(b, as: second.id, after: .milliseconds(300)) }
-        while model.openID != second.id { await Task.yield() }
+        try #require(await waits { model.openID == second.id })
         let paste = Task { await transfer.apply(film, title: "Paste Edits", toOpen: second, in: here) }
         try await Task.sleep(for: .milliseconds(30))
         await model.open(a, as: first.id)
@@ -224,7 +224,7 @@ import UniformTypeIdentifiers
         let items = try [file("a.png"), file("b.png")]
         transfer.isPhotoShown = { false }
         let opening = Task { await model.open(url(items[0]), as: items[0].id, after: .seconds(5)) }
-        while model.phase != .loading { await Task.yield() }
+        try #require(await waits { model.phase == .loading })
         let start = ContinuousClock.now, outcome = await transfer.apply(film, title: "Paste Edits", to: items, in: here)
         #expect(ContinuousClock.now - start < .seconds(2) && outcome.changed.count == 2 && model.openID == nil)
         opening.cancel()
@@ -341,7 +341,7 @@ import UniformTypeIdentifiers
         await model.open(url(first), as: first.id)
         model.change { $0.light.exposure = 1 }
         let next = Task { await model.open(url(second), as: second.id) }
-        while !model.isLeaving { await Task.yield() }
+        try #require(await waits { model.isLeaving })
         #expect(!model.apply(film))
         await transfer.apply(film, title: "Paste Edits", toOpen: second, in: here)
         await next.value
@@ -356,7 +356,7 @@ import UniformTypeIdentifiers
         library.hooks.onOpen = { _ in await gate.pass() }
         await gate.close()
         let opening = Task { await model.open(library: "cloud") }
-        while await gate.arrivals == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        try #require(await waits { await gate.arrivals != 0 })
         let paste = Task { await transfer.apply(film, title: "Paste Edits", to: [one], in: nil) }, other = Task { await transfer.apply(film, title: "Paste Edits", toOpen: PhotoItem(id: .photos("cloud")), in: nil) }
         try await Task.sleep(for: .milliseconds(50))
         let start = ContinuousClock.now
@@ -375,7 +375,7 @@ import UniformTypeIdentifiers
         let item = try file("a.png"), other = try file("b.png")
         try Data(#"{"format": 99}"#.utf8).write(to: sidecar(item))
         let opening = Task { await model.open(url(item), as: item.id) }
-        while model.phase != .loading { await Task.yield() }
+        try #require(await waits { model.phase == .loading })
         let outcome = await transfer.apply(film, title: "Paste Edits", toOpen: item, in: here)
         await opening.value
         #expect(model.isReadOnly && outcome?.left == [item.id: .viewOnly])
@@ -383,7 +383,7 @@ import UniformTypeIdentifiers
         var strokes = EditSettings()
         strokes.retouch.strokes = [RetouchStroke(id: 1, points: [CGPoint(x: 100, y: 100)], diameter: 20, hardness: 100)]
         let copy = EditCopy(strokes, groups: [.light, .retouch], size: PixelSize(width: 300, height: 600)), next = Task { await model.open(url(other), as: other.id) }
-        while model.openID != other.id { await Task.yield() }
+        try #require(await waits { model.openID == other.id })
         #expect(await transfer.apply(copy, title: "Paste Edits", toOpen: other, in: here)?.withoutStrokes == [other.id])
         await next.value
     }

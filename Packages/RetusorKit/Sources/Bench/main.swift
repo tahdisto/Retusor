@@ -13,7 +13,7 @@ import TestSupport
 // swift run --package-path Packages/RetusorKit -c release retusor-bench [name filter]
 
 let filter = CommandLine.arguments.dropFirst().first
-var missed = 0
+var missed = 0, measured = 0
 
 @MainActor func milliseconds(_ body: @MainActor () async throws -> Void) async rethrows -> Double {
     let start = ContinuousClock.now
@@ -31,6 +31,7 @@ var missed = 0
 }
 
 @MainActor func report(_ name: String, times: [Double], target: Double) {
+    measured += 1
     let times = times.sorted()
     let p95 = times[min(times.count - 1, Int((Double(times.count) * 0.95).rounded(.up)) - 1)], isMet = p95 <= target
     if !isMet { missed += 1 }
@@ -187,7 +188,7 @@ try await measure("Folder of 2,000 HEIC, headers", target: 1000, runs: 5) { _ in
     _ = await lister.headers(of: try await lister.list(many, sort: .taken), in: many)
 }
 
-if filter.map({ "Edits pasted onto 100 photos, onto 1,000 photos".localizedCaseInsensitiveContains($0) }) ?? true {
+if filter.map({ "Edits pasted onto 100 photos, Edits pasted onto 1,000 photos".localizedCaseInsensitiveContains($0) }) ?? true {
     let model = EditorModel(renderer: try Renderer(device: device), decoder: decoder, store: EditStore(appData: folder.appending(path: "Edits")), exporter: exporter, folders: FolderAccess(storage: folder.appending(path: "Folders.plist")))
     let transfer = EditTransfer(model: model), copy = EditCopy(onFilm, groups: EditGroup.usual), all = try await FolderLister(cache: headers).list(many, sort: .name).photos
     for (count, target) in [(100, 200.0), (1000, 1500)] {
@@ -215,5 +216,9 @@ working.cancel()
 _ = await working.value
 
 try? FileManager.default.removeItem(at: folder)
+if let filter, measured == 0 {
+    print("Nothing is called “\(filter)”.")
+    exit(2)
+}
 print(missed == 0 ? "All targets met." : "\(missed) missed.")
 exit(missed == 0 ? 0 : 1)

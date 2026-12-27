@@ -13,31 +13,8 @@ import os
 @testable import Editor
 @testable import Retouch
 
-/// Holds strokes back until it's opened.
-actor Gate {
-    private var isOpen = true
-    private var waiting: [CheckedContinuation<Void, Never>] = []
-    private(set) var arrivals = 0
-    func close() { isOpen = false }
-    func open() { isOpen = true; waiting.forEach { $0.resume() }; waiting = [] }
-    func pass() async { arrivals += 1; if !isOpen { await withCheckedContinuation { waiting.append($0) } } }
-}
-
-/// Dark gray with a white spot around 100, 100.
-func spottedPhoto(at url: URL) {
-    let context = CGContext(data: nil, width: 600, height: 400, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
-    context.setFillColor(CGColor(srgbRed: 0.2, green: 0.2, blue: 0.2, alpha: 1))
-    context.fill(CGRect(x: 0, y: 0, width: 600, height: 400))
-    context.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
-    context.fillEllipse(in: CGRect(x: 90, y: 290, width: 20, height: 20))
-    let file = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil)!
-    CGImageDestinationAddImage(file, context.makeImage()!, nil)
-    CGImageDestinationFinalize(file)
-}
-
 @MainActor @Suite(.serialized) struct RetouchModelTests {
     private static let renderer = try! Renderer(device: TestGPU.device)
-    private nonisolated static let proRAW = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../../../Samples/iphone12pro-proraw.dng").standardizedFileURL
     private let folder: URL
     private let store: EditStore
     private let retoucher: Retoucher
@@ -123,7 +100,7 @@ func spottedPhoto(at url: URL) {
         model.onFrame = { frame, _ in lowest = min(lowest, frame.read()[100, 100].x) }
         await gate.close()
         paint(spot)
-        while await gate.arrivals < 2 { await Task.yield() }
+        try #require(await waits { await gate.arrivals >= 2 })
         model.undo()
         await gate.open()
         await model.settle()
@@ -238,10 +215,10 @@ func spottedPhoto(at url: URL) {
         #expect(await retoucher.counts.healed == 1)
     }
 
-    @Test(.enabled(if: FileManager.default.fileExists(atPath: proRAW.path(percentEncoded: false)), "Run scripts/fetch-samples.sh first."))
+    @Test(.enabled(if: Sample.hasProRAW, "Run scripts/fetch-samples.sh first."))
     func proRawKeepsItsSourcesOnFilm() async throws {
         let raw = folder.appending(path: "raw.dng")
-        try FileManager.default.copyItem(at: Self.proRAW, to: raw)
+        try FileManager.default.copyItem(at: Sample.proRAW, to: raw)
         await model.open(raw, as: .file(raw))
         await model.settle()
         paint(RetouchStroke(id: 1, points: [CGPoint(x: 1950, y: 3260)], diameter: 124, hardness: 70))
@@ -318,7 +295,7 @@ func spottedPhoto(at url: URL) {
         await retoucher.hold { [gate, spot] stroke in if stroke.points == spot.points { await gate.pass() } }
         await gate.close()
         paint(spot)
-        while await gate.arrivals == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        try #require(await waits { await gate.arrivals != 0 })
         model.undo()
         paint(other)
         for _ in 0..<200 where !model.strokesInWork.isEmpty { try await Task.sleep(for: .milliseconds(10)) }

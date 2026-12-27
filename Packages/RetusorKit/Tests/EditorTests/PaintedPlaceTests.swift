@@ -78,14 +78,15 @@ import Testing
                 for spot in picture.spots(radius: max(3, Int(14 * frame.scale))) {
                     // Exactly as the canvas draws it.
                     let seen = CGPoint(x: place.minX + spot.x / Double(picture.size.width) * place.width, y: place.minY + spot.y / Double(picture.size.height) * place.height)
-                    guard tool.press(at: seen, reach: 0) else { continue }
+                    guard tool.press(at: seen, reach: 0) else { Issue.record("\(name), \(zoom): nothing can be painted at \(seen)"); continue }
                     tool.release()
                     let stroke = try #require(model.settings.retouch.strokes.last), point = stroke.points[0]
                     let dot = Self.dots.min { hypot($0.x - point.x, $0.y - point.y) < hypot($1.x - point.x, $1.y - point.y) }!
                     errors.append(hypot(dot.x - point.x, dot.y - point.y))
                     // The stroke's mark, drawn back.
                     tool.hover(at: CGPoint(x: -5000, y: -5000), reach: 0)
-                    if let mark = tool.marks.last, mark.id == stroke.id { back.append(hypot(mark.place.x - seen.x, mark.place.y - seen.y)) }
+                    let mark = try #require(tool.marks.last { $0.id == stroke.id }, "\(name), \(zoom): no mark at \(seen)")
+                    back.append(hypot(mark.place.x - seen.x, mark.place.y - seen.y))
                     model.undo()
                     number += 1
                 }

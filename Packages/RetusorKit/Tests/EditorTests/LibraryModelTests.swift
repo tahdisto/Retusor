@@ -52,14 +52,6 @@ import os
 
     private func isClose(_ one: Double, _ other: Double) -> Bool { abs(one - other) < 0.02 }
 
-    private func waits(for condition: @MainActor () -> Bool) async -> Bool {
-        for _ in 0..<500 {
-            if condition() { return true }
-            try? await Task.sleep(for: .milliseconds(10))
-        }
-        return false
-    }
-
     private func ours(_ exposure: Double, base: EditBase = .underOurs) -> OpenedPhoto.Edits {
         var document = EditDocument(seed: 9)
         document.settings.light.exposure = exposure
@@ -423,13 +415,12 @@ import os
         #expect(again.settings.isIdentity && again.hasUnsavedEdits && !again.asksWhichEdits)
     }
 
-    private nonisolated static let proRAW = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../../../Samples/iphone12pro-proraw.dng").standardizedFileURL
 
     /// It has to be read again for the file, and by then another photo is open.
-    @Test(.enabled(if: FileManager.default.fileExists(atPath: proRAW.path(percentEncoded: false)), "Run scripts/fetch-samples.sh first."))
+    @Test(.enabled(if: Sample.hasProRAW, "Run scripts/fetch-samples.sh first."))
     func proRawOnFilmIsSavedAfterSteppingOn() async throws {
         let raw = folder.appending(path: "raw.dng")
-        try FileManager.default.copyItem(at: Self.proRAW, to: raw)
+        try FileManager.default.copyItem(at: Sample.proRAW, to: raw)
         library.put("raw", raw, name: "IMG_1.DNG")
         library.put("two", try photo("two.png", gray: 0.3))
         await model.open(library: "raw")
@@ -442,7 +433,7 @@ import os
         await model.settle()
         let seed = model.document.seed, decoder = try #require(model.document.decoder)
         let saving = Task { await model.saveToPhotos() }
-        while model.saveProgress == nil { await Task.yield() }
+        try #require(await waits { model.saveProgress != nil })
         await model.open(library: "two")
         #expect(model.document.seed != seed)
         await saving.value
@@ -516,7 +507,7 @@ import os
         if way == 1 { model.hiddenSections = [.retouch] }
         let saving = Task { await model.saveToPhotos() }
         if way == 2 {
-            while model.saveProgress == nil { await Task.yield() }
+            try #require(await waits { model.saveProgress != nil })
             await model.open(library: "two")
         }
         await saving.value
@@ -534,7 +525,7 @@ import os
         await model.exporter.retoucher.hold { _ in await gate.pass() }
         model.change { $0.retouch.strokes = [RetouchStroke(id: 1, points: [CGPoint(x: 100, y: 100)], diameter: 40, hardness: 100)] }
         let saving = Task { await model.saveToPhotos() }
-        while model.saveProgress == nil { await Task.yield() }
+        try #require(await waits { model.saveProgress != nil })
         await model.open(library: "two")
         var pasted = try #require(await store.peek(.photos("one")))
         pasted.settings.light.contrast = 33

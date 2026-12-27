@@ -156,6 +156,10 @@ import Retouch
     @ObservationIgnored private var rendering: Task<Void, Never>?
     @ObservationIgnored private var needsRender = false
     @ObservationIgnored private var isDragging = false
+    /// The person asked for another RAW decoder, and the photo isn't read with it yet.
+    @ObservationIgnored private var choseDecoder = false
+    /// It is, and the library knows nothing of it.
+    @ObservationIgnored var hasNewDecoder = false
     /// A control is still held from the photo before this one.
     @ObservationIgnored private var isDragLeftOver = false
     /// Another photo has been asked for, and this one's edits are being written.
@@ -294,6 +298,7 @@ import Retouch
             histories[kept(id)] = history
         }
         failedOptions = nil
+        (choseDecoder, hasNewDecoder) = (false, false)
         history = EditHistory(EditSettings())
         document = EditDocument()
         (photo, preview, frame, histogram, notice, saveLocation, url, id) = (nil, nil, nil, nil, nil, nil, nil, nil)
@@ -387,7 +392,7 @@ import Retouch
 
     /// Call with the folder the person has chosen.
     public func folderWasOpened(_ folder: URL) async {
-        try? await folders.remember(folder)
+        do { try await folders.remember(folder) } catch { notice = "Retușor can't remember this folder and will have to ask for it again. \(Self.words(error))" }
         _ = await folders.open(folder)
         guard let id else { return }
         await flush()
@@ -699,6 +704,8 @@ import Retouch
                 take(reading, version, decodedWith: options)
                 retouch()
                 pictureChanged()
+                // Only now that the photo was read with it.
+                if choseDecoder { keepDecoder() }
             } catch {
                 guard ticket == self.ticket else { return }
                 failedOptions = options
@@ -707,9 +714,32 @@ import Retouch
         }
     }
 
+    private func keepDecoder() {
+        choseDecoder = false
+        guard !isReadOnly, !settings.isIdentity else { return }
+        (isPictureChanged, hasNewDecoder) = (true, true)
+        noteUnsaved()
+        saveSoon()
+    }
+
+    /// The photo to write a file from: what's on screen may be without the film. What that takes is noted now, as by the time
+    /// it's needed another photo may be open.
+    func photoForFile(_ settings: EditSettings) -> (@Sendable () async throws -> DecodedPhoto)? {
+        guard let photo else { return nil }
+        let needed = decodeOptions(showing: settings), other = otherReading, decoder = decoder
+        guard photo.format == .proRAW, needed != decodedWith, let url else { return { photo } }
+        return { if let other, other.options == needed { other.photo } else { try await decoder.decode(url, options: needed) } }
+    }
+
     func reading(_ options: DecodeOptions, of url: URL) async throws -> DecodedPhoto {
         if let otherReading, otherReading.options == options { return otherReading.photo }
         return try await decoder.decode(url, options: options)
+    }
+
+    /// Another version of the RAW decoder, that is on this Mac.
+    func use(decoder version: String) {
+        (document.decoder, choseDecoder) = (version, true)
+        settingsChanged()
     }
 
     /// Gets Apple's newer RAW decoder and shows the photo with it. Only ever called from a button.
@@ -719,8 +749,7 @@ import Retouch
         do {
             try await decoder.downloadNewerDecoder(for: url)
             guard ticket == self.ticket else { return }
-            document.decoder = newer
-            settingsChanged()
+            use(decoder: newer)
         } catch {
             if ticket == self.ticket { notice = "Apple's RAW model couldn't be downloaded. \(error.localizedDescription)" }
         }
@@ -795,8 +824,10 @@ import Retouch
             noteWork()
             framePictureSize = picture
             // The first frame after a pause is often slow, and the rest aren't.
-            if isDragging, !isDraft { slowFrames = frame.milliseconds > frameBudget ? slowFrames + 1 : 0 }
-            if slowFrames >= 3 { drafts = true }
+            if isDragging, !isDraft {
+                slowFrames = frame.milliseconds > frameBudget ? slowFrames + 1 : 0
+                if slowFrames >= 3 { drafts = true }
+            }
             guard histogramVersion != version || histogram == nil else { return }
             // Of the whole picture, whatever part is on screen, and without what's painted over it.
             var counted = frame
@@ -880,15 +911,13 @@ import Retouch
 
     /// Writes the photo with all of its edits, hidden sections included.
     public func export(_ options: ExportOptions, to destination: URL, replacing: Bool) async throws {
-        guard var photo else { return }
+        guard let read = photoForFile(settings) else { return }
         guard exportProgress == nil else { throw ExportError.busy }
         guard !isOriginal(destination) else { throw ExportError.isOriginal }
         exportProgress = 0
         defer { exportProgress = nil }
-        let settings = settings, seed = document.seed, needed = decodeOptions(showing: settings)
-        // What's on screen may be without the film.
-        if photo.format == .proRAW, needed != decodedWith, let url { photo = try await reading(needed, of: url) }
-        try await exporter.export(photo, settings: settings, options: options, to: destination, replacing: replacing, seed: seed) { progress in
+        let settings = settings, seed = document.seed
+        try await exporter.export(read(), settings: settings, options: options, to: destination, replacing: replacing, seed: seed) { progress in
             Task { @MainActor in
                 if let shown = self.exportProgress { self.exportProgress = max(shown, progress) }
             }

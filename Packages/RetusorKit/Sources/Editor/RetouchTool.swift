@@ -48,6 +48,8 @@ import Observation
         var hovered: Int?
         /// Just painted. Its mark waits for the pointer to leave, as it would lie on what one wants to see.
         var fresh: Int?
+        /// The last place a mark was clicked, on the canvas.
+        var clicked: CGPoint?
         /// Where the last stroke ended, for one that goes on from there.
         var end: (id: Int, point: CGPoint)?
     }
@@ -91,7 +93,8 @@ import Observation
         let radius = brush.size * pixelsPerPoint / 2, picture = model.viewport.place(transform.outputRect, canvas: model.canvasSize, output: transform.outputSize)
         let mark = mark(at: point, reach: reach)
         guard mark != nil || picture.insetBy(dx: -radius, dy: -radius).contains(point), !model.showsOriginal else { return false }
-        let source = inPhoto(point, transform)
+        // Where strong perspective shows nothing of the photo.
+        guard let source = reached([inPhoto(point, transform)]).first else { return false }
         hand.press = Press(points: [source], diameter: diameter(at: point, transform), start: point, last: point, mark: mark, isStraight: isStraight, reach: reach)
         if mark == nil { hand.selection = nil }
         return true
@@ -110,10 +113,10 @@ import Observation
             let line = press.line ?? (press.points.count, press.last)
             press.line = line
             press.points.removeSubrange(line.count...)
-            press.points += straight(from: line.from, to: point, transform)
+            press.points += reached(straight(from: line.from, to: point, transform))
         } else {
             press.line = nil
-            press.points.append(inPhoto(point, transform))
+            press.points += reached([inPhoto(point, transform)])
         }
         press.last = point
         hand.press = press
@@ -123,17 +126,20 @@ import Observation
         guard let press = hand.press else { return }
         hand.press = nil
         if let mark = press.mark, !press.hasMoved {
-            hand.selection = mark == hand.selection ? next(to: mark, near: press.start, press.reach) : mark
+            // Clicked again in the same place, the one that lies under it has its turn.
+            let isAgain = hand.clicked.map { hypot($0.x - press.start.x, $0.y - press.start.y) <= 3 * pixelsPerPoint } ?? false, all = near(press.start, press.reach)
+            hand.selection = isAgain ? all.firstIndex { $0.id == hand.selection }.map { all[($0 + 1) % all.count].id } ?? mark : mark
+            hand.clicked = press.start
             return
         }
         guard let transform = model.geometry else { return }
         var points = press.points
         // As in other apps: click, then click with Shift, for a line between the two.
         if press.isStraight, !press.hasMoved, let end = hand.end, strokes.contains(where: { $0.id == end.id }) {
-            points = [end.point] + straight(from: onCanvas(end.point, transform), to: press.start, transform)
+            points = [end.point] + reached(straight(from: onCanvas(end.point, transform), to: press.start, transform))
         }
         // Half a point of the screen, which no one sees, and not much for a small brush.
-        points = RetouchStroke.simplified(points.filter { $0.x > -1e8 }, tolerance: max(0.3, press.diameter * min(0.04, 0.5 / brush.size)))
+        points = RetouchStroke.simplified(points, tolerance: max(0.3, press.diameter * min(0.04, 0.5 / brush.size)))
         let id = model.settings.retouch.nextID, stroke = RetouchStroke(id: id, points: points, diameter: press.diameter, hardness: brush.hardness)
         guard let last = stroke.points.last else { return }
         // What it does has to be seen.
@@ -173,6 +179,10 @@ import Observation
         let source = transform.sourcePoint(model.viewport.outputPoint(point, canvas: model.canvasSize, output: transform.outputSize)), shift = shift(transform)
         return CGPoint(x: source.x - shift.width, y: source.y - shift.height)
     }
+
+    /// Past the horizon of a strong perspective there's nothing of the photo's plane, and just before it places are farther away
+    /// than a stroke can hold.
+    private func reached(_ points: [CGPoint]) -> [CGPoint] { points.filter { abs($0.x) < 1e6 && abs($0.y) < 1e6 } }
 
     private func shift(_ transform: GeometryTransform) -> CGSize {
         model.viewport.scale(canvas: model.canvasSize, output: transform.outputSize) >= 1 ? transform.alignment : .zero
@@ -239,13 +249,6 @@ import Observation
         marks.reversed().map { ($0, hypot($0.place.x - point.x, $0.place.y - point.y)) }.filter { $0.1 <= reach }.sorted { $0.1 < $1.1 }.map(\.0)
     }
 
-    /// Clicked again in the same place, the one that lies under it has its turn.
-    private func next(to mark: Int, near point: CGPoint, _ reach: Double) -> Int? {
-        let all = near(point, reach)
-        guard let index = all.firstIndex(where: { $0.id == mark }) else { return mark }
-        return all[(index + 1) % all.count].id
-    }
-
     public func select(_ id: Int?) {
         hand.selection = id
         guard let id, let stroke = strokes.first(where: { $0.id == id }), let transform = model.geometry, let place = markPlace(stroke, transform) else { return }
@@ -283,7 +286,7 @@ import Observation
     public func outline(at point: CGPoint) -> (edge: [CGPoint], core: [CGPoint])? {
         guard isOpen, !model.isReadOnly, let transform = model.geometry else { return nil }
         let center = inPhoto(point, transform), radius = (hand.press?.diameter ?? diameter(at: point, transform)) / 2
-        guard center.x > -1e8 else { return nil }
+        guard !reached([center]).isEmpty else { return nil }
         func ring(_ radius: Double) -> [CGPoint] {
             (0..<48).map { step in
                 let angle = Double(step) / 48 * 2 * .pi

@@ -54,13 +54,12 @@ import os
 
     /// Everything that's shown until the good one is there.
     private func load(_ item: PhotoItem, with loader: ThumbnailLoader? = nil) async -> [ThumbnailPicture] {
-        await withCheckedContinuation { done in
-            var all: [ThumbnailPicture] = []
-            (loader ?? self.loader).load(item) { picture in
-                all.append(picture)
-                if !picture.isDraft { done.resume(returning: all) }
-            }
-        }
+        var all: [ThumbnailPicture] = []
+        (loader ?? self.loader).load(item) { all.append($0) }
+        // One that can't be made never comes.
+        let end = ContinuousClock.now + .seconds(10)
+        while all.last?.isDraft != false, ContinuousClock.now < end { try? await Task.sleep(for: .milliseconds(1)) }
+        return all
     }
 
     private func cached() -> Int {

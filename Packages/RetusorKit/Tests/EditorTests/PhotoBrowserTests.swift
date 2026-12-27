@@ -35,12 +35,11 @@ import os
     private var names: [String] { (0..<browser.list.count).compactMap { browser.list[$0].name } }
     private func id(_ name: String) -> PhotoID { .file(trip.appending(path: name, directoryHint: .notDirectory)) }
 
-    private func waits(for condition: @MainActor () -> Bool) async -> Bool {
-        for _ in 0..<500 {
-            if condition() { return true }
-            try? await Task.sleep(for: .milliseconds(10))
-        }
-        return false
+    @Test func aFolderThatCannotBeAddedIsToldOf() async throws {
+        await browser.start()
+        try FileManager.default.createDirectory(at: root.appending(path: "App/Folders.plist/x"), withIntermediateDirectories: true)
+        let words = await browser.addFolder(trip)
+        #expect(words?.contains("Trip") == true && browser.savedFolders.isEmpty, "\(words ?? "nothing")")
     }
 
     @Test func aFolderIsShown() async throws {
@@ -234,7 +233,7 @@ import os
         try files.createDirectory(at: other, withIntermediateDirectories: true)
         try photo("z.jpg", day: 1, in: other)
         let first = Task { await browser.show(.folder(trip)) }
-        while browser.source == nil { await Task.yield() }
+        try #require(await waits { browser.source != nil })
         await browser.show(.folder(other))
         await first.value
         #expect(browser.source == .folder(other) && names == ["z.jpg"])
