@@ -48,6 +48,12 @@ public actor PhotoExporter {
         metadata[kCGImagePropertyMakerAppleDictionary] = maker.isEmpty ? nil : maker
         try write(to: url, replacing: replacing) { draft in
             if let bright {
+                if options.format == .jpeg {
+                    // Left out, Core Image says that it's sRGB whatever the profile.
+                    var exif = metadata[kCGImagePropertyExifDictionary] as? [CFString: Any] ?? [:]
+                    exif[kCGImagePropertyExifColorSpace] = options.profile == .sRGB ? 1 : 65535
+                    metadata[kCGImagePropertyExifDictionary] = exif
+                }
                 try writeHDR(picture.settingProperties(metadata), bright: bright, options, to: draft)
             } else {
                 try writeOrdinary(encoded(picture, options, hasAlpha: photo.source.hasAlpha), metadata, options, to: draft)
@@ -130,6 +136,10 @@ public actor PhotoExporter {
             // Core Image looks for them only here. 2 is for inches.
             (tiff[kCGImagePropertyTIFFXResolution], tiff[kCGImagePropertyTIFFYResolution], tiff[kCGImagePropertyTIFFResolutionUnit]) = (across, down, 2)
         }
+        // A PNG has fields of its own for these two.
+        let png = metadata.properties[kCGImagePropertyPNGDictionary] as? [CFString: Any]
+        tiff[kCGImagePropertyTIFFArtist] = tiff[kCGImagePropertyTIFFArtist] ?? png?[kCGImagePropertyPNGAuthor]
+        tiff[kCGImagePropertyTIFFSoftware] = tiff[kCGImagePropertyTIFFSoftware] ?? png?[kCGImagePropertyPNGSoftware]
         for key in [kCGImagePropertyTIFFCompression, kCGImagePropertyTIFFPhotometricInterpretation, kCGImagePropertyTIFFTileWidth, kCGImagePropertyTIFFTileLength] { tiff[key] = nil }
         result[kCGImagePropertyTIFFDictionary] = tiff
 
@@ -188,8 +198,16 @@ public actor PhotoExporter {
             properties[kCGImagePropertyTIFFDictionary] = tiff
         }
         CGImageDestinationAddImage(destination, image, properties as CFDictionary)
-        guard CGImageDestinationFinalize(destination) else { throw CocoaError(.fileWriteUnknown) }
+        guard CGImageDestinationFinalize(destination) else {
+            throw Self.unfinished(url, needs: image.bytesPerRow * image.height, available: try? url.deletingLastPathComponent().resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity)
+        }
         try (data as Data?)?.write(to: url)
+    }
+
+    /// ImageIO only says that it couldn't. A TIFF is large enough to be the one that fills a disk.
+    static func unfinished(_ url: URL, needs bytes: Int, available: Int?) -> CocoaError {
+        guard let available, available < bytes else { return CocoaError(.fileWriteUnknown) }
+        return CocoaError(.fileWriteOutOfSpace, userInfo: [NSFilePathErrorKey: url.path(percentEncoded: false)])
     }
 
     /// The ordinary picture, and a map of how much brighter each part of it is in HDR. An app that knows nothing of the

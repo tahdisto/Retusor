@@ -11,6 +11,7 @@ enum FileEnd {
             case .heic, .heif: isBoxFileCut(bytes)
             case .png: isPNGCut(bytes)
             case .jpeg: isJPEGCut(bytes)
+            case .tiff: isTIFFCut(data)
             default: false
             }
         }
@@ -53,8 +54,18 @@ enum FileEnd {
         return true
     }
 
+    /// Whether a strip or a tile of the picture lies past the end.
+    private static func isTIFFCut(_ data: Data) -> Bool {
+        guard let directory = TIFFDirectory(data) else { return false }
+        for (places, lengths) in [(273, 279), (324, 325)] as [(UInt16, UInt16)] {
+            guard let places = directory.numbers(places), let lengths = directory.numbers(lengths) else { continue }
+            if zip(places, lengths).contains(where: { $0 + $1 > data.count }) { return true }
+        }
+        return false
+    }
+
     /// Segments, then the pictures' own data, in which FF is always followed by 0 or a restart mark until the end mark. A
-    /// gain map may come after it.
+    /// gain map comes after it as a picture of its own.
     private static func isJPEGCut(_ bytes: UnsafeRawBufferPointer) -> Bool {
         var place = 2
         while place < bytes.count - 1 {
@@ -64,7 +75,9 @@ enum FileEnd {
                 continue
             }
             switch bytes[place + 1] {
-            case 0xD9: return false
+            case 0xD9:
+                guard number(bytes, at: place + 2, size: 2) == 0xFFD8 else { return false }
+                place += 4
             case 0xFF: place += 1
             case 0, 1, 0xD0...0xD8: place += 2
             default:

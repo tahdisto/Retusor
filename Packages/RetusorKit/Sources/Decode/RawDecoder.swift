@@ -11,7 +11,7 @@ struct RawDecoder {
     let options: DecodeOptions
 
     func decode(on canvas: DecodeCanvas) throws -> DecodedPhoto {
-        guard let filter = CIRAWFilter(imageURL: url), filter.nativeSize.width > 0 else { throw DecodeError.unreadable }
+        guard let filter = CIRAWFilter(imageURL: url), filter.nativeSize.width > 0 else { throw DecodeError.unknownRAW }
         let usual = filter.decoderVersion, versions = filter.supportedDecoderVersions
         if let saved = versions.first(where: { $0.rawValue == options.decoderVersion }) { filter.decoderVersion = saved }
         let isProRAW = filter.isLocalToneMapSupported

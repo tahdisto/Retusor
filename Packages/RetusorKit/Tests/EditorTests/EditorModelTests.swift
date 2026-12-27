@@ -961,6 +961,37 @@ import UniformTypeIdentifiers
         #expect(!model.isFileGone && model.settings.light.contrast == 30 && model.saveLocation == .besidePhoto(sidecar(url)) && exists(sidecar(url)))
     }
 
+    /// With a film a ProRAW is read another way, which takes the file. Without it, what's on screen is written.
+    @Test(.enabled(if: Sample.hasProRAW)) func aProRAWThatIsGoneIsStillExported() async throws {
+        let url = folder.appending(path: "a.dng"), out = folder.appending(path: "out.jpg")
+        try FileManager.default.copyItem(at: Sample.proRAW, to: url)
+        await model.open(url, as: .file(url))
+        await model.settle()
+        try FileManager.default.removeItem(at: url)
+        await model.lookForFile()
+        model.choose(film: "kodak-portra-400")
+        await model.settle()
+        try await model.export(ExportOptions(longSide: 500), to: out, replacing: true)
+        #expect(exists(out))
+    }
+
+    /// The file is written with the decoder that's chosen, not with the one that's still on screen.
+    @Test(.enabled(if: Sample.hasRAW)) func aRAWIsReadAgainForItsFile() async throws {
+        let url = folder.appending(path: "a.dng")
+        try FileManager.default.copyItem(at: Sample.raw, to: url)
+        await model.open(url, as: .file(url))
+        await model.settle()
+        let shown = try #require(model.photo).source.id
+        model.use(decoder: "7")
+        let read = try #require(model.photoForFile(model.settings)), written = try await read()
+        #expect(written.source.id != shown)
+    }
+
+    /// Reopened under its sheet, it may be missing just then.
+    @Test func exportWithNoPhotoSaysSo() async throws {
+        await #expect(throws: (any Error).self) { try await model.export(ExportOptions(), to: folder.appending(path: "none.jpg"), replacing: true) }
+    }
+
     /// A disk that was pulled out is connected again, under another name.
     @Test func aPhotoBackInAnotherPlaceIsFollowed() async throws {
         let old = folder.appending(path: "Card", directoryHint: .isDirectory), new = folder.appending(path: "Card 1", directoryHint: .isDirectory), away = folder.appending(path: "Away")

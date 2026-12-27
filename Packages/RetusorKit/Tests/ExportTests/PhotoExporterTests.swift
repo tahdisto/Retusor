@@ -363,6 +363,32 @@ import simd
         }
     }
 
+    /// For a TIFF the system only says that it couldn't be finished.
+    @Test func aTIFFThatDoesNotFitSaysSo() {
+        let url = URL(filePath: "/Volumes/Stick/big.tiff")
+        #expect(PhotoExporter.unfinished(url, needs: 1000, available: 999).code == .fileWriteOutOfSpace)
+        #expect(PhotoExporter.unfinished(url, needs: 1000, available: 1000).code == .fileWriteUnknown && PhotoExporter.unfinished(url, needs: 1000, available: nil).code == .fileWriteUnknown)
+    }
+
+    /// The field that some programs go by instead of the profile.
+    @Test(arguments: ExportOptions.Profile.allCases, [false, true]) func hdrJPEGsSayTheRightColorSpace(profile: ExportOptions.Profile, keepsMetadata: Bool) async throws {
+        let photo = try await hdrPhoto(), url = folder.appending(path: "space.jpg")
+        var options = ExportOptions(format: .jpeg, profile: profile)
+        options.keepsMetadata = keepsMetadata
+        try await exporter.export(photo, settings: EditSettings(), options: options, to: url)
+        let exif = try properties(url)[kCGImagePropertyExifDictionary] as? [CFString: Any]
+        #expect(exif?[kCGImagePropertyExifColorSpace] as? Int == (profile == .sRGB ? 1 : 65535))
+    }
+
+    /// A PNG has fields of its own for them.
+    @Test(arguments: ExportOptions.Format.allCases) func whoMadeAPNGIsKept(format: ExportOptions.Format) async throws {
+        let photo = try await photo(PixelSize(width: 64, height: 64), [kCGImagePropertyPNGDictionary: [kCGImagePropertyPNGAuthor: "Ana", kCGImagePropertyPNGSoftware: "Painter 2"]]), url = folder.appending(path: "made.\(format.fileExtension)")
+        #expect((photo.metadata.properties[kCGImagePropertyPNGDictionary] as? [CFString: Any])?[kCGImagePropertyPNGAuthor] as? String == "Ana")
+        try await exporter.export(photo, settings: EditSettings(), options: ExportOptions(format: format), to: url)
+        let tiff = try properties(url)[kCGImagePropertyTIFFDictionary] as? [CFString: Any]
+        #expect(tiff?[kCGImagePropertyTIFFArtist] as? String == "Ana" && tiff?[kCGImagePropertyTIFFSoftware] as? String == "Painter 2", "\(tiff ?? [:])")
+    }
+
     @Test func aFolderThatIsGoneIsNamed() async throws {
         let photo = try await photo(PixelSize(width: 60, height: 40)), gone = folder.appending(path: "Stick/out.jpg")
         await #expect(throws: ExportError.cannotWrite("The folder “Stick” isn't there anymore.")) { try await exporter.export(photo, settings: EditSettings(), options: ExportOptions(), to: gone) }

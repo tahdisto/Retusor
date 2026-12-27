@@ -20,6 +20,8 @@ import UniformTypeIdentifiers
 /// A ProRAW, too large for the repository.
 enum Sample {
     static let proRAW = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../../../Samples/iphone12pro-proraw.dng").standardizedFileURL
+    static let raw = proRAW.deletingLastPathComponent().appending(path: "iphonexs-bayer.dng")
+    static var hasRAW: Bool { FileManager.default.fileExists(atPath: raw.path(percentEncoded: false)) }
     static var hasProRAW: Bool { FileManager.default.fileExists(atPath: proRAW.path(percentEncoded: false)) }
 }
 

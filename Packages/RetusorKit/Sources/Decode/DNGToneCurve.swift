@@ -18,33 +18,14 @@ enum DNGToneCurve {
         }
     }
 
-    /// From the file's first directory, which is where the format puts it.
     private static func points(in data: Data) -> [SIMD2<Float>]? {
-        let isLittle: Bool
-        switch data.prefix(4) {
-        case Data("II*\0".utf8): isLittle = true
-        case Data("MM\0*".utf8): isLittle = false
-        default: return nil
+        guard let directory = TIFFDirectory(data), let entry = directory.entry(tag), entry.type == float, entry.count % 2 == 0, (4...16384).contains(entry.count) else { return nil }
+        var points: [SIMD2<Float>] = []
+        for point in 0..<entry.count / 2 {
+            guard let x = directory.number(UInt32.self, at: entry.place + 8 * point), let y = directory.number(UInt32.self, at: entry.place + 8 * point + 4) else { return nil }
+            points.append(SIMD2(Float(bitPattern: x), Float(bitPattern: y)))
         }
-        func number<T: FixedWidthInteger>(_ type: T.Type, at offset: Int) -> T? {
-            guard offset >= 0, offset <= data.count - MemoryLayout<T>.size else { return nil }
-            let value = data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: offset, as: T.self) }
-            return isLittle ? T(littleEndian: value) : T(bigEndian: value)
-        }
-        guard let start = number(UInt32.self, at: 4).map(Int.init), let entries = number(UInt16.self, at: start) else { return nil }
-        for index in 0..<Int(entries) {
-            let entry = start + 2 + 12 * index
-            guard number(UInt16.self, at: entry) == tag else { continue }
-            guard number(UInt16.self, at: entry + 2) == float, let count = number(UInt32.self, at: entry + 4).map(Int.init), count % 2 == 0, (4...16384).contains(count),
-                  let place = number(UInt32.self, at: entry + 8).map(Int.init) else { return nil }
-            var points: [SIMD2<Float>] = []
-            for point in 0..<count / 2 {
-                guard let x = number(UInt32.self, at: place + 8 * point), let y = number(UInt32.self, at: place + 8 * point + 4) else { return nil }
-                points.append(SIMD2(Float(bitPattern: x), Float(bitPattern: y)))
-            }
-            let isSound = points.allSatisfy { $0.x.isFinite && $0.y.isFinite && (0...1).contains($0.x) && (0...1).contains($0.y) }
-            return isSound && zip(points, points.dropFirst()).allSatisfy({ $0.x <= $1.x && $0.y <= $1.y }) ? points : nil
-        }
-        return nil
+        let isSound = points.allSatisfy { $0.x.isFinite && $0.y.isFinite && (0...1).contains($0.x) && (0...1).contains($0.y) }
+        return isSound && zip(points, points.dropFirst()).allSatisfy({ $0.x <= $1.x && $0.y <= $1.y }) ? points : nil
     }
 }

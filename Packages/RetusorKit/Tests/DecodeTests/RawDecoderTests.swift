@@ -85,6 +85,16 @@ import simd
         }
     }
 
+    /// It says that it takes a newer reader than there is, as a new camera's files may.
+    @Test func aRAWTheSystemDoesNotKnowIsNotCalledDamaged() async throws {
+        var data = try Data(contentsOf: url)
+        let tag = try #require(data.range(of: Data([0x13, 0xC6, 1, 0, 4, 0, 0, 0])))
+        data[tag.upperBound] = 9
+        let other = url.deletingLastPathComponent().appending(path: "new-camera.dng")
+        try data.write(to: other)
+        await #expect(throws: DecodeError.unknownRAW) { try await decoder.decode(other) }
+    }
+
     @Test func kelvinMeansWhatItDoesToTheSystem() async throws {
         let filter = try #require(CIRAWFilter(imageURL: url)), linear = CGColorSpace(name: CGColorSpace.extendedLinearITUR_2020)!
         filter.boostAmount = 0

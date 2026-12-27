@@ -1,4 +1,5 @@
 import CoreGraphics
+import CoreImage
 import Edits
 import Foundation
 import ImageIO
@@ -163,6 +164,12 @@ import UniformTypeIdentifiers
         // Upright.
         #expect(header.isHDR && header.size == PixelSize(width: 512, height: 1024))
         #expect(PhotoHeader.read(plain)?.isHDR == false)
+        // HDR by itself, without a map.
+        for space in [CGColorSpace.itur_2100_PQ, CGColorSpace.itur_2100_HLG] {
+            let url = plain.deletingLastPathComponent().appending(path: "itself.heic")
+            try CIContext().writeHEIF10Representation(of: CIImage(color: .white).cropped(to: CGRect(x: 0, y: 0, width: 64, height: 64)), to: url, colorSpace: CGColorSpace(name: space)!)
+            #expect(PhotoHeader.read(url)?.isHDR == true, "\(space)")
+        }
         #expect(PhotoHeader.read(folder.appending(path: "none.heic")) == nil)
     }
 

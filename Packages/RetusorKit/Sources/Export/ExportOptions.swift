@@ -95,4 +95,6 @@ public enum ExportError: Error, Equatable {
     case isOriginal
     /// Another photo is being written.
     case busy
+    /// None is open just now.
+    case noPhoto
 }

@@ -118,7 +118,11 @@ public actor PhotoDecoder {
     private static func open(_ url: URL) throws -> (CGImageSource, UTType) {
         guard FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) else { throw DecodeError.missing }
         guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
-              let type = CGImageSourceGetType(source).flatMap({ UTType($0 as String) }), CGImageSourceGetCount(source) > 0 else { throw DecodeError.unreadable }
+              let type = CGImageSourceGetType(source).flatMap({ UTType($0 as String) }), CGImageSourceGetCount(source) > 0 else {
+            // It doesn't say why. The file may be sound, and only not for this person, or out of reach.
+            do { _ = try FileHandle(forReadingFrom: url).read(upToCount: 16) } catch { throw DecodeError.failed(error.localizedDescription) }
+            throw DecodeError.unreadable
+        }
         return (source, type)
     }
 }

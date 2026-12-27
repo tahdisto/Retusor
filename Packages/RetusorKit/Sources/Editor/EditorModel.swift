@@ -727,8 +727,12 @@ import Retouch
     func photoForFile(_ settings: EditSettings) -> (@Sendable () async throws -> DecodedPhoto)? {
         guard let photo else { return nil }
         let needed = decodeOptions(showing: settings), other = otherReading, decoder = decoder
-        guard photo.format == .proRAW, needed != decodedWith, let url else { return { photo } }
-        return { if let other, other.options == needed { other.photo } else { try await decoder.decode(url, options: needed) } }
+        guard photo.format.isRaw, needed != decodedWith, let url else { return { photo } }
+        return {
+            if let other, other.options == needed { return other.photo }
+            // Gone, it's written as it's shown.
+            do { return try await decoder.decode(url, options: needed) } catch DecodeError.missing { return photo }
+        }
     }
 
     func reading(_ options: DecodeOptions, of url: URL) async throws -> DecodedPhoto {
@@ -911,7 +915,7 @@ import Retouch
 
     /// Writes the photo with all of its edits, hidden sections included.
     public func export(_ options: ExportOptions, to destination: URL, replacing: Bool) async throws {
-        guard let read = photoForFile(settings) else { return }
+        guard let read = photoForFile(settings) else { throw ExportError.noPhoto }
         guard exportProgress == nil else { throw ExportError.busy }
         guard !isOriginal(destination) else { throw ExportError.isOriginal }
         exportProgress = 0
@@ -947,6 +951,7 @@ import Retouch
     public nonisolated static func words(_ error: any Error) -> String {
         switch error {
         case DecodeError.unreadable: "This photo can't be opened. The file may be damaged."
+        case DecodeError.unknownRAW: "macOS can't develop this RAW file. It may be from a camera it doesn't know yet, or damaged."
         case DecodeError.unsupported: "Retușor doesn't open this kind of file."
         case DecodeError.missing: "The photo isn't there anymore. It may have been moved or deleted."
         case DecodeError.tooLarge(let size):
@@ -962,6 +967,7 @@ import Retouch
         case PhotoLibraryError.failed(let reason): "Apple Photos says: \(sentence(reason))"
         case PhotoLibraryError.refused(let reason): reason
         case ExportError.isOriginal: "That's the photo itself, which Retușor never changes. Choose another name or folder."
+        case ExportError.noPhoto: "The photo is being opened again. Try once more when it's there."
         case ExportError.busy: "Another photo is still being exported. Try again when it's done."
         case ExportError.exists: "There's already a file by that name."
         case ExportError.cannotWrite(let reason): "The file couldn't be written. \(reason)"

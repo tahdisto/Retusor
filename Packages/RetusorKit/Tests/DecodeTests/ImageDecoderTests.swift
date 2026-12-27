@@ -153,6 +153,45 @@ import simd
         }
     }
 
+    /// Without its end it would open as an ordinary photo, and nobody would know.
+    @Test(arguments: [98, 90, 70]) func aJPEGCutInsideItsMapIsNoticed(percent: Int) async throws {
+        let whole = folder.appending(path: "map.jpg"), cut = folder.appending(path: "cut.jpg")
+        try FixtureFiles.gainMapPhoto(at: whole, type: .jpeg)
+        let data = try Data(contentsOf: whole)
+        try data.prefix(data.count * percent / 100).write(to: cut)
+        #expect(try await decoder.decode(cut).isCutShort)
+    }
+
+    /// With its directory in front of the pixels, as many apps write it.
+    @Test(arguments: [false, true]) func aTIFFCutShortIsNoticed(isBig: Bool) async throws {
+        let width = 300, height = 200
+        func number<T: FixedWidthInteger>(_ value: T) -> Data { withUnsafeBytes(of: isBig ? value.bigEndian : value.littleEndian) { Data($0) } }
+        func short(_ value: UInt16) -> Data { number(value) + Data(count: 2) }
+        let strips = 4, rows = height / strips, bytes = width * 3 * rows, tags: [(UInt16, UInt16, UInt32)] = [(256, 3, 1), (257, 3, 1), (258, 3, 3), (259, 3, 1), (262, 3, 1), (273, 4, 4), (277, 3, 1), (278, 3, 1), (279, 4, 4)]
+        let extra = 8 + 2 + 12 * tags.count + 4, pixels = extra + 6 + 32
+        let values: [UInt16: Data] = [256: short(UInt16(width)), 257: short(UInt16(height)), 258: number(UInt32(extra)), 259: short(1), 262: short(2), 273: number(UInt32(extra + 6)), 277: short(3), 278: short(UInt16(rows)), 279: number(UInt32(extra + 22))]
+        var file = Data((isBig ? "MM\0*" : "II*\0").utf8) + number(UInt32(8)) + number(UInt16(tags.count))
+        for (tag, type, count) in tags { file += number(tag) + number(type) + number(count) + values[tag]! }
+        file += number(UInt32(0))
+        for _ in 0..<3 { file += number(UInt16(8)) }
+        for strip in 0..<strips { file += number(UInt32(pixels + strip * bytes)) }
+        for _ in 0..<strips { file += number(UInt32(bytes)) }
+        file += Data(repeating: 128, count: strips * bytes)
+        let whole = folder.appending(path: "whole.tiff"), cut = folder.appending(path: "cut.tiff")
+        try file.write(to: whole)
+        try file.prefix(file.count * 6 / 10).write(to: cut)
+        #expect(try await !decoder.decode(whole).isCutShort)
+        #expect(try await decoder.decode(cut).isCutShort)
+    }
+
+    /// It may be sound, and nobody should throw it away.
+    @Test func aFileThatMayNotBeReadIsNotCalledDamaged() async throws {
+        let url = folder.appending(path: "mine.png")
+        try FixtureFiles.png16(at: url, alpha: false)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: url.path(percentEncoded: false))
+        await #expect { try await decoder.decode(url) } throws: { if case DecodeError.failed(let reason) = $0 { reason.contains("permission") } else { false } }
+    }
+
     @Test(arguments: [UTType.heic, .jpeg]) func aPhotoWithItsMapBehindItIsWhole(type: UTType) async throws {
         let url = folder.appending(path: "map.\(type.preferredFilenameExtension!)")
         try FixtureFiles.gainMapPhoto(at: url, type: type)

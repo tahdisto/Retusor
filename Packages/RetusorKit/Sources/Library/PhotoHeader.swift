@@ -19,7 +19,9 @@ public struct PhotoHeader: Codable, Equatable, Sendable {
         var header = PhotoHeader()
         header.size = isTurned ? PixelSize(width: height, height: width) : PixelSize(width: width, height: height)
         header.taken = (exif?[kCGImagePropertyExifDateTimeOriginal] as? String).flatMap { date($0, offset: exif?[kCGImagePropertyExifOffsetTimeOriginal] as? String) }
-        header.isHDR = hasGainMap(source, index)
+        // Or by itself, as `ImageDecoder` sees by its color space.
+        let profile = properties[kCGImagePropertyProfileName] as? String ?? ""
+        header.isHDR = hasGainMap(source, index) || profile.hasSuffix("BT.2100 PQ") || profile.hasSuffix("BT.2100 HLG")
         return header
     }
 
