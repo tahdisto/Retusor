@@ -62,7 +62,8 @@ extension EditCopy {
 
 private extension RetouchStroke {
     func scaled(by scale: CGSize, id: Int) -> Self {
-        RetouchStroke(id: id, points: points.map { CGPoint(x: $0.x * scale.width, y: $0.y * scale.height) }, diameter: diameter * (scale.width + scale.height) / 2, hardness: hardness)
+        let diameter = min(Self.diameters.upperBound, max(Self.diameters.lowerBound, diameter * (scale.width + scale.height) / 2))
+        return RetouchStroke(id: id, points: points.map { CGPoint(x: $0.x * scale.width, y: $0.y * scale.height) }, diameter: diameter, hardness: hardness)
     }
 }
 

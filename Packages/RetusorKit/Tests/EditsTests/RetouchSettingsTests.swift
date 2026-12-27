@@ -87,6 +87,13 @@ import Testing
         #expect(!settings.isIdentity && settings.forVideo.retouch.strokes.isEmpty)
     }
 
+    /// Off the photo and under strong perspective two points may lie as far apart as they can be.
+    @Test func farApartPointsAreReadBack() throws {
+        let far = stroke(1, [CGPoint(x: -999_999, y: 100), CGPoint(x: 999_999, y: -999_999)])
+        let read = try JSONDecoder().decode(RetouchStroke.self, from: JSONEncoder().encode(far))
+        #expect(far.isUsable && read == far)
+    }
+
     @Test func fewerPointsStayWithinTheTolerance() {
         let circle = (0...720).map { CGPoint(x: 500 + 300 * cos(Double($0) / 360 * .pi), y: 500 + 300 * sin(Double($0) / 360 * .pi)) }
         let fewer = RetouchStroke.simplified(circle, tolerance: 1)

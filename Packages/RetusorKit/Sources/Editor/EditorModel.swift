@@ -310,6 +310,8 @@ import Retouch
         otherReading = nil
         stopRetouching()
         (version, drawnStrokes, failedStrokes) = (nil, [], nil)
+        // What was worked out for it can take hundreds of megabytes.
+        Task { [retoucher = exporter.retoucher] in await retoucher.forgetReleased() }
         (libraryPhoto, libraryName, downloadProgress, asksWhichEdits, hasUnsavedEdits) = (nil, nil, nil, false, false)
         inLibrary = nil
         following?.cancel()
@@ -761,10 +763,10 @@ import Retouch
     }
 
     /// The finished picture's, also while the whole frame is shown.
-    public var finishedSize: PixelSize { geometry?.outputSize ?? PixelSize(width: 0, height: 0) }
+    public var finishedSize: PixelSize { photo.map { transform($0.source, settings).outputSize } ?? PixelSize(width: 0, height: 0) }
 
-    /// Where the crop and the guides lie on the photo.
-    public var geometry: GeometryTransform? { photo.map { transform($0.source, settings) } }
+    /// Where the crop, the guides and the strokes lie on the photo as it's shown, without what's hidden with the eye.
+    public var geometry: GeometryTransform? { photo.map { transform($0.source, shownSettings) } }
 
     private func transform(_ source: SourceImage, _ settings: EditSettings) -> GeometryTransform {
         let wanted = Placed(geometry: settings.geometry, distortion: settings.optics.distortion, size: source.size)

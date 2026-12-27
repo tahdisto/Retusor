@@ -118,6 +118,11 @@ import Testing
         #expect(!copy.leavesStrokesOut(on: larger) && copy.leavesStrokesOut(on: Self.tall) && copy.leavesStrokesOut(on: nil))
         for size in [Self.tall, nil] { #expect(copy.applied(to: target, isRaw: false, size: size) == target) }
         // None at all are none anywhere.
+        // Dust on a large photo is still dust on a small one.
+        var dusty = EditSettings()
+        dusty.retouch.strokes = [RetouchStroke(id: 1, points: [CGPoint(x: 500, y: 500)], diameter: 3, hardness: 75)]
+        #expect(EditCopy(dusty, groups: [.retouch], size: PixelSize(width: 8064, height: 6048)).applied(to: EditSettings(), isRaw: false, size: PixelSize(width: 4032, height: 3024)).retouch.strokes.first?.diameter == 2)
+
         let none = EditCopy(EditSettings(), groups: [.retouch], size: Self.wide)
         #expect(none.applied(to: target, isRaw: false, size: Self.tall).retouch.strokes.isEmpty && !none.leavesStrokesOut(on: Self.tall))
     }

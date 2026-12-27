@@ -11,6 +11,8 @@ public actor Retoucher {
         public let source: SourceImage
         /// Those laid, with their sources.
         public let strokes: [RetouchStroke]
+        /// Of those that sources were just found for, the ones with a part that has none.
+        public var unfinished: Set<Int> = []
     }
 
     /// A stroke whose sources are known, over what it meets.
@@ -57,6 +59,7 @@ public actor Retoucher {
     private struct Found: Sendable {
         let sources: RetouchSources
         let patch: HealedPatch?
+        var isUnfinished = false
     }
 
     /// Of patches that no stroke in the photo has now, for undo and redo.
@@ -90,7 +93,7 @@ public actor Retoucher {
         guard !strokes.isEmpty else { return Result(source: photo, strokes: []) }
         if albums[photo.id] == nil { albums[photo.id] = Album(photo: photo) }
         let end = limit.map { ContinuousClock.now + $0 }
-        var laid: [(stroke: RetouchStroke, entry: Entry)] = [], done: [RetouchStroke] = [], hasSearched = false
+        var laid: [(stroke: RetouchStroke, entry: Entry)] = [], done: [RetouchStroke] = [], hasSearched = false, unfinished = Set<Int>()
         for var stroke in strokes {
             try Task.checkCancellation()
             if stroke.sources == nil || Healing.hasToSearch(stroke, in: photo.size) {
@@ -99,8 +102,9 @@ public actor Retoucher {
                 let latest = isKnown || (waitsForOne && !hasSearched) ? nil : end
                 if let latest, ContinuousClock.now >= latest { break }
                 if !isKnown { hasSearched = true }
-                guard let sources = try await find(search, in: photo, laid, until: latest) else { break }
-                stroke.sources = sources
+                guard let found = try await find(search, in: photo, laid, until: latest) else { break }
+                stroke.sources = found.sources
+                if found.isUnfinished { unfinished.insert(stroke.id) }
             }
             done.append(stroke)
             if let sources = stroke.sources, !sources.pieces.isEmpty { laid.append((stroke, entry(for: stroke, sources, in: photo, laid))) }
@@ -117,7 +121,7 @@ public actor Retoucher {
             }
         }
         guard !patches.isEmpty else { return Result(source: photo, strokes: done) }
-        return Result(source: try await version(of: photo, laid.map(\.entry.number), patches), strokes: done)
+        return Result(source: try await version(of: photo, laid.map(\.entry.number), patches), strokes: done, unfinished: unfinished)
     }
 
     /// Drops what was worked out for photos that nobody has anymore.
@@ -128,7 +132,7 @@ public actor Retoucher {
     // MARK: Strokes
 
     /// Nil when there was no time.
-    private func find(_ search: Search, in photo: SourceImage, _ laid: [(stroke: RetouchStroke, entry: Entry)], until latest: ContinuousClock.Instant?) async throws -> RetouchSources? {
+    private func find(_ search: Search, in photo: SourceImage, _ laid: [(stroke: RetouchStroke, entry: Entry)], until latest: ContinuousClock.Instant?) async throws -> Found? {
         let quest: Quest
         if let known = albums[photo.id]?.found[search] {
             quest = known
@@ -141,7 +145,7 @@ public actor Retoucher {
                 for (stroke, entry) in laid { below.append((stroke, try await entry.work.value)) }
                 try await hold?(stroke)
                 guard let (patch, sources) = try Healing.heal(stroke, in: photo, below: below) else { return Found(sources: RetouchSources(side: 0, pieces: []), patch: nil) }
-                return Found(sources: sources, patch: patch)
+                return Found(sources: sources, patch: patch, isUnfinished: Healing.leavesSome(of: stroke, sources, in: photo.size))
             })
             albums[photo.id]?.found[search] = quest
             Task { await end(quest) }
@@ -168,7 +172,7 @@ public actor Retoucher {
                 albums[photo.id]?.entries[key] = Entry(number: count, box: patch.box, work: Task { patch }, bytes: patch.bytes)
             }
         }
-        return found.sources
+        return found
     }
 
     private func end(_ quest: Quest) async {

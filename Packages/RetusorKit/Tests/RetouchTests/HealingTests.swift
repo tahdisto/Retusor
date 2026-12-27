@@ -286,6 +286,77 @@ struct Noise {
         #expect(pieces([CGPoint(x: 900, y: 900), CGPoint(x: 1054, y: 900)], 94) == 1)
     }
 
+    /// In the middle of a band this wide, a piece could look no farther than the band itself.
+    @Test func aBandAcrossTheSkyIsHealed() throws {
+        let size = PixelSize(width: 3200, height: 2400), photo = TestImages.source(size, encoding: .sceneNeutral) { x, y in
+            let light = 0.4 + 0.1 * Float(y) / 2400 + 0.02 * Float((x &* 7919 &+ y &* 104_729) % 997) / 997
+            return SIMD4(light, light, light, 1)
+        }
+        let band = RetouchStroke(id: 1, points: [CGPoint(x: 100, y: 1200), CGPoint(x: 3100, y: 1200)], diameter: 700, hardness: 75)
+        let found = try #require(try Healing.heal(band, in: photo, below: [])?.sources)
+        #expect(found.side == 0 && found.pieces.count == 1)
+        // One that was saved in pieces keeps them.
+        let coverage = StrokeCoverage(band, in: size)
+        #expect(StrokeShape(coverage, side: 128).cells == 150 && StrokeShape(coverage).cells == 1)
+    }
+
+    /// Pixels that are only a little clear have a color like any other.
+    @Test(arguments: [254.0 / 255, 0.6] as [Float]) func aSlightlyClearPictureIsHealed(alpha: Float) throws {
+        let photo = TestImages.source(PixelSize(width: 500, height: 400), encoding: .sceneNeutral) { x, y in
+            let light: Float = hypot(Float(x) - 250, Float(y) - 200) < 14 ? 0.01 : 0.4 + 0.02 * Float((x &* 7919 &+ y &* 104_729) % 997) / 997
+            return SIMD4(light, light, light, x > 270 ? alpha : 1)
+        }
+        let (patch, _) = try #require(try Healing.heal(dot(1, 250, 200, 40), in: photo, below: []))
+        for x in 238...262 { #expect((0.37...0.45).contains(patch[x, 200].map { Float($0.x) / Float($0.w) } ?? 0), "\(x)") }
+        // And with nothing but such pixels.
+        let veil = TestImages.source(PixelSize(width: 500, height: 400), encoding: .sceneNeutral) { x, y in SIMD4(SIMD3(repeating: hypot(Float(x) - 250, Float(y) - 200) < 14 ? 0.01 : 0.4), alpha) }
+        #expect(try #require(try Healing.heal(dot(1, 250, 200, 40), in: veil, below: [])).patch[250, 200].map { abs(Float($0.x) / Float($0.w) - 0.4) < 0.01 && abs(Float($0.w) - alpha) < 0.001 } == true)
+    }
+
+    /// Not a single pixel comes from under the stroke, or from under one before it.
+    @Test func sourcesAreOnFreeGround() throws {
+        var noise = Noise(5), checked = 0
+        for round in 0..<60 {
+            let width = Int(noise.next(120, 520)), height = Int(noise.next(120, 520)), size = PixelSize(width: width, height: height), tilt = noise.next(-0.5, 0.5), edge = noise.next(0.3, 0.7) * Float(height)
+            let photo = TestImages.source(size, encoding: .sceneNeutral) { x, y in SIMD4(SIMD3(repeating: (Float(y) < edge + tilt * Float(x) ? 0.5 : 0.15) + 0.05 * Float((x &* 7919 &+ y &* 104_729) % 997) / 997), 1) }
+            func point() -> CGPoint { CGPoint(x: Double(noise.next(0, Float(width))), y: Double(noise.next(0, Float(height)))) }
+            var below: [(stroke: RetouchStroke, patch: HealedPatch)] = []
+            for id in 1...4 {
+                let from = point(), points = noise.next(0, 1) < 0.5 ? [from] : [from, CGPoint(x: from.x + Double(noise.next(-150, 150)), y: from.y + Double(noise.next(-150, 150)))]
+                let stroke = RetouchStroke(id: id, points: points, diameter: Double(noise.next(6, 90)), hardness: 75), covered = StrokeCoverage(stroke, in: size)
+                guard !covered.box.isEmpty, let (patch, sources) = try Healing.heal(stroke, in: photo, below: below) else { continue }
+                let shape = StrokeShape(covered, side: sources.side), others = below.map { StrokeCoverage($0.stroke, in: size) } + [covered]
+                for piece in sources.pieces {
+                    let cell = shape.cell(piece.index)
+                    var bad = 0
+                    for y in cell.y0..<cell.y1 { for x in cell.x0..<cell.x1 where covered[x, y] > 0 {
+                        let sx = x + piece.dx, sy = y + piece.dy
+                        if sx < 0 || sy < 0 || sx >= width || sy >= height || others.contains(where: { $0[sx, sy] > 0 }) { bad += 1 }
+                    } }
+                    checked += 1
+                    #expect(bad == 0, "\(round) \(id)")
+                }
+                below.append((stroke, patch))
+            }
+        }
+        #expect(checked > 100)
+    }
+
+    /// Next to a large thing just like it, close enough for the brush to touch that one.
+    @Test func aLargeSpotIsNotReplacedByItsNeighbor() throws {
+        let photo = TestImages.source(PixelSize(width: 2600, height: 1100), encoding: .sceneNeutral) { x, y in
+            for place in [900, 1600] where hypot(Double(x) + 0.5 - Double(place), Double(y) + 0.5 - 550) < 280 { return Self.magenta }
+            let light = (y < 550 ? 0.5 : 0.12) + 0.008 * (Float((x &* 7919 &+ y &* 104_729) % 997) / 997 - 0.5)
+            return SIMD4(light, light, light, 1)
+        }
+        for more in [1.45, 1.5] {
+            let stroke = dot(1, 900, 550, 560 * more, hardness: 75), patch = try #require(try Healing.heal(stroke, in: photo, below: []), "\(more)").patch
+            var left = 0
+            for y in stride(from: 300, to: 800, by: 5) { for x in stride(from: 650, to: 1150, by: 5) { if let pixel = patch[x, y], pixel.x > 0.7 { left += 1 } } }
+            #expect(left == 0, "\(more): \(left)")
+        }
+    }
+
     @Test func nothingToCopyFrom() throws {
         var scene = spotted([(350, 250, 215)])
         #expect(try Healing.heal(dot(1, 350, 250, 2000), in: scene.photo, below: []) == nil)
@@ -306,7 +377,6 @@ struct Noise {
         #expect(!Healing.hasToSearch(stroke, in: PixelSize(width: 700, height: 500)))
     }
 
-    /// A lamp's glow goes from the gain map with the lamp.
     /// A white page, a screenshot, a sky that's all white: every place is like what was painted over, and that's fine.
     @Test func plainGroundIsNoTwinOfItself() throws {
         let photo = TestImages.source(PixelSize(width: 900, height: 600), encoding: .sceneNeutral) { _, _ in SIMD4(1, 1, 1, 1) }
@@ -345,6 +415,7 @@ struct Noise {
         }
     }
 
+    /// A lamp's glow goes from the gain map with the lamp.
     @Test func theGainMapIsHealedToo() throws {
         // Half the photo's size on each side, brighter over the horizon.
         let photo = TestImages.source(PixelSize(width: 700, height: 500), headroom: 8, gain: { x, y in hypot(Double(x - 350), Double(y - 296)) < 26 ? 3 : y < 300 ? 1 : 0.2 }) { x, y in

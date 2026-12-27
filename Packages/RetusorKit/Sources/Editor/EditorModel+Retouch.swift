@@ -14,6 +14,7 @@ extension EditorModel {
     /// How long new strokes are gathered before they're shown together.
     static let retouchPause = Duration.milliseconds(250)
     private static let nothingAround = "There's nothing left around this stroke to restore it from. Paint a smaller part at a time."
+    private static let someLeft = "A part of this stroke couldn't be restored. Paint over what's left."
 
     /// What the finished picture is made from: the photo with its strokes, as far as they're worked out.
     public var finishedSource: SourceImage? { settings.retouch.strokes.isEmpty ? photo?.source : version?.source ?? photo?.source }
@@ -42,7 +43,7 @@ extension EditorModel {
                 do {
                     let result = try await exporter.retoucher.retouched(photo.source, strokes, within: Self.retouchPause)
                     guard isCurrent() else { break }
-                    note(result.strokes, isPainting: true)
+                    note(result.strokes, isPainting: true, unfinished: result.unfinished)
                     // Taken back meanwhile, a stroke is never shown. It stays known for a redo.
                     guard settings.retouch.strokes.starts(with: result.strokes) else { continue }
                     version = Version(strokes: result.strokes, source: result.source)
@@ -77,7 +78,7 @@ extension EditorModel {
     }
 
     /// Where strokes are copied from is saved with them. That's no edit, so nothing else says that there's something to save.
-    func note(_ strokes: [RetouchStroke], isPainting: Bool = false) {
+    func note(_ strokes: [RetouchStroke], isPainting: Bool = false, unfinished: Set<Int> = []) {
         var isNew = false
         for stroke in strokes {
             guard let sources = stroke.sources else { continue }
@@ -86,7 +87,7 @@ extension EditorModel {
             history.note(sources, of: stroke)
             guard known != nil else { continue }
             isNew = true
-            if isPainting, sources.pieces.isEmpty { notice = Self.nothingAround }
+            if isPainting, sources.pieces.isEmpty { notice = Self.nothingAround } else if isPainting, unfinished.contains(stroke.id) { notice = Self.someLeft }
         }
         if isNew { saveSoon() }
     }

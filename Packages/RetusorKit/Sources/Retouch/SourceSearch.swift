@@ -35,11 +35,11 @@ private final class Field: @unchecked Sendable {
         Healing.read(photo, box, level: level, into: half.at)
         Healing.parallel(height) { y in
             for p in y * width..<(y + 1) * width {
-                let color = SIMD4<Float>(half.at[p])
+                let color = Healing.opaque(half.at[p])
                 var value = HealTone.encode(color) * Self.unit
                 value.w = 0
                 tone[p] = value
-                role[p] = roles.at[p] == Healing.Role.open && color.w < 0.999 ? Healing.Role.barred : roles.at[p]
+                role[p] = roles.at[p] == Healing.Role.open && color.w < 0.5 ? Healing.Role.barred : roles.at[p]
                 isFree[p] = role[p] == Healing.Role.open
             }
         }
@@ -124,6 +124,10 @@ private enum Weights {
 private struct Points {
     var at: [Int32] = []
     var weight: [Float] = []
+    /// What's left of the painted-over thing, or another one like it.
+    var isLeftOver: [Bool] = []
+    /// The tone of the painted-over thing, and how near to it another is the same. Only if it stands out.
+    var thing: (tone: SIMD4<Float>, near: Float) = (.zero, 0)
     /// What a smooth fill from the ring would put there.
     var guess: [SIMD4<Float>] = []
     /// How far each pixel is from that: what was painted over stands out. Then their mean, and the mean of those that stand out.
@@ -141,10 +145,11 @@ private struct Tones {
 }
 
 extension Healing.Work {
-    /// Where each piece is best copied from, in the order they were healed. They are when this returns.
-    func search(_ others: [RetouchStroke]) throws -> [RetouchSources.Piece] {
+    /// Where each piece is best copied from, in the order they were healed. They are when this returns. Those of an earlier search
+    /// stay as they are.
+    func search(_ others: [RetouchStroke], after earlier: [RetouchSources.Piece] = []) throws -> [RetouchSources.Piece] {
         let size = photo.size, box = coverage.box, longSide = max(box.width, box.height)
-        var region = box.grown(shape.ring + shape.reach).clipped(size.width, size.height)
+        var region = box.grown(shape.ring + reach).clipped(size.width, size.height)
         // Large pieces are looked for at a smaller size first.
         var base = shape.cells > 1 || longSide <= 256 ? 0 : longSide <= 512 ? 1 : 2
         if region.width * region.height >> (2 * base) > 3_000_000 { base += 1 }
@@ -169,14 +174,19 @@ extension Healing.Work {
                 }
             }
         }
-        for other in others where StrokeCoverage.box(other, in: size).meets(region) { mark(StrokeCoverage(other, in: size), Healing.Role.barred) }
+        barred = others.filter { StrokeCoverage.box($0, in: size).meets(region) }.map { StrokeCoverage($0, in: size) }
+        for other in barred { mark(other, Healing.Role.barred) }
         mark(coverage, Healing.Role.hole)
 
         var fields = [Field(photo.color, small, level: base, roles: roles)]
-        while min(shape.side, longSide) >> (base + fields.count - 1) > (shape.cells > 1 ? 24 : 48) { fields.append(fields.last!.halved()) }
+        // Beside a wide band there may only just be room for another, which a coarse look would miss.
+        let span = shape.cells == 1 && longSide > 4 * shape.thickness ? min(box.width, box.height) : min(shape.side, longSide)
+        while span >> (base + fields.count - 1) > (shape.cells > 1 ? 24 : 48) { fields.append(fields.last!.halved()) }
 
         let scaled = Scaled(region: region, base: base)
+        for piece in earlier { note(piece, in: fields, scaled) }
         var left = piecesToHeal(fields.last!, scaled, fields.count - 1), found: [RetouchSources.Piece] = []
+        for piece in earlier { left[piece.index] = nil }
         while let next = nextPiece(&left) {
             try Task.checkCancellation()
             guard let best = source(for: shape.cell(next), fields, scaled) else { continue }
@@ -279,7 +289,7 @@ extension Healing.Work {
     private func source(for cell: PixelBox, _ fields: [Field], _ scaled: Scaled) -> Candidate? {
         var kept: [Candidate] = []
         for level in stride(from: fields.count - 1, through: 0, by: -1) {
-            let field = fields[level], box = scaled.box(cell, level), ringWidth = max(3, scaled.length(shape.ring, level)), reach = scaled.length(shape.reach, level)
+            let field = fields[level], box = scaled.box(cell, level), ringWidth = max(3, scaled.length(shape.ring, level)), reach = scaled.length(self.reach, level)
             let isTop = level == fields.count - 1, around = 2 * ringWidth * (box.width + box.height)
             var (ring, hole, bounds) = points(field, box, ringWidth, ringStride: !isTop && around > 4000 ? around / 3000 : 1, holeStride: isTop ? 1 : 1 + box.width * box.height / 2000)
             if ring.at.isEmpty || hole.at.isEmpty {
@@ -289,12 +299,38 @@ extension Healing.Work {
             }
             discount(field, &ring, hole)
             guess(field, box, ringWidth, for: &hole)
-            let test = Comparison(field: field, ring: ring, hole: hole, tones: ring.at.reduce(into: Tones()) { $0.add(Tones.withWarmth(field.tone[Int($1)])) }, bounds: bounds,
+            // Only some of a large hole's pixels are compared, but at the end each has to land on free ground.
+            let whole = level == 0 && hole.at.count < box.width * box.height / 2 ? points(field, box, 1, ringStride: 1, holeStride: 1).hole.at : []
+            // Where a part of a black boat sticks out from under the stroke, a few pixels are far busier than the water around
+            // them, and mustn't decide what it's like there.
+            var busiest = Float.infinity
+            if ring.isLeftOver.contains(true) { busiest = 1.4 * ring.at.map { field.tone[Int($0)].w }.sorted()[ring.at.count * 4 / 5] }
+            var test = Comparison(field: field, ring: ring, busiest: busiest, hole: hole, whole: whole, tones: ring.at.indices.reduce(into: Tones()) { if !ring.isLeftOver[$1] { $0.add(Tones.withWarmth(field.tone[Int(ring.at[$1])])) } }, bounds: bounds,
                                   far: Float(reach), object: level + scaled.base >= 2 ? Weights.object : Weights.outlier, fitsInside: level > 0 || fields.count == 1)
+            let coarser = kept
             kept = isTop ? everywhere(test, reach) : refined(kept, test)
+            if kept.isEmpty, !whole.isEmpty, !isTop {
+                test.whole = []
+                kept = refined(coarser, test)
+            }
             if kept.isEmpty { return nil }
         }
         return kept.min { $0.cost < $1.cost }
+    }
+
+    /// Whether every pixel of a piece would come from a free one of the photo's own. `there` holds those in `inside`.
+    private func isFree(_ cell: PixelBox, _ dx: Int, _ dy: Int, _ there: Plane<SIMD4<Float16>>, _ inside: PixelBox) -> Bool {
+        let near = barred.filter { $0.box.meets(cell.moved(dx, dy)) }, rows = Plane<Bool>(cell.height, 1, true)
+        Healing.parallel(cell.height) { row in
+            let y = cell.y0 + row, sy = y + dy
+            rows.at[row] = (cell.x0..<cell.x1).allSatisfy { x in
+                let sx = x + dx
+                guard coverage[x, y] > 0 else { return true }
+                return sx >= inside.x0 && sy >= inside.y0 && sx < inside.x1 && sy < inside.y1 && coverage[sx, sy] == 0 && there.at[(sy - inside.y0) * inside.width + sx - inside.x0].w >= 0.5
+                    && near.allSatisfy { $0[sx, sy] == 0 }
+            }
+        }
+        return (0..<cell.height).allSatisfy { rows.at[$0] }
     }
 
     private func everywhere(_ test: Comparison, _ reach: Int) -> [Candidate] {
@@ -358,7 +394,7 @@ extension Healing.Work {
             for spot in spots {
                 let x = spot.x + window.x0 + piece.dx + i - inside.x0, y = spot.y + window.y0 + piece.dy + j - inside.y0
                 guard x >= 0, y >= 0, x < inside.width, y < inside.height else { continue }
-                let difference = spot.tone - HealTone.encode(SIMD4<Float>(there.at[y * inside.width + x]))
+                let difference = spot.tone - HealTone.encode(Healing.opaque(there.at[y * inside.width + x]))
                 sum += difference
                 squares += difference * difference
                 count += 1
@@ -367,7 +403,8 @@ extension Healing.Work {
             let value = squares / count - sum / count * (sum / count) * 0.5
             costs.at[index] = value.x + value.y + value.z
         }
-        let best = (0..<side * side).min { costs.at[$0] < costs.at[$1] }!
+        let sorted = (0..<side * side).sorted { (costs.at[$0], $0) < (costs.at[$1], $1) }, cell = shape.cell(piece.index)
+        let best = sorted.first { isFree(cell, piece.dx + $0 % side - reach, piece.dy + $0 / side - reach, there, inside) } ?? sorted[0]
         return .init(index: piece.index, dx: piece.dx + best % side - reach, dy: piece.dy + best / side - reach)
     }
 
@@ -393,15 +430,18 @@ extension Healing.Work {
                 guard away > 0, away <= 3 * ringWidth, role == Healing.Role.open || role == Healing.Role.healed, ringStride == 1 || (fx + fy * (ringStride / 2 + 1)) % ringStride == 0 else { continue }
                 ring.at.append(Int32(fy * w + fx))
                 ring.weight.append(1 / (1 + 2 * Float(away - 3) / Float(3 * ringWidth)))
+                ring.isLeftOver.append(false)
             }
         }
         return (ring, hole, bounds)
     }
 
     private func guess(_ field: Field, _ cell: PixelBox, _ ringWidth: Int, for hole: inout Points) {
-        let (ring, all, _) = points(field, cell, ringWidth, ringStride: 1, holeStride: 1), box = cell.grown(ringWidth).clipped(field.width, field.height), levels = Membrane.levels(box.width, box.height), first = levels[0]
+        var (ring, all, _) = points(field, cell, ringWidth, ringStride: 1, holeStride: 1)
+        discount(field, &ring, all)
+        let box = cell.grown(ringWidth).clipped(field.width, field.height), levels = Membrane.levels(box.width, box.height), first = levels[0]
         func place(_ p: Int32) -> Int { (Int(p) / field.width - box.y0) * box.width + Int(p) % field.width - box.x0 }
-        for p in ring.at { (first.role[place(p)], first.trust[place(p)], first.value[place(p)]) = (Membrane.known, 1, field.tone[Int(p)]) }
+        for (p, isLeftOver) in zip(ring.at, ring.isLeftOver) where !isLeftOver { (first.role[place(p)], first.trust[place(p)], first.value[place(p)]) = (Membrane.known, 1, field.tone[Int(p)]) }
         for p in all.at { first.role[place(p)] = Membrane.filled }
         Membrane.spread(levels)
         hole.guess = hole.at.map { first.value[place($0)] }
@@ -414,15 +454,39 @@ extension Healing.Work {
     /// What's left of the painted-over thing beside the hole says little about what belongs there.
     private func discount(_ field: Field, _ ring: inout Points, _ hole: Points) {
         func mean(_ points: Points) -> SIMD4<Float> { points.at.reduce(SIMD4<Float>.zero) { $0 + field.tone[Int($1)] } / Float(max(1, points.at.count)) }
-        let content = mean(hole), near = 0.25 * Membrane.square(content - mean(ring))
-        for index in ring.at.indices where Membrane.square(field.tone[Int(ring.at[index])] - content) < near { ring.weight[index] *= 0.05 }
+        let around = mean(ring), all = mean(hole), near = 0.25 * Membrane.square(all - around)
+        // The thing itself, by the pixels that stand out most: a brush much larger than it covers more of what's around.
+        var thing = SIMD4<Float>.zero, sum: Float = 1e-6
+        for p in hole.at {
+            let away = Membrane.square(field.tone[Int(p)] - around), share = away * away
+            thing += field.tone[Int(p)] * share
+            sum += share
+        }
+        thing /= sum
+        // Only what's just like it. A sky may well be nearly as bright as a lamp, and belongs there.
+        let same = 0.02 * Membrane.square(thing - around)
+        var rest = SIMD4<Float>.zero, squares: Float = 0, count: Float = 1e-6
+        for index in ring.at.indices {
+            let tone = field.tone[Int(ring.at[index])]
+            if Membrane.square(tone - all) < near { ring.weight[index] *= 0.05 }
+            ring.isLeftOver[index] = Membrane.square(tone - thing) < same
+            if !ring.isLeftOver[index] { rest += tone; squares += Membrane.square(tone); count += 1 }
+        }
+        rest /= count
+        // It has to stand out from all the rest. On plain ground everything is alike, and one wave is like the others.
+        if same > 1, Membrane.square(thing - rest) > 9 * (squares / count - Membrane.square(rest)) { ring.thing = (thing, same) } else { ring.isLeftOver = ring.isLeftOver.map { _ in false } }
     }
 }
 
 /// How badly a place fits: around the hole, where it would have to meet the picture, and inside it.
 private struct Comparison: @unchecked Sendable {
     let field: Field
-    let ring, hole: Points
+    let ring: Points
+    /// No pixel of the ring counts as busier than this.
+    let busiest: Float
+    let hole: Points
+    /// Every pixel of the hole, where `hole` has only some.
+    var whole: [Int32]
     let tones: Tones
     let bounds: PixelBox
     let far, object: Float
@@ -434,16 +498,19 @@ private struct Comparison: @unchecked Sendable {
         guard bounds.x0 + dx >= 0, bounds.y0 + dy >= 0, bounds.x1 + dx <= w, bounds.y1 + dy <= h else { return .infinity }
         return ring.at.withUnsafeBufferPointer { at in ring.weight.withUnsafeBufferPointer { weight in hole.at.withUnsafeBufferPointer { inner in
             for p in inner where !isFree[Int(p) + move] { return .infinity }
+            let thing = ring.thing
             var sum = SIMD4<Float>.zero, squares = SIMD4<Float>.zero, steps = SIMD4<Float>.zero, counted: Float = 0, lost: Float = 0, smoother: Float = 0, there = Tones()
             for i in 0..<at.count {
                 let p = Int(at[i]), x = p % w + dx, y = p / w + dy, share = weight[i]
                 guard x >= 0, y >= 0, x < w, y < h, isFree[p + move] else { lost += share; continue }
-                let other = tone[p + move], difference = tone[p] - other
-                there.add(Tones.withWarmth(other))
+                var here = tone[p]
+                here.w = min(here.w, busiest)
+                let other = tone[p + move], difference = here - other
+                if Membrane.square(other - thing.tone) >= thing.near { there.add(Tones.withWarmth(other)) }
                 sum += difference * share
                 squares += difference * difference * share
                 counted += share
-                smoother += max(0, tone[p].w * tone[p].w - other.w * other.w) * share
+                smoother += max(0, here.w * here.w - other.w * other.w) * share
                 // Whether edges go on.
                 if x + 1 < w, p % w + 1 < w, isFree[p + move + 1], role[p + 1] != Healing.Role.hole { let step = tone[p + 1] - tone[p + move + 1] - difference; steps += step * step * share }
                 if y + 1 < h, p + w < w * h, isFree[p + move + w], role[p + w] != Healing.Role.hole { let step = tone[p + w] - tone[p + move + w] - difference; steps += step * step * share }
@@ -482,6 +549,7 @@ private struct Comparison: @unchecked Sendable {
                 off += difference * difference
             }
             cost += object * off.sum() / count
+            if (cost + 1) * distance < giveUp { for p in whole where !isFree[Int(p) + move] { return .infinity } }
             return (cost + 1) * distance
         } } }
     }

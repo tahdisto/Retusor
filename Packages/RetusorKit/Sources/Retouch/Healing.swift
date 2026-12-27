@@ -29,7 +29,7 @@ enum Healing {
         static let open: UInt8 = 0, hole: UInt8 = 1
         /// Done just now: the next piece has to meet it, but not to copy it.
         static let healed: UInt8 = 2
-        /// Clear, or under another stroke.
+        /// More clear than not, or under another stroke.
         static let barred: UInt8 = 3
     }
 
@@ -51,6 +51,17 @@ enum Healing {
             parallel(items.count) { (place + $0).initialize(to: body(items[$0])) }
             count = items.count
         }
+    }
+
+    /// With alpha divided out, where there's something of it.
+    @inline(__always) static func opaque(_ color: SIMD4<Float16>) -> SIMD4<Float> {
+        var color = SIMD4<Float>(color)
+        let alpha = color.w
+        if alpha < 0.999, alpha > 0.001 {
+            color /= alpha
+            color.w = alpha
+        }
+        return color
     }
 
     static func read(_ texture: MTLTexture, _ box: PixelBox, level: Int = 0) -> [SIMD4<Float16>] {
@@ -96,7 +107,13 @@ enum Healing {
         }
         func healed(_ shape: StrokeShape) throws -> (HealedPatch, RetouchSources)? {
             guard shape.isWithinReach else { return nil }
-            let work = Work(photo, coverage, shape, below), found = try work.search(below.map(\.stroke))
+            let work = Work(photo, coverage, shape, below)
+            var found = try work.search(below.map(\.stroke))
+            // For the few with nothing nearby, a look farther away.
+            if !found.isEmpty, (1e-9..<0.1).contains(work.leftOver) {
+                work.reach *= 3
+                found += try work.search(below.map(\.stroke), after: found)
+            }
             // Most of it restored and the rest not would be worse than nothing.
             guard !found.isEmpty, work.leftOver < 0.1 else { return nil }
             let sources = RetouchSources(side: shape.isLong ? shape.side : 0, pieces: found)
@@ -105,6 +122,15 @@ enum Healing {
         // Too large to be copied from one place, smaller pieces may find one.
         let usual = StrokeShape(coverage)
         return try healed(usual) ?? healed(StrokeShape(coverage, side: StrokeShape.smallSide, thickness: usual.thickness))
+    }
+
+    /// Whether a part of the stroke has no source, and still shows what was painted over.
+    static func leavesSome(of stroke: RetouchStroke, _ sources: RetouchSources, in size: PixelSize) -> Bool {
+        guard sources.side != 0, !sources.pieces.isEmpty else { return false }
+        let coverage = StrokeCoverage(stroke, in: size), box = coverage.box, columns = (box.width + sources.side - 1) / sources.side, known = Set(sources.pieces.map(\.index))
+        return coverage.tiles.contains { tile in
+            (tile.y0..<tile.y1).contains { y in (tile.x0..<tile.x1).contains { coverage[$0, y] > 0 && !known.contains((y - box.y0) / sources.side * columns + ($0 - box.x0) / sources.side) } }
+        }
     }
 
     /// A stroke while it's being healed.
@@ -119,9 +145,13 @@ enum Healing {
         /// Filled in where the stroke is, and around that.
         let canvas: Plane<SIMD4<Float16>>
         let role: Plane<UInt8>
+        /// How far away a source may be.
+        var reach: Int
+        /// The strokes that nothing is copied from under, once a search has asked for them.
+        var barred: [StrokeCoverage] = []
 
         init(_ photo: SourceImage, _ coverage: StrokeCoverage, _ shape: StrokeShape, _ below: [(stroke: RetouchStroke, patch: HealedPatch)]) {
-            (self.photo, self.coverage, self.shape, self.below) = (photo, coverage, shape, below.map(\.patch))
+            (self.photo, self.coverage, self.shape, self.below, reach) = (photo, coverage, shape, below.map(\.patch), shape.reach)
             area = coverage.box.grown(shape.ring).clipped(photo.size.width, photo.size.height)
             canvas = Plane(empty: area.width, area.height)
             // Zero is `Role.open`.
@@ -130,13 +160,8 @@ enum Healing {
                 let box = tile.grown(shape.ring).within(area), before = underneath(box)
                 for y in 0..<box.height {
                     for x in 0..<box.width {
-                        var color = SIMD4<Float>(before[y * box.width + x])
-                        let alpha = color.w, p = place(x + box.x0, y + box.y0)
-                        if alpha < 0.999 { role.at[p] = Role.barred }
-                        if alpha < 0.999, alpha > 0.001 {
-                            color /= alpha
-                            color.w = alpha
-                        }
+                        let color = Healing.opaque(before[y * box.width + x]), p = place(x + box.x0, y + box.y0)
+                        if color.w < 0.5 { role.at[p] = Role.barred }
                         canvas.at[p] = SIMD4<Float16>(color)
                     }
                 }
@@ -217,7 +242,7 @@ enum Healing {
                         if distance.at[p] == 0 { first.role[p] = Membrane.filled }
                         continue
                     }
-                    copied.at[p] = HealTone.encode(SIMD4<Float>(there.at[sy * inside.width + sx]))
+                    copied.at[p] = HealTone.encode(Healing.opaque(there.at[sy * inside.width + sx]))
                     if distance.at[p] == 0 { first.role[p] = Membrane.filled; continue }
                     let c = place(x + box.x0, y + box.y0)
                     guard role.at[c] == Role.open || role.at[c] == Role.healed else { continue }
@@ -254,7 +279,7 @@ enum Healing {
             // By the pixels that stand out: a brush much larger than the thing covers more of what's around it.
             var content = SIMD4<Float>.zero, inside: Float = 0
             for p in 0..<distance.count where distance.at[p] == 0 {
-                let value = HealTone.encode(SIMD4<Float>(decoded[p])), share = Membrane.square(value - around)
+                let value = HealTone.encode(Healing.opaque(decoded[p])), share = Membrane.square(value - around)
                 content += value * share
                 inside += share
             }

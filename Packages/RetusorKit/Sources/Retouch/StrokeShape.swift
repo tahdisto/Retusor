@@ -138,8 +138,9 @@ struct StrokeShape {
         box = coverage.box
         thickness = known ?? Self.thickness(coverage)
         let size = max(box.width, box.height)
-        isLong = wanted == Self.smallSide || (size > Self.usualSide && size > 4 * thickness)
-        side = wanted == Self.smallSide ? wanted : isLong ? Self.usualSide : size
+        // A piece in the middle of a very wide one could look no farther than the stroke itself.
+        isLong = wanted != 0 || (size > Self.usualSide && size > 4 * thickness && thickness <= 5 * Self.usualSide)
+        side = wanted != 0 ? wanted : isLong ? Self.usualSide : size
         ring = min(Self.widestRing, max(5, (isLong ? min(side, 4 * thickness) : size) / 6))
         columns = isLong ? (box.width + side - 1) / side : 1
         cells = columns * (isLong ? (box.height + side - 1) / side : 1)

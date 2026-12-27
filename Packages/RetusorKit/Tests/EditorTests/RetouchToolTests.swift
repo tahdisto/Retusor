@@ -217,6 +217,17 @@ import Testing
         #expect(!tool.press(at: CGPoint(x: 120, y: 100), reach: 24) && tool.outline(at: CGPoint(x: 120, y: 100)) == nil)
     }
 
+    /// The canvas shows the photo without what's hidden, and the brush paints where it's pointed at.
+    @Test func theBrushIsWhereItIsSeenWhileOpticsAreHidden() {
+        model.change { $0.optics.distortion = 100 }
+        model.hiddenSections = [.optics]
+        click(80, 60)
+        #expect(strokes.first.map { hypot($0.points[0].x - 60, $0.points[0].y - 60) } ?? 99 < 1, "\(strokes)")
+        #expect(tool.marks.first.map { hypot($0.place.x - 80, $0.place.y - 60) } ?? 99 < 1)
+        model.hiddenSections = []
+        #expect(tool.marks.first.map { hypot($0.place.x - 80, $0.place.y - 60) } ?? 0 > 5)
+    }
+
     @Test func paintingShowsHiddenRetouchingAgain() {
         click(120, 100)
         model.hiddenSections = [.retouch]

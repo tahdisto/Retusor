@@ -29,6 +29,18 @@ private enum Samples {
         #expect(photo.source.gain != nil && photo.source.headroom > 1.5, "\(photo.source.headroom)")
     }
 
+    /// The prow sticks out from under the brush. The sea that takes the boat's place has to meet the horizon, and none of it
+    /// may be sky.
+    @Test func aBoatUnderTheHorizonBecomesSea() async throws {
+        let photo = try await decoder.decode(Samples.url("apple-hdr.heic")).source
+        let whole = RetouchStroke(id: 1, points: [CGPoint(x: 180, y: 612), CGPoint(x: 350, y: 620)], diameter: 74, hardness: 75)
+        let part = RetouchStroke(id: 1, points: [CGPoint(x: 170, y: 605), CGPoint(x: 260, y: 618)], diameter: 40, hardness: 75)
+        for (stroke, rows) in [(whole, -1...2), (part, 0...100)] {
+            let result = try await Retoucher(device: TestGPU.device).retouched(photo, [stroke]), pieces = try #require(result.strokes[0].sources?.pieces)
+            #expect(pieces.count == 1 && rows.contains(pieces[0].dy), "\(pieces)")
+        }
+    }
+
     /// Before anything is changed, ProRAW looks as it does in Photos.
     @Test func proRAWOpensLikePhotos() async throws {
         let url = Samples.url("iphone12pro-proraw.dng"), photo = try await decoder.decode(url)

@@ -104,7 +104,7 @@ extension RetouchStroke: Codable {
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: Key.self), path = try values.decode(String.self, forKey: .path)
         let numbers = path.split(separator: " ").map { Int($0) }
-        guard !numbers.isEmpty, numbers.count % 2 == 0, numbers.allSatisfy({ $0.map { abs($0) < 10_000_000 } ?? false }) else {
+        guard !numbers.isEmpty, numbers.count % 2 == 0, numbers.allSatisfy({ $0.map { abs($0) < 30_000_000 } ?? false }) else {
             throw DecodingError.dataCorruptedError(forKey: .path, in: values, debugDescription: "Not a list of points")
         }
         var points: [CGPoint] = [], x = 0, y = 0
