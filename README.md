@@ -79,11 +79,22 @@ There's no ready-made download yet. To build Retușor from source, see [Building
 
 ## Tech stack
 
+![Swift 6](https://img.shields.io/badge/Swift%206-F05138?logo=swift&logoColor=white)
+![SwiftUI](https://img.shields.io/badge/SwiftUI-0A84FF?logo=swift&logoColor=white)
+![AppKit](https://img.shields.io/badge/AppKit-5E5CE6?logo=apple&logoColor=white)
+![Metal](https://img.shields.io/badge/Metal-6E6E73?logo=apple&logoColor=white)
+![Core Image](https://img.shields.io/badge/Core%20Image-BF5AF2?logo=apple&logoColor=white)
+![PhotoKit](https://img.shields.io/badge/PhotoKit-FF9F0A?logo=apple&logoColor=white)
+![AVFoundation](https://img.shields.io/badge/AVFoundation-30B0C7?logo=apple&logoColor=white)
+![Xcode 27](https://img.shields.io/badge/Xcode%2027-147EFB?logo=xcode&logoColor=white)
+![Python](https://img.shields.io/badge/Python-3776AB?logo=python&logoColor=white)
+![macOS 27](https://img.shields.io/badge/macOS%2027-1D1D1F?logo=macos&logoColor=white)
+
 - **Swift 6**, with **SwiftUI** for the window, the panels and the sliders, and **AppKit** for the canvas, the grid and the filmstrip
 - **Metal**: an engine of its own, in linear Rec.2020 with 16-bit floats from the file to the screen. Each slider redraws a 24 MP photo in under 16 ms on an M4 Pro
 - **Core Image** and **Image I/O** for reading RAW and HDR gain maps and for writing files
 - **PhotoKit** for Apple Photos, **AVFoundation** for the video of Live Photos
-- **Swift Package Manager** and **Swift Testing**: everything but the interface is in the `RetusorKit` package, with over 600 tests
+- **Swift Package Manager** and **Swift Testing**: everything but the interface is in the `RetusorKit` package, with over 700 tests
 - **Python** for [tools/film-profiles](tools/film-profiles), which turns digitized datasheets into the film profiles
 - No third-party libraries. The app runs in the sandbox
 
