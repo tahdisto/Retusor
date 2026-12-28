@@ -13,6 +13,8 @@ public struct EditSettings: Hashable, Sendable {
     public var geometry = GeometrySettings()
     public var retouch = RetouchSettings()
     public var masks = MaskSettings()
+    /// What's left of the photo without its background, or nil for all of it.
+    public var cutout: FoundMask?
     public var film = FilmSettings()
     public var halation = HalationSettings()
     public var grain = GrainSettings()
@@ -24,11 +26,11 @@ public struct EditSettings: Hashable, Sendable {
     public var isIdentity: Bool { self == Self() }
 
     /// For the video of a Live Photo. The phone has cleaned it already, and it has no light above white. What a mask or a
-    /// stroke lies on moves away in it.
+    /// stroke lies on moves away in it, and so does the subject.
     public var forVideo: Self {
         var result = self
         (result.detail.noiseLuminance, result.detail.noiseColor, result.optics.removeChromaticAberration, result.hdr) = (0, 0, false, false)
-        (result.retouch, result.masks) = (.init(), .init())
+        (result.retouch, result.masks, result.cutout) = (.init(), .init(), nil)
         return result
     }
 
@@ -57,7 +59,7 @@ public struct EditSettings: Hashable, Sendable {
 /// doesn't change a photo edited before it.
 extension EditSettings: Codable {
     private enum Key: String, CodingKey {
-        case light, color, curve, mixer, grading, effects, detail, optics, geometry, retouch, masks, film, halation, grain, hdr
+        case light, color, curve, mixer, grading, effects, detail, optics, geometry, retouch, masks, cutout, film, halation, grain, hdr
     }
 
     public init(from decoder: any Decoder) throws {
@@ -76,6 +78,8 @@ extension EditSettings: Codable {
         geometry = try group(.geometry)
         retouch = try group(.retouch)
         masks = try group(.masks)
+        // Damaged, it takes nothing else with it.
+        cutout = (try? values.decodeIfPresent(FoundMask.self, forKey: .cutout)) ?? nil
         film = try group(.film)
         halation = try group(.halation)
         grain = try group(.grain)
@@ -100,6 +104,7 @@ extension EditSettings: Codable {
         try write(geometry, .geometry)
         try write(retouch, .retouch)
         try write(masks, .masks)
+        try values.encodeIfPresent(cutout, forKey: .cutout)
         try write(film, .film)
         try write(halation, .halation)
         try write(grain, .grain)

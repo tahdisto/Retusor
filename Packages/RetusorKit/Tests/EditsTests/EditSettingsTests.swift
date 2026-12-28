@@ -84,6 +84,23 @@ import Testing
         let settings = try JSONDecoder().decode(EditSettings.self, from: JSONSerialization.data(withJSONObject: values))
         #expect(settings == settings.normalized() && settings.mixer.hue.count == 8 && settings.mixer.hue[0] == 5 && settings.light.exposure < 900)
     }
+
+    @Test func theCutoutIsKept() throws {
+        var settings = EditSettings()
+        #expect(try String(decoding: JSONEncoder().encode(settings), as: UTF8.self) == "{}")
+        settings.cutout = FoundMask(kind: .subject, size: PixelSize(width: 4, height: 2), weights: [0, 255, 255, 0, 0, 128, 255, 0])
+        settings.light.exposure = 1
+        #expect(!settings.isIdentity && settings.normalized() == settings)
+        let data = try JSONEncoder().encode(settings)
+        #expect(try JSONDecoder().decode(EditSettings.self, from: data) == settings)
+        // The subject moves away in a video.
+        #expect(settings.forVideo.cutout == nil && settings.forVideo.light.exposure == 1)
+        // Damaged, it takes nothing else with it.
+        let broken = String(decoding: data, as: UTF8.self).replacing(#""width":4"#, with: #""width":5"#)
+        #expect(broken != String(decoding: data, as: UTF8.self))
+        let read = try JSONDecoder().decode(EditSettings.self, from: Data(broken.utf8))
+        #expect(read.cutout == nil && read.light.exposure == 1)
+    }
 }
 
 private extension EditSettings {

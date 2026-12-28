@@ -65,6 +65,16 @@ import Testing
         #expect(abs(gray.x - gray.y) < 2 && abs(gray.y - gray.z) < 2)
     }
 
+    /// White, as in Apple Photos. In the grid nothing else would tell a clear photo from a dark one.
+    @Test func whereTheBackgroundWasItIsWhite() async throws {
+        let half = FoundMask(kind: .subject, size: PixelSize(width: 8, height: 4), weights: (0..<32).map { $0 % 8 < 4 ? 255 : 0 })
+        let url = folder.appending(path: "red.png"), left = CGRect(x: 0.1, y: 0.1, width: 0.3, height: 0.8), right = CGRect(x: 0.6, y: 0.1, width: 0.3, height: 0.8)
+        try FixtureFiles.flat(at: url, type: .png, size: PixelSize(width: 600, height: 300), color: CGColor(red: 0.8, green: 0.2, blue: 0.2, alpha: 1), space: CGColorSpace.sRGB)
+        let plain = try #require(await thumbnails.picture(url, document { _ in })), cut = try #require(await thumbnails.picture(url, document { $0.cutout = half }))
+        #expect(mean(cut, right).min() > 254 && mean(plain, right).min() < 250)
+        #expect(abs(mean(cut, left).y - mean(plain, left).y) < 0.5)
+    }
+
     @Test func itMatchesTheExport() async throws {
         let url = try photo(), document = document { $0.light.contrast = 30; $0.film.isOn = true }, out = folder.appending(path: "out.png")
         let picture = try #require(await thumbnails.picture(url, document))

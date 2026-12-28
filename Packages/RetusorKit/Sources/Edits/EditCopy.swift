@@ -25,7 +25,7 @@ public struct EditCopy: Codable, Hashable, Sendable {
     /// `old` with these in the place of its own. `isRaw`: whether the photo knows the light it was taken in.
     public func applied(to old: EditSettings, isRaw: Bool, size target: PixelSize? = nil) -> EditSettings {
         var new = old
-        for group in groups.subtracting([.whiteBalance, .crop, .masks, .retouch]) { new.take(group, from: settings) }
+        for group in groups.subtracting([.whiteBalance, .crop, .masks, .retouch, .background]) { new.take(group, from: settings) }
         if groups.contains(.whiteBalance) {
             switch settings.color.whiteBalance {
             // The same light on both, or none that's known.

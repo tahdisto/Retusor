@@ -16,9 +16,9 @@ struct CopySheet: View {
                 Text("The chosen groups replace those of the other photo. A group with nothing changed resets it there.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
-            GroupPicker(groups: $groups, all: EditGroup.allCases, settings: request.settings)
+            GroupPicker(groups: $groups, all: EditGroup.copied, settings: request.settings)
             HStack {
-                Button("All") { groups = Set(EditGroup.allCases) }
+                Button("All") { groups = Set(EditGroup.copied) }
                 Button("None") { groups = [] }
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)

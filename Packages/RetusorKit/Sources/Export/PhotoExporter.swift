@@ -54,7 +54,7 @@ public actor PhotoExporter {
                 }
                 try writeHDR(picture.settingProperties(metadata), bright: bright, options, to: draft)
             } else {
-                try writeOrdinary(encoded(picture, options, hasAlpha: photo.source.hasAlpha), metadata, options, to: draft)
+                try writeOrdinary(encoded(picture, options, hasAlpha: photo.source.hasAlpha || settings.cutout != nil), metadata, options, to: draft)
             }
             try Task.checkCancellation()
             progress(0.95)

@@ -128,6 +128,7 @@ private struct ImageItems: View {
             BrushItems(state: state, tool: state.masks)
                 .disabled(state.heldBrush == nil)
             Divider()
+            BackgroundItem(tool: state.background)
             Toggle("HDR", systemImage: "sun.max", isOn: Binding(get: { model.isHDR }, set: { model.setHDR($0) }))
                 .disabled(model.isOnFilm)
             Button("Start from Original", systemImage: "arrow.counterclockwise.circle") { state.startFromOriginal() }
@@ -148,6 +149,17 @@ private struct ImageItems: View {
         Button("Save as Preset…", systemImage: "plus.square.on.square") { state.askForPreset() }
             .keyboardShortcut("p", modifiers: [.command, .shift])
             .disabled(!state.canSavePreset)
+    }
+}
+
+private struct BackgroundItem: View {
+    let tool: BackgroundTool
+
+    var body: some View {
+        // The keys it has in Preview.
+        Button(tool.title, systemImage: tool.symbol) { tool.toggle() }
+            .keyboardShortcut("k", modifiers: [.command, .shift])
+            .disabled(tool.isSearching)
     }
 }
 

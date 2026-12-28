@@ -6,6 +6,8 @@ import Testing
 @Suite struct EditCopyTests {
     private static let wide = PixelSize(width: 4032, height: 3024), tall = PixelSize(width: 3024, height: 4032), panorama = PixelSize(width: 6000, height: 2000)
 
+    private static let half = FoundMask(kind: .subject, size: PixelSize(width: 8, height: 6), weights: (0..<48).map { $0 % 8 < 4 ? 255 : 0 })!
+
     private var everything: EditSettings {
         var s = EditSettings()
         s.light.exposure = 1; s.hdr = false; s.color.whiteBalance = .relative(temperature: 20, tint: 5); s.color.vibrance = 30; s.curve.lights = 10; s.mixer.hue[2] = 5
@@ -13,6 +15,7 @@ import Testing
         s.film.isOn = true; s.film.film = "fuji-velvia-50"; s.halation.isOn = true; s.halation.scatter = 12; s.grain.isOn = true; s.grain.crystalSize = 2; s.geometry.angle = 2
         s.retouch.strokes = [RetouchStroke(id: 3, points: [CGPoint(x: 100, y: 200), CGPoint(x: 300, y: 200)], diameter: 60, hardness: 70, sources: RetouchSources(side: 0, pieces: [.init(index: 0, dx: 90, dy: 4)]))]
         s.masks.masks = [Mask(id: 1, shape: .linear(MaskLine(full: .zero, none: CGPoint(x: 0, y: 3000))))]
+        s.cutout = Self.half
         return s
     }
 
@@ -138,5 +141,15 @@ import Testing
     @Test func namesOfPresetsAreCleaned() {
         #expect(Preset.cleaned("  a/b\nc  ") == "a/b c" && Preset.cleaned(" \n ").isEmpty && Preset.cleaned(String(repeating: "x", count: 500)).count == 100)
         #expect(Preset(name: "Summer", edits: EditCopy(everything, groups: [.film])).hasName(" summer "))
+    }
+
+    /// What was found in one photo is nowhere near the same place in another.
+    @Test func theBackgroundIsOfOnePhoto() {
+        #expect(!EditGroup.usual.contains(.background) && !EditGroup.inPresets.contains(.background) && EditGroup.copied == EditGroup.allCases.filter { $0 != .background })
+        var target = EditSettings()
+        let copy = EditCopy(everything, groups: Set(EditGroup.allCases), size: Self.wide)
+        #expect(copy.applied(to: target, isRaw: false, size: Self.wide).cutout == nil)
+        target.cutout = FoundMask(kind: .subject, size: PixelSize(width: 2, height: 1), weights: [255, 0])
+        #expect(copy.applied(to: target, isRaw: false, size: Self.wide).cutout == target.cutout)
     }
 }

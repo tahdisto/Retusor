@@ -7,6 +7,7 @@ import Library
 import Retouch
 import TestSupport
 import Testing
+import simd
 @testable import Decode
 @testable import Export
 
@@ -92,5 +93,21 @@ import Testing
         let again = EditStore(appData: folder.appending(path: "App")), read = try #require(await again.peek(.file(url)))
         #expect(read.settings == document.settings)
         #expect(try await whole(photo.source, read.settings, longSide: 800).values == whole(photo.source, document.settings, longSide: 800).values)
+    }
+
+    /// Clear where the format can be, and white elsewhere, as Apple Photos gets it.
+    @Test(arguments: ExportOptions.Format.allCases) func aPhotoWithoutItsBackground(format: ExportOptions.Format) async throws {
+        var settings = EditSettings()
+        settings.cutout = FoundMask(kind: .subject, size: PixelSize(width: 64, height: 48), weights: (0..<64 * 48).map { $0 % 64 < 32 ? 255 : 0 })
+        for isHDR in [false, true] {
+            settings.hdr = isHDR
+            let photo = photo(400, 300), url = folder.appending(path: "cut \(isHDR).\(format.fileExtension)")
+            try await exporter.export(photo, settings: settings, options: ExportOptions(format: format, quality: 1), to: url)
+            let file = try await decoder.decode(url).source, before = try await whole(photo.source, EditSettings(), longSide: 400)
+            let inside = file.pixel(100, 150), outside = file.pixel(300, 150)
+            #expect(simd_reduce_max(abs(inside - before[100, 150])) < 0.03 && inside.w == 1, "\(isHDR) \(inside)")
+            #expect(file.hasAlpha == format.keepsTransparency)
+            if format.keepsTransparency { #expect(outside.w == 0) } else { #expect(simd_reduce_max(abs(outside - 1)) < 0.02, "\(isHDR) \(outside)") }
+        }
     }
 }

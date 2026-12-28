@@ -174,7 +174,7 @@ final class CanvasView: NSView, CALayerDelegate {
             let canvas = light(Appearance.canvas)
             background = SIMD4(canvas, canvas, canvas, 1)
             // Not while cropping, when the corners beside a turned photo are clear too.
-            if model.photo?.source.hasAlpha == true, !model.showsWholeFrame { clear = SIMD4(light(Appearance.clear.0), light(Appearance.clear.1), Float(8 * pixels), 0) }
+            if model.frame?.hasAlpha == true, !model.showsWholeFrame { clear = SIMD4(light(Appearance.clear.0), light(Appearance.clear.1), Float(8 * pixels), 0) }
         }
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = drawable.texture

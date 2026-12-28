@@ -148,7 +148,7 @@ import Observation
         guard let copy else { return .nothing }
         if copy.isEmpty, !isChosen {
             let changed = settings.differences(from: EditSettings())
-            return !changed.isEmpty && changed.isSubset(of: [.crop, .masks, .retouch]) ? .onlyPlaces : .nothing
+            return !changed.isEmpty && changed != [.background] && changed.isSubset(of: [.crop, .masks, .retouch, .background]) ? .onlyPlaces : .nothing
         }
         copied = copy
         if copy.groups.contains(.whiteBalance), copy.shift == nil, case .kelvin = copy.settings.color.whiteBalance { return .copiedForRawOnly }

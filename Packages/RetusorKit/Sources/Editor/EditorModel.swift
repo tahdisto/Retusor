@@ -100,6 +100,8 @@ import Retouch
     /// Whether there are any edits to take back.
     public private(set) var canReset = false
     public private(set) var changedSections: Set<EditSection> = []
+    /// Whether some of the finished photo is clear: it came like that, or its background is gone.
+    public var isClear: Bool { photo?.source.hasAlpha == true || value(\.cutout) != nil }
     /// The size of what the canvas shows, in pixels.
     public private(set) var pictureSize = PixelSize(width: 0, height: 0)
 

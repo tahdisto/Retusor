@@ -29,7 +29,7 @@ public struct ExportOptions: Codable, Equatable, Sendable {
         public var hasQuality: Bool { self == .jpeg || self == .heic }
         /// With a gain map beside the ordinary picture.
         public var keepsHDR: Bool { self == .jpeg || self == .heic }
-        var keepsTransparency: Bool { self == .tiff || self == .png }
+        public var keepsTransparency: Bool { self == .tiff || self == .png }
     }
 
     public enum Profile: String, Codable, CaseIterable, Sendable {

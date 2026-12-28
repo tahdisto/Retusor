@@ -73,14 +73,17 @@ final class MaskWeights {
         return value
     }
 
+    private func turn(to other: UUID) {
+        guard other != photo else { return }
+        removeAll()
+        photo = other
+    }
+
     // MARK: Weights
 
     /// Of the masks that change something, and the one that's shown. Nil when there are none. `grid` is a part of the picture.
     func weights(_ plan: RenderPlan, grid: GridRect, gpu: GPU, encoder: MTLComputeCommandEncoder) throws -> Weights? {
-        if plan.source.photo != photo {
-            removeAll()
-            photo = plan.source.photo
-        }
+        turn(to: plan.source.photo)
         let masks = plan.masks
         guard !masks.isEmpty else { return nil }
         let places = masks.map { Place(shape: $0.shape, isInverted: $0.isInverted, strokes: $0.strokes) }
@@ -174,7 +177,13 @@ final class MaskWeights {
 
     // MARK: Found masks
 
-    private func picture(_ mask: FoundMask, gpu: GPU) throws -> MTLTexture? {
+    /// One of these masks by itself.
+    func picture(_ mask: FoundMask, of photo: UUID, gpu: GPU) throws -> MTLTexture {
+        turn(to: photo)
+        return try picture(mask, gpu: gpu)
+    }
+
+    private func picture(_ mask: FoundMask, gpu: GPU) throws -> MTLTexture {
         if let index = pictures.firstIndex(where: { $0.mask == mask }) {
             let picture = pictures.remove(at: index)
             pictures.append(picture)
@@ -186,7 +195,8 @@ final class MaskWeights {
         guard let texture = gpu.device.makeTexture(descriptor: descriptor) else { throw EngineError.allocation }
         weights.withUnsafeBytes { texture.replace(region: MTLRegionMake2D(0, 0, mask.size.width, mask.size.height), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: mask.size.width) }
         pictures.append(Picture(mask: mask, texture: texture))
-        if pictures.count > MaskSettings.most { pictures.removeFirst() }
+        // The subject too, when the background is gone.
+        if pictures.count > MaskSettings.most + 1 { pictures.removeFirst() }
         return texture
     }
 }

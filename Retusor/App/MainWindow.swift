@@ -174,6 +174,11 @@ struct MainWindow: View {
                     .disabled(model.phase != .ready).help("Show or hide the panel (⌥⌘I)")
             }
             ToolbarSpacer(.fixed, placement: .primaryAction)
+            ToolbarItem(placement: .primaryAction) {
+                BackgroundButton(tool: state.background)
+                    .disabled(model.phase != .ready || model.isReadOnly)
+            }
+            ToolbarSpacer(.fixed, placement: .primaryAction)
             if state.isFromLibrary {
                 ToolbarItem(placement: .primaryAction) {
                     Button("Save to Photos", systemImage: "photo.badge.checkmark") { state.saveToPhotos() }
@@ -189,6 +194,41 @@ struct MainWindow: View {
             }
         }
     }
+}
+
+/// Takes the background away and brings it back.
+private struct BackgroundButton: View {
+    let tool: BackgroundTool
+    /// It has been looking for the subject long enough to say so.
+    @State private var isSlow = false
+
+    var body: some View {
+        Button { tool.toggle() } label: {
+            Label {
+                Text(tool.title)
+            } icon: {
+                // The symbol keeps its place, so that the toolbar doesn't move.
+                Image(systemName: tool.symbol).opacity(isSlow ? 0 : 1).overlay { if isSlow { ProgressView().controlSize(.small) } }
+            }
+        }
+        .disabled(tool.isSearching)
+        .help(tool.isRemoved ? "Bring the background back (⇧⌘K)" : "Keep only the subject of the photo (⇧⌘K)")
+        .accessibilityValue(tool.isSearching ? "Looking for the subject" : "")
+        .task(id: tool.isSearching) {
+            isSlow = false
+            guard tool.isSearching else { return }
+            try? await Task.sleep(for: .milliseconds(300))
+            if !Task.isCancelled { isSlow = true }
+        }
+        // Found, that is: when nothing was, a notice says so.
+        .onChange(of: tool.isSearching) { _, isSearching in if !isSearching, tool.isRemoved { AccessibilityNotification.Announcement("Background removed").post() } }
+    }
+}
+
+extension BackgroundTool {
+    var title: String { isRemoved ? "Restore Background" : "Remove Background" }
+    var symbol: String { isRemoved ? "person.and.background.striped.horizontal" : "person.and.background.dotted" }
+    func toggle() { if isRemoved { restore() } else { remove() } }
 }
 
 /// In the toolbar and in the View menu.

@@ -43,7 +43,7 @@ public actor Renderer {
             }
             image = try await marked(image, by: judged, highlights: highlights, shadows: shadows, peak: peak)
         }
-        return RenderedFrame(region: plan.region, scale: plan.scale, peak: plan.peak, milliseconds: (ContinuousClock.now - start) / .milliseconds(1),
+        return RenderedFrame(region: plan.region, scale: plan.scale, peak: plan.peak, hasAlpha: source.hasAlpha || plan.settings.cutout != nil, milliseconds: (ContinuousClock.now - start) / .milliseconds(1),
                              computed: result.computed, image: image)
     }
 

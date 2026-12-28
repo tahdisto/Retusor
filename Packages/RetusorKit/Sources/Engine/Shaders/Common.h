@@ -28,6 +28,22 @@ inline float2 sourcePoint(float2 pixel, float3x3 matrix, float2 sourceSize, floa
     return center + offset * (1 + distortionK * dot(offset, offset) / dot(center, center));
 }
 
+constexpr sampler between(coord::normalized, address::clamp_to_edge, filter::linear);
+
+/// The mean over a rendered pixel, which may lie over many of the picture's.
+inline float2 mean(texture2d<float> picture, float2 place, float2 across, float2 down) {
+    float2 size = float2(picture.get_width(), picture.get_height());
+    int steps = clamp(int(ceil(max(length(across * size), length(down * size)))), 1, 8);
+    float2 sum = 0;
+    for (int y = 0; y < steps; y++) {
+        for (int x = 0; x < steps; x++) {
+            float2 offset = (float2(x, y) + 0.5) / steps - 0.5;
+            sum += picture.sample(between, place + offset.x * across + offset.y * down, level(0)).rg;
+        }
+    }
+    return sum / (steps * steps);
+}
+
 /// What the surroundings of each rendered pixel are like, cut out along with the picture.
 struct Surroundings {
     /// Stops of the area around the pixel.

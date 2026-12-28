@@ -1,7 +1,7 @@
 # Retușor: a photo editor with film emulation
 
 Date: 2026-12-24
-Status: approved by the user on 2026-12-24. Masks and batch export were added for version 0.8 on 2026-12-28 and wait for approval.
+Status: approved by the user on 2026-12-24. Masks and batch export were added for version 0.8 and approved on 2026-12-28; Remove Background was asked for the same day.
 
 Markers in the text: **[user's decision]** — the choice was made in conversation; **[my decision]** — proposed by me, can be changed before work starts. Everything without a marker follows from these decisions.
 
@@ -42,6 +42,7 @@ The base is a fork of `tahdisto/Compositor` (a Photoshop analog, MIT). Only what
 
 - Masks: a brush, linear and radial gradients, the subject and people found by macOS **[user's decision, 2026-12-28]**
 - Export of several photos to a folder, and saving the edits of several photos to Apple Photos **[user's decision, 2026-12-28]**
+- Remove Background, with a button of its own and the system's libraries **[user's decision, 2026-12-28]**
 
 ### Not included
 
@@ -188,11 +189,24 @@ A mask is a part of the photo with changes of its own: light, color, texture, cl
 - Inverting turns the mask into its opposite; what is painted afterwards still adds.
 - Masks stay on the same thing in the photo when it's cropped, turned or straightened.
 - The subject and people are found on the Mac, without the network. What was found is kept with the edits, so another version of macOS doesn't change an old photo. Its edge can be corrected with the brush.
+- People who stand so close that macOS can't tell them apart are offered as one choice, all of them.
 - A red wash shows the mask while it's painted or dragged, while it changes nothing yet, and when it's switched on.
 - Curve, mixer, color grading, film, halation and grain have no masks. On film, masks change the light the film gets.
 - The tab says that only the still of a Live Photo is changed by masks.
 - Keys: M opens and leaves the tab, O shows the wash, X changes between brush and eraser, `[` and `]` change the size, with Shift the hardness, Delete deletes the selected mask.
 - With five tabs the panel is at least 340 points wide.
+
+### Remove Background
+
+A button in the toolbar and an item in the Image menu, `⇧⌘K` as in Preview. macOS finds the subject on the Mac, as for masks; everything else becomes clear. The same button brings the background back.
+
+**[my decisions, 2026-12-28]**
+- What was found is kept with the edits: it can be undone, stays when the photo is opened again and goes with the crop. It belongs to one photo and is neither copied nor part of presets.
+- The subject is cut out at the very end, so light, film and halation on it are as they were with the background there.
+- Clear is shown as squares on the canvas and is transparent in PNG and TIFF files. In JPEG, HEIC, thumbnails and Apple Photos it is white, and the export sheet says which.
+- The histogram counts what is left.
+- The video of a Live Photo keeps its background.
+- The edge is as macOS finds it and can't be corrected by hand. When no subject is found, a message says so and nothing changes.
 
 ### The Retouch tab (Retouch)
 
@@ -220,7 +234,7 @@ Working space: linear Rec.2020, 16-bit floating point, highlights brighter than 
  7 Halation        in linear light, before development
  8 Film            layer exposure → crystal development (grain) → print
    or neutral development on a virtual emulsion
- 9 Finish          curve, color grading
+ 9 Finish          curve, color grading, removing the background
 10 Output          screen or file profile
 ```
 
@@ -255,6 +269,7 @@ Working space: linear Rec.2020, 16-bit floating point, highlights brighter than 
 - **Neutral development** for RAW: an S-curve with a soft roll-off into white, middle gray stays in place.
 - When film is on, the tone curve is set by the film and paper, and neutral development is not applied.
 - **Masks** are worked out for each rendered pixel from its place on the photo, so they are the same on the canvas, in tiles of a file and in a thumbnail. All of them are applied in the one pass of light and color.
+- **The histogram and the clipping marks** of an HDR photo are those of the photo itself, as bright as a file can have it, and not of what the screen can show at the moment **[2026-12-28]**.
 
 ### Speed
 
@@ -362,7 +377,7 @@ Edits are a set of settings, not pixels. The original is never changed.
 
 ### Files on disk
 
-- A file `IMG_0001.HEIC.retusor` is created next to the photo: JSON with the format version, engine version, full values of the settings of changed groups, retouch strokes, masks and a random number for the grain pattern.
+- A file `IMG_0001.HEIC.retusor` is created next to the photo: JSON with the format version, engine version, full values of the settings of changed groups, retouch strokes, masks, the subject left without its background and a random number for the grain pattern.
 - **Stability of appearance [my decision]:** values are saved in full, so new default values do not change old edits. But if a formula itself is improved, old photos may change slightly: previous shader versions are not kept. For a personal app this is cheaper than maintaining all engine versions.
 - Writing is automatic: 0.5 s after the last change, when switching photos and on quit. The write is atomic.
 - The file appears only after the first edit and is deleted on a full reset.
@@ -377,6 +392,7 @@ Edits are a set of settings, not pixels. The original is never changed.
 - While work is in progress, edits are kept in the app's data.
 - They get into the library only on the Save to Photos command **[my decision]**: the finished frame plus the settings, to continue later. Reverting to the original is the standard one, by means of Photos.
 - **Several photos at once [user's decision, 2026-12-28]:** the app asks once, then saves them one after another. Photos without unsaved edits are skipped. One that was edited in another app, or waits for an answer, is left alone and named **[my decision]**.
+- Photos keeps up to 2,097,152 bytes of settings with a photo and refuses more. Edits that would be larger, which takes thousands of long strokes, are not sent; a message says so and nothing changes in the library **[found 2026-12-28]**.
 - Saved as HEIC where Photos takes it, full size, quality 0.9, with all metadata, whatever the export options are **[my decision]**.
 - **The photo has already been edited in Photos or another app [my decision]:** the current appearance opens, as in the library itself. The Start from Original button takes the source file, including RAW; before saving such a variant the app warns that the previous edits will be replaced. The camera's own automatic adjustments don't count as edits.
 - **Divergence:** if a photo was changed in the library after the last save, and the app has unsaved edits, the app asks which to keep. Without unsaved edits the library wins.

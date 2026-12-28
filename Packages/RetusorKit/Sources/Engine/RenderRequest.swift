@@ -64,6 +64,8 @@ public struct RenderedFrame: @unchecked Sendable {
     public let scale: Double
     /// The brightest it can be. 1 is white; an HDR picture goes past it.
     public let peak: Double
+    /// Whether some of it may be clear.
+    public let hasAlpha: Bool
     public let milliseconds: Double
     /// The stages that ran; the rest came from the cache or had nothing to do.
     public let computed: [Stage]

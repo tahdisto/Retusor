@@ -28,6 +28,7 @@ enum CenterMode { case grid, photo }
     let crop: CropTool
     let retouch: RetouchTool
     let masks: MaskTool
+    let background: BackgroundTool
     /// Edits on their way from photo to photo.
     let transfer: EditTransfer
     let presets: PresetShelf
@@ -151,7 +152,9 @@ enum CenterMode { case grid, photo }
                                 library: library, copies: copies)
             crop = CropTool(model: model)
             retouch = RetouchTool(model: model)
-            masks = MaskTool(model: model, finder: SubjectFinder())
+            let finder = SubjectFinder()
+            masks = MaskTool(model: model, finder: finder)
+            background = BackgroundTool(model: model, finder: finder)
             transfer = EditTransfer(model: model)
             presets = PresetShelf(store: PresetStore(folder: support.appending(path: "Presets", directoryHint: .isDirectory)))
             if let brush = Self.saved(RetouchTool.Brush.self, Self.brushKey) { retouch.brush = brush }
@@ -235,6 +238,7 @@ enum CenterMode { case grid, photo }
     private func leavePhoto() async {
         finishTyping()
         leaveTools()
+        background.cancel()
         // The brush is put down. From photo to photo it stays in hand.
         if tab == .retouch || tab == .masks { leaveTool() }
         photoOnly = false
@@ -304,7 +308,12 @@ enum CenterMode { case grid, photo }
             case nil: break
             }
             let left = model.changedPicture()
+            let id = model.openID, isClear = model.isClear, isLive = model.libraryPhoto?.isLive == true
             await model.saveToPhotos()
+            // Not when it didn't work, or when another photo is open by now.
+            if isClear, model.openID == id, !model.hasUnsavedEdits {
+                say(isLive && background.isRemoved ? "Photos shows the photo on white. The video of this Live Photo keeps its background." : "Photos shows the photo on white. Export it as PNG or TIFF to keep it clear.")
+            }
             if let left { await showEdits(left) }
         }
     }
