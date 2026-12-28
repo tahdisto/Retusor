@@ -18,7 +18,7 @@ enum StrokePath {
     /// Nil for what isn't a list of points.
     static func points(_ text: String) -> [CGPoint]? {
         let numbers = text.split(separator: " ").map { Int($0) }
-        guard !numbers.isEmpty, numbers.count % 2 == 0, numbers.allSatisfy({ $0.map { abs($0) < 30_000_000 } ?? false }) else { return nil }
+        guard !numbers.isEmpty, numbers.count % 2 == 0, numbers.allSatisfy({ $0.map { $0.magnitude < 30_000_000 } ?? false }) else { return nil }
         var points: [CGPoint] = [], x = 0, y = 0
         for index in stride(from: 0, to: numbers.count, by: 2) {
             x += numbers[index]!

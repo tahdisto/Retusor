@@ -60,6 +60,11 @@ import Testing
     }
 
     /// The others stay as they are.
+    @Test(arguments: ["\(Int.min) 0", "0 \(Int.max)", "10 20 \(Int.min) 5"])
+    func aPlaceFarBeyondThePhotoIsNoStroke(path: String) {
+        #expect(StrokePath.points(path) == nil)
+    }
+
     @Test func aDamagedPictureTakesOnlyItsMask() throws {
         let text = String(decoding: try JSONEncoder().encode(masks([Self.line, Self.found()])), as: UTF8.self)
         guard case .found(let picture) = Self.found() else { return }
