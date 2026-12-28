@@ -21,7 +21,7 @@ There's no ready-made download yet. To build Retușor from source, see [Building
 - A grid and a filmstrip whose thumbnails show your edits; arrow keys go from photo to photo
 - Folders follow what happens on the disk, also when they're renamed or their disk is disconnected
 - A RAW and its JPEG or HEIC are shown as one photo
-- Save to Photos (⌘S) keeps the settings with the finished photo, to go on from next time. Photos can always revert to the original
+- Save to Photos (⌘S) keeps the settings with the finished photo, to go on from next time, for one photo or all that are selected. Photos can always revert to the original
 - Live Photos stay live, with the same look on the still and on the video
 
 ![A folder in the grid, its photos with different presets](docs/images/grid.jpg)
@@ -41,6 +41,16 @@ There's no ready-made download yet. To build Retușor from source, see [Building
 - Halation: light goes through the film, comes back from behind and exposes it again. The ring's size comes from the thickness of the base, its red from the order of the layers
 - Grain: crystals of three sizes, counted for each pixel. Exposure decides how many of them develop
 - Halation and grain also work without a film
+
+### Masks
+- Light, color, texture, clarity, dehaze and sharpness for a part of the photo: a linear or a radial gradient, a brush, the subject or each person, found on your Mac
+- The brush with its eraser corrects any mask, and every mask can be inverted. Up to eight on a photo
+- Masks keep their place when the photo is cropped, turned or straightened, and the film sees their light
+
+![The Masks tab: a linear gradient darkens the sky, a radial one brightens the grass, with its handles on the photo](docs/images/masks.jpg)
+
+### Remove Background
+- One button leaves only the subject, and brings the background back (⇧⌘K). PNG and TIFF files stay transparent
 
 ### Retouch
 - Paint over a spot, a wire or a leaf, and it's restored from the best place around it, with its light fitted to the edge
@@ -69,12 +79,13 @@ There's no ready-made download yet. To build Retușor from source, see [Building
 ### Files
 - Opens HEIC, JPEG, PNG, TIFF, WebP, ProRAW and other RAW files
 - Exports JPEG, HEIC, TIFF (16-bit) and PNG, with quality, size and color profile: sRGB, Display P3 or Adobe RGB
+- Exports many photos at once, each with its own edits, to a folder where nothing is ever replaced. You can go on editing meanwhile
 - Metadata and location are kept, unless you switch them off
 - Edits are saved by themselves in a small file beside the photo, `IMG_0001.HEIC.retusor`
 
 ### Workspace
 - Follows Apple's Liquid Glass design, in light and dark
-- Hold `\` to see the original, press F for the photo alone, R to crop and Q to retouch
+- Hold `\` to see the original, press F for the photo alone, R to crop, Q to retouch and M for masks
 - Undo and redo for every photo until you quit
 
 ## Tech stack
@@ -92,9 +103,9 @@ There's no ready-made download yet. To build Retușor from source, see [Building
 
 - **Swift 6**, with **SwiftUI** for the window, the panels and the sliders, and **AppKit** for the canvas, the grid and the filmstrip
 - **Metal**: an engine of its own, in linear Rec.2020 with 16-bit floats from the file to the screen. Each slider redraws a 24 MP photo in under 16 ms on an M4 Pro
-- **Core Image** and **Image I/O** for reading RAW and HDR gain maps and for writing files
+- **Core Image** and **Image I/O** for reading RAW and HDR gain maps and for writing files, **Vision** for finding subjects and people
 - **PhotoKit** for Apple Photos, **AVFoundation** for the video of Live Photos
-- **Swift Package Manager** and **Swift Testing**: everything but the interface is in the `RetusorKit` package, with over 700 tests
+- **Swift Package Manager** and **Swift Testing**: everything but the interface is in the `RetusorKit` package, with about 900 tests
 - **Python** for [tools/film-profiles](tools/film-profiles), which turns digitized datasheets into the film profiles
 - No third-party libraries. The app runs in the sandbox
 
@@ -107,6 +118,7 @@ There's no ready-made download yet. To build Retușor from source, see [Building
 | `Engine` | The Metal renderer and its shaders |
 | `Decode` | Photo files into pictures for the engine |
 | `Retouch` | Painted strokes: where to copy from, and fitting it in |
+| `Subjects` | Subjects and people in a photo, as masks |
 | `Library` | Folders, thumbnails, Apple Photos, saved edits and presets |
 | `Export` | Finished photos and the video of Live Photos |
 | `Editor` | What the window shows and does, without the window |
