@@ -52,6 +52,72 @@ import simd
         for y in stride(from: 2, to: 240, by: 9) { for x in stride(from: 2, to: 156, by: 7) { #expect(after[x, y] == before[x, y], "\(x) \(y)") } }
     }
 
+    /// How much of a pixel is the subject, where neither the lens nor the mask is quite sharp.
+    private static func soft(_ x: Double) -> Double { min(1, max(0, (166 - x) / 12)) }
+    /// A red subject on blue, or on whatever it is, and what's between them is a bit of both.
+    private static func fringed(_ behind: SIMD4<Float> = SIMD4(0.05, 0.3, 0.9, 1), gain: Float? = nil) -> SourceImage {
+        TestImages.source(size, headroom: gain == nil ? 1 : 4, gain: gain.map { gain in { _, _ in gain } }) { x, _ in
+            let share = Float(soft(Double(x) + 0.5))
+            return subject * share + behind * (1 - share)
+        }
+    }
+    private static let subject = SIMD4<Float>(0.6, 0.05, 0.03, 1)
+    private static let softly = FoundMask(kind: .subject, size: PixelSize(width: 80, height: 60), weights: (0..<80 * 60).map { UInt8((soft(Double($0 % 80) * 4 + 2) * 255).rounded()) })!
+
+    /// Hardly anything of the old background's color, which was up to half of it and more, is left where a pixel is only partly
+    /// the subject: whatever it was, however large the picture is and whichever way it lies.
+    @Test(arguments: [1, 0.5, 0.2, 0.08], [0, 12.0]) func theEdgeHasTheSubjectsColor(scale: Double, angle: Double) async throws {
+        var settings = EditSettings()
+        settings.geometry.angle = angle
+        settings.grading.shadows.saturation = 20
+        let red = TestImages.source(Self.size) { _, _ in Self.subject }, own = try await frame(settings, red, scale: scale).read()
+        settings.cutout = Self.softly
+        for behind in [SIMD4<Float>(0.05, 0.3, 0.9, 1), SIMD4(1, 1, 1, 1), SIMD4(0, 0, 0, 1)] {
+            let cut = try await frame(settings, Self.fringed(behind), scale: scale).read()
+            var worst: Float = 0, partly = 0
+            for y in 0..<cut.size.height {
+                for x in 0..<cut.size.width where cut[x, y].w > 0.05 {
+                    if cut[x, y].w < 0.95 { partly += 1 }
+                    worst = max(worst, simd_reduce_max(abs(cut[x, y] - own[x, y]) * SIMD4(1, 1, 1, 0)) * min(1, 2 * cut[x, y].w))
+                }
+            }
+            #expect(partly > cut.size.height / 2 && worst < 0.08, "\(behind) \(worst)")
+        }
+    }
+
+    /// Light above white stays as bright.
+    @Test func theEdgeIsAsBrightAsTheSubject() async throws {
+        var settings = EditSettings()
+        settings.cutout = Self.softly
+        var request = RenderRequest(settings: settings, region: CGRect(origin: .zero, size: Self.size.cgSize), scale: 1)
+        (request.caching, request.peak) = (.none, 4)
+        let picture = try await Shared.renderer.render(request, source: Self.fringed(gain: 2)).read()
+        #expect(picture[100, 100].x > 1.5 && picture[160, 100].w > 0.4 && picture[160, 100].w < 0.6)
+        #expect(simd_reduce_max(abs(picture[160, 100] - picture[100, 100]) * SIMD4(1, 1, 1, 0)) < 0.15)
+    }
+
+    /// A photo is exported in pieces, and looks as if it weren't.
+    @Test func piecesOfTheEdgeMeet() async throws {
+        var settings = EditSettings()
+        settings.cutout = Self.softly
+        let whole = try await frame(settings, Self.fringed()).read()
+        for left in [130, 155, 160] {
+            var request = RenderRequest(settings: settings, region: CGRect(x: left, y: 90, width: 30, height: 40), scale: 1)
+            request.caching = .none
+            let piece = try await Shared.renderer.render(request, source: Self.fringed()).read()
+            for y in 0..<40 { for x in 0..<30 { #expect(simd_reduce_max(abs(piece[x, y] - whole[left + x, 90 + y])) < 0.001, "\(left) \(x) \(y)") } }
+        }
+    }
+
+    /// Hair that's nowhere solid has nothing beside it to take a color from.
+    @Test func whatIsThinKeepsItsColor() async throws {
+        var settings = EditSettings()
+        let before = try await frame(settings).read()
+        settings.cutout = FoundMask(kind: .subject, size: PixelSize(width: 80, height: 60), weights: (0..<80 * 60).map { $0 % 80 == 40 ? 150 : 0 })
+        let after = try await frame(settings).read()
+        for x in 159...164 { #expect(after[x, 100].w > 0.1 && simd_reduce_max(abs(after[x, 100] - before[x, 100]) * SIMD4(1, 1, 1, 0)) < 0.001) }
+    }
+
     /// Whichever way the photo lies.
     @Test func itGoesWithTheCrop() async throws {
         var settings = EditSettings()

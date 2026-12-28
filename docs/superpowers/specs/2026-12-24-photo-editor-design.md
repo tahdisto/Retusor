@@ -206,6 +206,7 @@ A button in the toolbar and an item in the Image menu, `⇧⌘K` as in Preview. 
 - Clear is shown as squares on the canvas and is transparent in PNG and TIFF files. In JPEG, HEIC, thumbnails and Apple Photos it is white, and the export sheet says which.
 - The histogram counts what is left.
 - The video of a Live Photo keeps its background.
+- A pixel at the edge is part subject and part background, so it has some of the old background's color. It gets the color the subject has beside it, from pixels at least 80% subject, as far around as the mask is soft. Where nothing near is that solid, as in thin hair, it keeps its own.
 - The edge is as macOS finds it and can't be corrected by hand. When no subject is found, a message says so and nothing changes.
 
 ### The Retouch tab (Retouch)
