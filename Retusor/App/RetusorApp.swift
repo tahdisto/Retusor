@@ -98,16 +98,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         await state.transfer.finish()
         // They can be cancelled in the window. Closed, which is why the app quits, it comes back for that.
         if model.saveProgress != nil || model.exportProgress != nil { state.window?.makeKeyAndOrderFront(nil) }
-        await state.finishExporting()
-        if let problem = await model.finishSaving() {
-            let alert = NSAlert()
-            alert.alertStyle = .warning
-            alert.messageText = "The photo wasn't saved to Apple Photos. Quit anyway?"
-            alert.informativeText = problem
-            alert.addButton(withTitle: "Quit")
-            alert.addButton(withTitle: "Cancel")
-            guard alert.runModal() == .alertFirstButtonReturn else { return stay() }
-        }
+        if let problem = await state.finishExporting(), !state.wantsToQuit("The photo wasn't exported. Quit anyway?", problem) { return stay() }
+        if let problem = await model.finishSaving(), !state.wantsToQuit("The photo wasn't saved to Apple Photos. Quit anyway?", problem) { return stay() }
         while await !model.saveEverything() {
             let alert = NSAlert()
             alert.alertStyle = .warning

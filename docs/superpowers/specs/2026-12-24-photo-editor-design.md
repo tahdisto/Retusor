@@ -437,7 +437,7 @@ A single photo: format, quality, long-side size, profile (sRGB, Display P3, Adob
 - A name in use gets a number, `IMG_0001-2.jpg`; no file is ever replaced.
 - A photo that can't be exported is left out, and named at the end with the reason. Without space or without the folder the export stops.
 - Canceled, it keeps the finished files and leaves no half of one. Quitting asks first.
-- How far it is stands in the toolbar, where it covers no photo, with the photo's name and a button to cancel. What's said at the end stays until it's closed, as the person may be elsewhere by then.
+- How far it is stands in the toolbar, where it covers no photo, with the photo's name and a button to cancel. What's said at the end stays until it's closed, whatever else is said, as the person may be elsewhere by then. Quitting asks first, and once more if photos couldn't be done.
 - The folder used last is offered again as long as it can be reached.
 
 ## 11. Code structure

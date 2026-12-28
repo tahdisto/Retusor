@@ -110,7 +110,8 @@ extension AppState {
                     await browser.editsChanged(outcome.done)
                     for id in outcome.done { loader.forget(id) }
                 }
-                message = Message(text: BatchWords.said(outcome), action: showing(outcome), isLasting: true)
+                batchMessage = Message(text: BatchWords.said(outcome), action: showing(outcome))
+                return outcome
             }
         } catch { say(EditorModel.words(error)) }
     }
@@ -122,19 +123,26 @@ extension AppState {
 
     /// Before quitting. False if the person would rather wait.
     func endBatch() async -> Bool {
-        guard isBatching, let batch else { return true }
+        guard isBatching, let batch, let batchWork else { return true }
         let waiting = batch.waiting, isSaving = batch.isSaving
         if waiting > 0 {
-            let alert = NSAlert()
-            alert.messageText = BatchWords.waiting(waiting, isSaving: isSaving)
-            alert.informativeText = isSaving ? "The one being saved is finished first. The edits of the others stay in Retușor." : "The one being exported is finished first."
-            alert.addButton(withTitle: isSaving ? "Keep Saving" : "Keep Exporting")
-            alert.addButton(withTitle: "Quit Anyway")
-            guard alert.runModal() == .alertSecondButtonReturn else { return false }
+            guard wantsToQuit(BatchWords.waiting(waiting, isSaving: isSaving),
+                              isSaving ? "The one being saved is finished first. The edits of the others stay in Retușor." : "The one being exported is finished first.") else { return false }
         }
         batch.finish()
         window?.makeKeyAndOrderFront(nil)
-        await batchWork?.value
-        return true
+        // What's said of them in the window would go with it.
+        let outcome = await batchWork.value
+        return BatchWords.quitting(outcome).map { wantsToQuit($0, BatchWords.said(outcome)) } ?? true
+    }
+
+    func wantsToQuit(_ question: String, _ reason: String) -> Bool {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = question
+        alert.informativeText = reason
+        alert.addButton(withTitle: "Quit")
+        alert.addButton(withTitle: "Cancel")
+        return alert.runModal() == .alertFirstButtonReturn
     }
 }

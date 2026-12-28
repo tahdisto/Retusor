@@ -39,7 +39,7 @@ enum CenterMode { case grid, photo }
     var batch: Batch?
     /// While it runs. How far it is changes many times a second, which only what shows that should follow.
     var isBatching = false
-    @ObservationIgnored var batchWork: Task<Void, Never>?
+    @ObservationIgnored var batchWork: Task<Batch.Outcome, Never>?
     private let edited: EditedThumbnails
     private(set) var mode = CenterMode.grid
     var showsSidebar = AppState.isShown("sidebar") {
@@ -80,6 +80,8 @@ enum CenterMode { case grid, photo }
     var staysOpen = false
     /// Whether there's something to edit, and more than only the photo is shown.
     var hasPanel: Bool { mode == .photo && !photoOnly && (model.phase == .ready || (model.phase == .loading && staysOpen)) }
+    /// Also from the menu, with the panel hidden: it says what was found, and asks whom to take.
+    func showMasks() { (tab, photoOnly, showsPanel) = (.masks, false, true) }
     var picksFromPhotos = false
     /// A photo picked from Photos is on its way, maybe from iCloud.
     private(set) var isCopying = false
@@ -118,6 +120,9 @@ enum CenterMode { case grid, photo }
     @ObservationIgnored var pointedAt: UUID?
     @ObservationIgnored var pointing: Task<Void, Never>?
     var message: Message?
+    /// What came of many photos. It stays until it's closed, whatever else is said: it comes when the person may be looking
+    /// elsewhere, and nothing else tells which photos were left.
+    var batchMessage: Message?
     /// The keyboard is in a text field, whose own undo comes first.
     private(set) var isTyping = false
     func noteTyping(_ window: NSWindow?) {
@@ -535,7 +540,7 @@ enum CenterMode { case grid, photo }
     // MARK: Exporting
 
     /// The file that's being written. It goes on when another photo is opened, and before quitting it's waited for.
-    @ObservationIgnored private var writing: Task<Void, Never>?
+    @ObservationIgnored private var writing: Task<String?, Never>?
     /// While it's written, and while its place is being chosen.
     private(set) var isWriting = false
     /// Why the last one wasn't, for the sheet.
@@ -547,9 +552,12 @@ enum CenterMode { case grid, photo }
         let visit = model.visit
         writing = Task {
             defer { (writing, isWriting) = (nil, false) }
-            guard let destination = await askWhereToExport() else { return }
+            guard let destination = await askWhereToExport() else { return nil }
             // The name was for the photo that was open then.
-            guard visit == model.visit else { return exportProblem = "The photo was opened again in the meantime, as it was changed elsewhere. Look at it and try once more." }
+            guard visit == model.visit else {
+                exportProblem = "The photo was opened again in the meantime, as it was changed elsewhere. Look at it and try once more."
+                return exportProblem
+            }
             do {
                 // The system has already asked about replacing a file.
                 try await model.export(exportOptions, to: destination, replacing: true)
@@ -559,13 +567,17 @@ enum CenterMode { case grid, photo }
                 // Back to the choices, with nothing written.
             } catch {
                 // Closed by another photo, the sheet can't say it.
-                if visit == model.visit, exports { exportProblem = EditorModel.words(error) } else { say("The photo couldn't be exported. \(EditorModel.words(error))") }
+                let problem = EditorModel.words(error)
+                if visit == model.visit, exports { exportProblem = problem } else { say("The photo couldn't be exported. \(problem)") }
+                return problem
             }
+            return nil
         }
     }
 
     func cancelExport() { writing?.cancel() }
-    func finishExporting() async { if model.exportProgress != nil { await writing?.value } }
+    /// Gives what went wrong.
+    func finishExporting() async -> String? { model.exportProgress != nil ? await writing?.value : nil }
 
     private static let exportOptionsKey = "exportOptions"
     private static var savedExportOptions: ExportOptions {

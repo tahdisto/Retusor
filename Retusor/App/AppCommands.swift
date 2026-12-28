@@ -191,7 +191,7 @@ private struct MaskItems: View {
 
     var body: some View {
         // Also from another tab: the mask is then dragged and painted on this one.
-        Menu("Add Mask", systemImage: "plus") { AddMaskItems(tool: tool, before: { state.tab = .masks }) }
+        Menu("Add Mask", systemImage: "plus") { AddMaskItems(tool: tool, before: { state.showMasks() }) }
             .disabled(!tool.canAdd)
         Menu("Selected Mask", systemImage: "square.dashed") {
             Button("Invert") { if let id = tool.selected { tool.invert(id) } }

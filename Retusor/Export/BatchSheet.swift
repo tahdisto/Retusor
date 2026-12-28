@@ -10,7 +10,15 @@ struct BatchSheet: View {
     var body: some View {
         VStack(spacing: 0) {
             Form {
-                Section(request.items.count == 1 ? "Export" : "Export \(request.items.count.formatted()) Photos") { FormatRows(options: $state.exportOptions) }
+                Section {
+                    FormatRows(options: $state.exportOptions)
+                } header: {
+                    Text(request.items.count == 1 ? "Export" : "Export \(request.items.count.formatted()) Photos")
+                } footer: {
+                    // Which of them that concerns isn't known before each has been read.
+                    Text(state.exportOptions.format.keepsTransparency ? "HDR photos are exported without HDR in this format." : "Photos without a background get a white one in this format.")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
                 Section { LongSideField(options: $state.exportOptions) }
                 Section { MetadataToggles(options: $state.exportOptions) }
                 Section {

@@ -12,8 +12,6 @@ extension AppState {
         var undo: (() -> Void)?
         /// Something else to go on with.
         var action: (title: String, perform: () -> Void)?
-        /// It stays until it's closed: it comes when the person may be looking elsewhere.
-        var isLasting = false
         /// That's for photos in the grid, and in a photo there's its own undo.
         var isOfGrid = false
         /// Where that was done. Elsewhere, undo would take back something else.
