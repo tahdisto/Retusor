@@ -133,7 +133,7 @@ try heic(large, at: heicURL)
 try FixtureFiles.bayerDNG(at: rawURL, levels: (0..<64).map { Double($0) / 63 }, size: largest)
 try await measure("HEIC 24 MP, first image", target: 100, runs: 10) { _ in _ = try await decoder.preview(heicURL, maxPixel: 2048) }
 try await measure("HEIC 24 MP, final", target: 500, runs: 10) { _ in _ = try await decoder.decode(heicURL) }
-try await measure("RAW 48 MP, first image", target: 100, runs: 10) { _ in _ = try await decoder.preview(rawURL, maxPixel: 2048) }
+// Made up, it has no preview in it, so the first image is the final one.
 try await measure("RAW 48 MP, final", target: 2000, runs: 5) { _ in _ = try await decoder.decode(rawURL) }
 
 let proRAW = URL(filePath: #filePath).appending(path: "../../../../../Samples/iphone12pro-proraw.dng").standardizedFileURL

@@ -109,7 +109,7 @@ import simd
         // The best of five, as other tests run beside it. Decoding the whole photo would always take longer.
         var times: [Duration] = []
         for _ in 0..<5 {
-            let start = ContinuousClock.now, preview = try await decoder.preview(url, maxPixel: 1200)
+            let start = ContinuousClock.now, preview = try #require(try await decoder.preview(url, maxPixel: 1200))
             times.append(ContinuousClock.now - start)
             #expect(preview.height > preview.width && max(preview.width, preview.height) <= 1200)
         }

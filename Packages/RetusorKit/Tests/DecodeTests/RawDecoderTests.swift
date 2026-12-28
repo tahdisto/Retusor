@@ -85,6 +85,16 @@ import simd
         }
     }
 
+    /// Made from the photo it would take longer than the photo.
+    @Test func aRAWWithoutAPreviewHasNone() async throws {
+        #expect(try await decoder.preview(url, maxPixel: 2048) == nil)
+        for name in ["iphone12pro-proraw.dng", "iphonexs-bayer.dng"] {
+            let sample = URL(filePath: #filePath).appending(path: "../../../../../Samples/\(name)").standardizedFileURL
+            guard FileManager.default.fileExists(atPath: sample.path(percentEncoded: false)) else { continue }
+            #expect(try await decoder.preview(sample, maxPixel: 2048) != nil, "\(name)")
+        }
+    }
+
     /// It says that it takes a newer reader than there is, as a new camera's files may.
     @Test func aRAWTheSystemDoesNotKnowIsNotCalledDamaged() async throws {
         var data = try Data(contentsOf: url)

@@ -107,9 +107,9 @@ private func statistics(_ values: [Double]) -> (mean: Double, deviation: Double)
             clean.grain.isOn = false
             for gray in [Float(0.02), 0.18, 0.7, 0.9, 1] {
                 let plain = lightness(try await mean(clean, gray, scale: 1)), near = lightness(try await mean(edits, gray, scale: 1)), far = lightness(try await mean(edits, gray, scale: 0.25))
-                // Paper has no black to make up for bright specks in the deepest shadows, once crystals are made larger than any
-                // film's.
-                let most = size == 1 ? 1.0 : gray < 0.1 ? (size == 2 ? 8 : 14) : size == 2 ? 2 : 4
+                // Paper has no black to make up for bright specks in the deepest shadows of the fastest film, once its crystals are
+                // made larger than they are.
+                let most = size > 1 && gray < 0.1 && id == "fuji-natura-1600" ? 4 : 1.0
                 #expect(abs(near - plain) < most && abs(far - plain) < most, "\(format) \(size) \(variation) \(gray): \(plain) \(near) \(far)")
             }
         }

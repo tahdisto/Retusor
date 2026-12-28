@@ -278,7 +278,7 @@ import Retouch
             // One after the other: side by side the photo would be there a little sooner, and something to look at later.
             // With a thumbnail on screen it's only worth it for a RAW, which takes longer.
             if thumbnail == nil || PhotoTypes.isRaw(url.lastPathComponent) {
-                let preview = try? await decoder.preview(url, maxPixel: 2048)
+                let preview = (try? await decoder.preview(url, maxPixel: 2048)) ?? nil
                 guard ticket == self.ticket else { return }
                 self.preview = preview
             }

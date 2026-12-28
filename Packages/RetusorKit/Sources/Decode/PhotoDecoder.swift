@@ -53,13 +53,22 @@ public actor PhotoDecoder {
 
     public init(device: MTLDevice) { canvas = DecodeCanvas(device: device, makesGainMaps: true) }
 
-    /// The preview saved in the file, or a small copy when there's none. Upright. Doesn't wait for a photo being decoded.
-    public nonisolated func preview(_ url: URL, maxPixel: Int) async throws -> CGImage {
-        let (source, _) = try Self.open(url)
+    /// The preview saved in the file, or a small copy when there's none. Upright. Doesn't wait for a photo being decoded. Nil for a
+    /// RAW without one: making it would take longer than reading the photo itself.
+    public nonisolated func preview(_ url: URL, maxPixel: Int) async throws -> CGImage? {
+        let (source, type) = try Self.open(url)
+        if type.conforms(to: .rawImage), Self.hasNoPreview(url) { return nil }
         let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageIfAbsent: true, kCGImageSourceCreateThumbnailWithTransform: true,
                                         kCGImageSourceThumbnailMaxPixelSize: maxPixel]
         guard let image = CGImageSourceCreateThumbnailAtIndex(source, CGImageSourceGetPrimaryImageIndex(source), options as CFDictionary) else { throw DecodeError.unreadable }
         return image
+    }
+
+    /// A DNG begins with its preview. If it begins with what the sensor saw, it has none, which ImageIO doesn't tell.
+    private static func hasNoPreview(_ url: URL) -> Bool {
+        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe), let kind = TIFFDirectory(data)?.numbers(262)?.first else { return false }
+        // The colors of the sensor's filters, one after the other, or worked out for each pixel.
+        return kind == 32803 || kind == 34892
     }
 
     /// Cancelled while others are still being decoded, it isn't begun.
