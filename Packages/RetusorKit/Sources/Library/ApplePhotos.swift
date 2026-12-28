@@ -174,18 +174,20 @@ public final class ApplePhotos: PhotoLibrary {
     public func open(_ id: String, base: EditBase, into folder: URL, progress: @escaping @Sendable (Double) -> Void) async throws -> OpenedPhoto {
         guard let asset = Self.asset(id) else { throw PhotoLibraryError.gone }
         let files = FileManager.default, input: Box<PHContentEditingInput>?, found: OpenedPhoto.Edits
+        // The original comes by itself, after what was made of it.
+        let both = TwoDownloads(progress)
         if base == .taken, LibraryPhoto(asset).mark.format != StoredEdits.format {
             // Whose edits they are is known, and the picture with them isn't wanted.
             (input, found) = (nil, asset.hasAdjustments ? .foreign : .none)
         } else {
-            (input, found) = try await self.input(of: asset, base: base, progress: progress)
+            (input, found) = try await self.input(of: asset, base: base, progress: base == .taken ? both.first : progress)
         }
         try files.createDirectory(at: folder, withIntermediateDirectories: true)
         let place: URL
         if base == .taken {
             guard let original = Self.original(asset) else { throw PhotoLibraryError.refused("Apple Photos has no original of it.") }
             place = folder.appending(path: UUID().uuidString, directoryHint: .notDirectory).appendingPathExtension(((original.filename ?? "") as NSString).pathExtension)
-            try await Self.write(original, to: place, progress: progress)
+            try await Self.write(original, to: place, progress: both.second)
         } else {
             guard let source = input?.value.fullSizeImageURL else { throw PhotoLibraryError.refused("Apple Photos gave no file.") }
             place = folder.appending(path: UUID().uuidString, directoryHint: .notDirectory).appendingPathExtension(source.pathExtension)

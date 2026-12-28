@@ -432,7 +432,7 @@ Edits are a set of settings, not pixels. The original is never changed.
 
 A single photo: format, quality, long-side size, profile (sRGB, Display P3, Adobe RGB), capture metadata. By default all of it is kept, including geolocation; both the metadata as a whole and geolocation separately can be turned off in settings **[user's decision]**. The picture is rendered at the file's size with the same shaders as the view, so a smaller file looks like the preview. An existing file is not overwritten without asking.
 
-**Several photos [user's decision, 2026-12-28]** selected in the grid go to one folder with the same options, or to Apple Photos (section 9).
+**Several photos [user's decision, 2026-12-28]** selected in the grid go to one folder with the same options, or to Apple Photos (section 9). A photo that has to be downloaded first says so in the progress, and its download counts as half of its share **[my decision]**.
 
 **[my decisions, 2026-12-28]**
 - They are written one after another in the order of the grid, while the app goes on being used. Each goes out with its edits as they are when its turn comes.

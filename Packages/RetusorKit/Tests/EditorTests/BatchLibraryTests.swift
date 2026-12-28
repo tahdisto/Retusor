@@ -6,6 +6,7 @@ import Export
 import Foundation
 import Library
 import Retouch
+import Synchronization
 import TestSupport
 import Testing
 @testable import Editor
@@ -244,6 +245,31 @@ import Testing
         shares.append(batch.progress == nil ? 1 : whole())
         #expect(await running.value.done.count == 3)
         #expect(shares == shares.sorted() && Set(shares).count == 4 && shares[0] > 0, "\(shares)")
+    }
+
+    /// Apple Photos can't be told to stop a download, so it goes on telling how far it is.
+    @Test func aDownloadOfAnEarlierRunIsNotSeen() async throws {
+        let items = put("one", "two"), first = Gate(), second = Gate(), told = Mutex<(@Sendable (Double) -> Void)?>(nil)
+        for item in items { try await edit(item) }
+        for gate in [first, second] { await gate.close() }
+        library.hooks.onDownload = { id, progress in
+            if id == "one" { told.withLock { $0 = progress } }
+            progress(0.4)
+            await (id == "one" ? first : second).pass()
+        }
+        let running = Task { await batch.run(.photos, [items[0]]) }
+        #expect(await waits { batch.progress?.download == 0.4 })
+        batch.cancel()
+        await first.open()
+        #expect(await running.value.wasCanceled)
+
+        let again = Task { await batch.run(.photos, [items[1]]) }
+        #expect(await waits { batch.progress?.download == 0.4 })
+        told.withLock { $0 }?(0.9)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(batch.progress?.download == 0.4)
+        await second.open()
+        #expect(await again.value.done == [items[1].id])
     }
 
     @Test func whatIsHereIsNotDownloaded() async throws {

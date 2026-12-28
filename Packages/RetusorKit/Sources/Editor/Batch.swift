@@ -114,6 +114,8 @@ import Observation
     @ObservationIgnored private var ahead: Task<PhotoPreparer.Prepared, any Error>?
     /// How much has come of the photos that are in iCloud. The next one's download begins before its turn.
     @ObservationIgnored private var downloads: [Int: Double] = [:]
+    /// Which reading of a photo tells how far its download is. An earlier one can't always be stopped, and goes on telling.
+    @ObservationIgnored private var readings: [Int: UUID] = [:]
     /// The photo under way isn't read yet.
     @ObservationIgnored private var isReading = false
     @ObservationIgnored private var taken = TakenNames([])
@@ -135,7 +137,7 @@ import Observation
             return outcome
         }
         progress = Progress(done: 0, total: items.count, name: "", part: 0)
-        (self.items, outcome, lost, downloads, isEnding) = (items, Outcome(job: job), [], [:], false)
+        (self.items, outcome, lost, downloads, readings, isEnding) = (items, Outcome(job: job), [], [:], [:], false)
         let activity = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "Going through many photos")
         preparer.clear()
         if job == .photos {
@@ -221,7 +223,9 @@ import Observation
     }
 
     private func prepare(_ item: PhotoItem, _ index: Int, for edits: ItemEdits) async throws -> PhotoPreparer.Prepared {
-        try await preparer.prepare(item, for: edits) { share in Task { @MainActor in self.downloaded(share, of: index) } }
+        let reading = UUID()
+        readings[index] = reading
+        return try await preparer.prepare(item, for: edits) { share in Task { @MainActor in self.downloaded(share, of: index, reading) } }
     }
 
     private struct NothingToDo: Error {}
@@ -312,8 +316,8 @@ import Observation
     }
 
     /// These too, and by then the photo may be read.
-    private func downloaded(_ share: Double, of index: Int) {
-        guard let now = progress, now.done < index || (now.done == index && isReading), share >= downloads[index] ?? 0 else { return }
+    private func downloaded(_ share: Double, of index: Int, _ reading: UUID) {
+        guard let now = progress, readings[index] == reading, now.done < index || (now.done == index && isReading), share >= downloads[index] ?? 0 else { return }
         downloads[index] = share
         if now.done == index { progress?.download = share }
     }

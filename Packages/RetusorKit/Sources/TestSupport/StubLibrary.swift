@@ -23,7 +23,7 @@ public final class StubLibrary: PhotoLibrary {
     public struct Hooks: Sendable {
         public var onOpen, onEdits: (@Sendable (String) async throws -> Void)?
         /// For a photo that's in iCloud: says how much of it has come.
-        public var onDownload: (@Sendable (String, _ progress: @Sendable (Double) -> Void) async throws -> Void)?
+        public var onDownload: (@Sendable (String, _ progress: @escaping @Sendable (Double) -> Void) async throws -> Void)?
         /// Before the picture is rendered, after it, and once the library has changed but `save` hasn't returned.
         public var onSave, onFrame, onRendered, onSaved: (@Sendable (String) async throws -> Void)?
         public init() {}

@@ -85,7 +85,7 @@ import Testing
         #expect(BatchWords.place(.init(done: 6, total: 24, name: "a", part: 0.5)) == "7 of 24")
         // Half of a photo's share is for its download, if there is one.
         #expect(Batch.Progress(done: 1, total: 4, name: "a", part: 0, download: 0.5).whole == 1.25 / 4 && Batch.Progress(done: 1, total: 4, name: "a", part: 0.5, download: 1).whole == 1.75 / 4)
-        #expect(BatchWords.doing(.init(done: 0, total: 2, name: "a", part: 0)) == "a" && BatchWords.doing(.init(done: 0, total: 2, name: "a", part: 0, download: 0)) == "Downloading from iCloud")
+        #expect(BatchWords.doing(.init(done: 0, total: 2, name: "a", part: 0)) == "a" && BatchWords.doing(.init(done: 0, total: 2, name: "a", part: 0, download: 0)) == "Downloading")
         #expect(BatchWords.doing(.init(done: 0, total: 2, name: "a", part: 0, download: 1)) == "a" && BatchWords.doing(.init(done: 0, total: 2, name: "", part: 0)) == "")
         #expect(Batch.Progress(done: 6, total: 24, name: "a", part: 0.5).whole == 6.5 / 24 && Batch.Progress(done: 0, total: 0, name: "", part: 0).whole == 0)
     }
