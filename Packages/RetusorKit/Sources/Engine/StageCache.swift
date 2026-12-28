@@ -31,6 +31,8 @@ final class CutPicture {
 struct GridRect: Hashable {
     var x, y, width, height: Int
 
+    func contains(_ other: GridRect) -> Bool { x <= other.x && y <= other.y && x + width >= other.x + other.width && y + height >= other.y + other.height }
+
     func expanded(by margin: Int) -> GridRect {
         GridRect(x: x - margin, y: y - margin, width: width + 2 * margin, height: height + 2 * margin)
     }

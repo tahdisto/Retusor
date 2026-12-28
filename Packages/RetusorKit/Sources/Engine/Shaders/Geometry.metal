@@ -24,15 +24,7 @@ struct GeometryUniforms {
 
 constexpr sampler smooth(coord::normalized, address::clamp_to_edge, filter::linear, mip_filter::linear);
 
-static float2 sourcePoint(float2 pixel, constant GeometryUniforms &u) {
-    float3 mapped = u.matrix * float3(pixel, 1);
-    // Past the horizon there's nothing to see.
-    if (mapped.z <= 1e-6) { return float2(-1e6); }
-    float2 point = mapped.xy / mapped.z;
-    if (u.distortionK == 0) { return point; }
-    float2 center = u.sourceSize / 2, offset = point - center;
-    return center + offset * (1 + u.distortionK * dot(offset, offset) / dot(center, center));
-}
+static float2 sourcePoint(float2 pixel, constant GeometryUniforms &u) { return sourcePoint(pixel, u.matrix, u.sourceSize, u.distortionK); }
 
 /// Catmull–Rom, kept within the four nearest pixels so a lamp gets no dark ring.
 static float4 bicubic(texture2d<float> source, float2 point) {

@@ -27,6 +27,7 @@ final class GPU {
     let queue: MTLCommandQueue
     let pool: TexturePool
     let film = FilmTables()
+    let masks = MaskWeights()
     private let library: MTLLibrary
     private var pipelines: [String: MTLComputePipelineState] = [:]
 
@@ -93,7 +94,7 @@ final class PooledTexture: @unchecked Sendable {
 
 /// Textures ready to be used again: making a screenful of new ones for each frame of a drag costs more than drawing it.
 final class TexturePool: @unchecked Sendable {
-    private struct Shape: Hashable { var width, height: Int; var format: MTLPixelFormat }
+    private struct Shape: Hashable { var width, height, slices: Int; var format: MTLPixelFormat }
     private let device: MTLDevice
     private let free = OSAllocatedUnfairLock(uncheckedState: [(shape: Shape, texture: MTLTexture)]())
     /// Enough for two frames of every stage on screen and in the histogram's copy, after which the oldest go.
@@ -110,8 +111,9 @@ final class TexturePool: @unchecked Sendable {
 
     deinit { pressure.cancel() }
 
-    func texture(_ width: Int, _ height: Int, _ format: MTLPixelFormat = .rgba16Float) throws -> PooledTexture {
-        let shape = Shape(width: width, height: height, format: format)
+    /// `slices`: given a number, it's an array of as many.
+    func texture(_ width: Int, _ height: Int, _ format: MTLPixelFormat = .rgba16Float, slices: Int? = nil) throws -> PooledTexture {
+        let shape = Shape(width: width, height: height, slices: slices ?? 0, format: format)
         let used = free.withLockUnchecked { free -> MTLTexture? in
             guard let index = free.lastIndex(where: { $0.shape == shape }) else { return nil }
             return free.remove(at: index).texture
@@ -119,6 +121,7 @@ final class TexturePool: @unchecked Sendable {
         if let used { return PooledTexture(used, pool: self) }
         guard width <= GPU.largestSide, height <= GPU.largestSide else { throw EngineError.tooLarge(width: width, height: height) }
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: width, height: height, mipmapped: false)
+        if let slices { (descriptor.textureType, descriptor.arrayLength) = (.type2DArray, slices) }
         descriptor.usage = [.shaderRead, .shaderWrite]
         descriptor.storageMode = .private
         guard let texture = device.makeTexture(descriptor: descriptor) else { throw EngineError.allocation }
@@ -126,7 +129,7 @@ final class TexturePool: @unchecked Sendable {
     }
 
     fileprivate func take(back texture: MTLTexture) {
-        let shape = Shape(width: texture.width, height: texture.height, format: texture.pixelFormat)
+        let shape = Shape(width: texture.width, height: texture.height, slices: texture.textureType == .type2DArray ? texture.arrayLength : 0, format: texture.pixelFormat)
         free.withLockUnchecked { free in
             free.append((shape, texture))
             if free.count > Self.limit { free.removeFirst() }

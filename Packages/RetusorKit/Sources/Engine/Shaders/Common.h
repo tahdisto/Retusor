@@ -17,6 +17,17 @@ inline float brightness(float3 color) {
 /// Stops above or below white, ending at −12 for black.
 inline float stops(float value) { return log2(max(value, 0.0) + 1.0 / 4096); }
 
+/// From a rendered pixel to the photo's. `matrix` leads to where it would be without the lens's distortion.
+inline float2 sourcePoint(float2 pixel, float3x3 matrix, float2 sourceSize, float distortionK) {
+    float3 mapped = matrix * float3(pixel, 1);
+    // Past the horizon there's nothing to see.
+    if (mapped.z <= 1e-6) { return float2(-1e6); }
+    float2 point = mapped.xy / mapped.z;
+    if (distortionK == 0) { return point; }
+    float2 center = sourceSize / 2, offset = point - center;
+    return center + offset * (1 + distortionK * dot(offset, offset) / dot(center, center));
+}
+
 /// What the surroundings of each rendered pixel are like, cut out along with the picture.
 struct Surroundings {
     /// Stops of the area around the pixel.

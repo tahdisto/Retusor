@@ -42,16 +42,8 @@ struct GeometryStage {
     func encode(_ part: SourcePart, local: MTLTexture, aberration: ChromaticAberration, grid: GridRect, plan: RenderPlan, gpu: GPU, encoder: MTLComputeCommandEncoder) throws -> StageImage {
         let full = plan.source.size
         let size = SIMD2(Float(full.width), Float(full.height))
-        let isAligned = plan.scale == 1 && plan.transform.isRightAngled
-        let isExact = isAligned && Double(part.texture.width) == part.rect.width && aberration == .none
-        var matrix = plan.transform.matrix
-        if isAligned {
-            // A crop that starts between two pixels starts at one of them, rather than blurring the whole photo.
-            matrix.columns.2.x = matrix.columns.2.x.rounded(.down)
-            matrix.columns.2.y = matrix.columns.2.y.rounded(.down)
-        }
-        let step = Float(1 / plan.scale)
-        let uniforms = Uniforms(matrix: matrix * simd_float3x3(diagonal: SIMD3(step, step, 1)), sourceSize: size,
+        let isExact = plan.isAligned && Double(part.texture.width) == part.rect.width && aberration == .none
+        let uniforms = Uniforms(matrix: plan.sourceMatrix, sourceSize: size,
                                 partOrigin: SIMD2(Float(part.rect.minX), Float(part.rect.minY)), partSize: SIMD2(Float(part.rect.width), Float(part.rect.height)),
                                 origin: SIMD2(Int32(grid.x), Int32(grid.y)), distortionK: plan.transform.distortionK,
                                 hasAlpha: plan.source.hasAlpha ? 1 : 0, exact: isExact ? 1 : 0, clearsOutside: plan.showsWholeFrame ? 1 : 0,

@@ -38,6 +38,7 @@ public actor Renderer {
         } catch {
             caches.removeAll()
             locals.removeAll()
+            gpu.masks.removeAll()
             throw error
         }
         var image = result.image
@@ -77,6 +78,7 @@ public actor Renderer {
         var results: [(stage: Stage, key: StageKey, image: StageImage)] = []
         let hadLocal = locals.contains { $0.version == version }
         var earlier = [found?.entry.work].compactMap(\.self)
+        gpu.masks.begin()
         do {
             var image = found?.entry.image
             for index in ((found?.index ?? -1) + 1)..<names.count {
@@ -104,10 +106,12 @@ public actor Renderer {
             encoder.endEncoding()
             // Never sent to the GPU, so there's nothing in it.
             if !hadLocal { locals.removeAll { $0.version == version } }
+            gpu.masks.removeAll()
             throw error
         }
         encoder.endEncoding()
-        let work = submit(commands, holding: results.map(\.image), after: earlier)
+        let work = submit(commands, holding: results.map(\.image), after: earlier + gpu.masks.earlier)
+        gpu.masks.sent(work)
         if !hadLocal, let index = locals.firstIndex(where: { $0.version == version }) { locals[index].work = work }
         if caching != .none {
             for result in results { caches[caching, default: StageCache()].store(.init(key: result.key, image: result.image, work: work), result.stage, photo: photo, version: version) }

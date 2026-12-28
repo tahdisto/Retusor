@@ -14,6 +14,8 @@ public enum Stage: Int, CaseIterable, Sendable {
 public enum Overlay: Hashable, Sendable {
     case clipping(highlights: Bool, shadows: Bool)
     case sharpenMask
+    /// Where the mask with this id is.
+    case mask(Int)
 }
 
 /// Which earlier results a render may start from, and whose place its own take.

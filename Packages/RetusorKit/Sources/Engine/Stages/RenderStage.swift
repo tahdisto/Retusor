@@ -1,6 +1,7 @@
 import CoreGraphics
 import Edits
 import Metal
+import simd
 
 /// One render, worked out before anything is drawn.
 struct RenderPlan {
@@ -14,6 +15,10 @@ struct RenderPlan {
     let grid: GridRect
     let showsWholeFrame: Bool
     let showsSharpenMask: Bool
+    /// The id of the mask that's painted over the picture, to see where it is.
+    let shownMask: Int?
+    /// Those that change something, and the one that's shown. By their ids, so that it's the same in whatever order they're listed.
+    let masks: [Mask]
     /// The brightest the picture may be, 1 unless it's in HDR.
     let peak: Double
     /// What will be kept of the picture, in the same pixels as the region at full size.
@@ -42,12 +47,30 @@ struct RenderPlan {
         seed = request.seed
         frameOrigin = SIMD2(Int32((transform.crop.minX * scale).rounded()), Int32((transform.crop.minY * scale).rounded()))
         showsSharpenMask = request.overlay == .sharpenMask
+        let shown: Int? = if case .mask(let id) = request.overlay { id } else { nil }
+        shownMask = shown
+        masks = settings.masks.masks.filter { $0.acts || $0.id == shown }.sorted { $0.id < $1.id }
         peak = source.isHDR(settings) && request.peak.isFinite ? min(16, max(1, request.peak)) : 1
         emulsion = showsSharpenMask ? nil : Emulsion(settings, source: source.size, scale: scale)
         // Neighboring regions share their rounded edge, so tiles meet.
         let left = Int((region.minX * scale).rounded()), top = Int((region.minY * scale).rounded())
         grid = GridRect(x: left, y: top, width: max(1, Int((region.maxX * scale).rounded()) - left),
                         height: max(1, Int((region.maxY * scale).rounded()) - top))
+    }
+
+    /// Whether rendered pixels are the photo's own, moved, turned or mirrored.
+    var isAligned: Bool { scale == 1 && transform.isRightAngled }
+
+    /// Rendered pixels to the photo's, with the distortion taken out.
+    var sourceMatrix: simd_float3x3 {
+        var matrix = transform.matrix
+        if isAligned {
+            // A crop that starts between two pixels starts at one of them, rather than blurring the whole photo.
+            matrix.columns.2.x = matrix.columns.2.x.rounded(.down)
+            matrix.columns.2.y = matrix.columns.2.y.rounded(.down)
+        }
+        let step = Float(1 / scale)
+        return matrix * simd_float3x3(diagonal: SIMD3(step, step, 1))
     }
 
     /// The region really rendered, in finished pixels.
