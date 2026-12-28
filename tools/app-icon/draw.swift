@@ -21,11 +21,11 @@ struct Theme {
 }
 let light = Theme(sky: [(0, 0x0A1FB8), (0.22, 0x1557F2), (0.42, 0x9A62FF), (0.56, 0xFF5FB4), (0.72, 0xFF8A4C), (0.88, 0xFFC24A), (1, 0xFFE08A)],
                   ground: [(0, 0x2E8BFF), (0.35, 0x1F4DF0), (0.7, 0x3A2BD6), (1, 0x7A35E8)], corners: [(0x6FD3FF, 0.55), (0xFF5FC0, 0.45)])
-/// The same evening a little later. The film is what's bright, and the ground is nearly as dark as that of the system's icons.
+/// The same evening a little later. The film is what's bright, and the ground is the black of the system's own icons.
 let dark = Theme(sky: [(0, 0x081890), (0.22, 0x1149CC), (0.42, 0x8250DC), (0.56, 0xD84C98), (0.72, 0xE8783C), (0.88, 0xE0A038), (1, 0xD6B464)],
                  next: [(0, 0x0A1DA8), (0.22, 0x1552E4), (0.42, 0x925CF2), (0.56, 0xF058AA), (0.72, 0xF58446), (0.88, 0xF2B844), (1, 0xEED080)],
                  glow: 0xF0441A, halo: 0xFFA23A, sun: 0xFFF0D2, hills: (0x431870, 0x1E0B45), base: (0xC66022, 0x923C15), rim: 0xFFC894, rimStrength: 0.9, sheen: 0.8, gloss: 0.88, back: 0xE8A87A,
-                 ground: [(0, 0x13245C), (0.35, 0x0D1842), (0.7, 0x110E34), (1, 0x20113F)], corners: [(0x2660AE, 0.46), (0x8C3286, 0.46)], shadow: 0x03030F, onFilm: 0x2C0A34, shadowStrength: 1.25)
+                 ground: [(0, 0x1C1C1D), (1, 0x111112)], corners: [], shadow: 0x000000, onFilm: 0x2C0A34, shadowStrength: 1.25)
 let isDark = CommandLine.arguments.last == "dark", theme = isDark ? dark : light
 let space = CGColorSpace(name: CGColorSpace.displayP3)!
 func hex(_ h: Int) -> V3 { V3(Double(h >> 16 & 255), Double(h >> 8 & 255), Double(h & 255)) / 255 }
@@ -119,8 +119,9 @@ func curl(_ p: V2) -> V3? {
 func ground(_ p: V2) -> V3 {
     let t = (p.x * 0.35 + p.y) / (1024 * 1.35)
     var c = ramp(theme.ground, t)
-    c = mix(c, hex(theme.corners[0].color), theme.corners[0].strength * exp(-pow(simd_distance(p, V2(930, 90)) / 330, 2)))
-    c = mix(c, hex(theme.corners[1].color), theme.corners[1].strength * exp(-pow(simd_distance(p, V2(960, 990)) / 380, 2)))
+    for (corner, (place, size)) in zip(theme.corners, [(V2(930, 90), 330.0), (V2(960, 990), 380)]) {
+        c = mix(c, hex(corner.color), corner.strength * exp(-pow(simd_distance(p, place) / size, 2)))
+    }
     return c
 }
 
