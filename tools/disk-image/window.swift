@@ -164,12 +164,12 @@ func window(on disk: String) throws -> Data {
     return store(records)
 }
 
-// MARK: The picture: two frames of a film on a light table
+// MARK: The picture: two frames of a film on a dark table
 
 typealias V2 = SIMD2<Double>
 typealias V3 = SIMD3<Double>
 /// Larger than the window, which can be made larger too. Past the picture Finder shows white.
-let canvas = (width: 1280, height: 800)
+let canvas = (width: 2560, height: 1440)
 let space = CGColorSpace(name: CGColorSpace.displayP3)!
 func hex(_ h: Int) -> V3 { V3(Double(h >> 16 & 255), Double(h >> 8 & 255), Double(h & 255)) / 255 }
 func mix(_ a: V3, _ b: V3, _ t: Double) -> V3 { a + (b - a) * min(1, max(0, t)) }
@@ -179,23 +179,22 @@ func smooth(_ a: Double, _ b: Double, _ x: Double) -> Double { let t = min(1, ma
 let middle = V2(Double(size.width) / 2, 185), height = 290.0, mm = height / 35, end = 1190.0
 let frame = 36 * mm, gap = 2 * mm, pitch = 4.75 * mm
 
-/// The evening of the icon, faded, as Finder writes the names in black on every picture.
+/// The evening of the icon, a little later. Low in the sky it's still bright, as Finder writes the names there, in black on every
+/// picture.
 func evening(_ x: Double, _ y: Double) -> V3 {
-    let sky = [(0, 0x0A1FB8), (0.22, 0x1557F2), (0.42, 0x9A62FF), (0.56, 0xFF5FB4), (0.72, 0xFF8A4C), (0.88, 0xFFC24A), (1, 0xFFE08A)]
+    let sky = [(0, 0x070A2E), (0.24, 0x0E1A66), (0.44, 0x4A2A9A), (0.58, 0xC2408E), (0.68, 0xFF7A4E), (0.80, 0xFFB84A), (1, 0xFFE08A)]
     let at = y + 0.05 * sin(x * 5 + 0.6)
     var c = hex(sky[0].1)
     for (a, b) in zip(sky, sky.dropFirst()) where at > a.0 { c = mix(hex(a.1), hex(b.1), smooth(a.0, b.0, at)) }
-    let hill = 0.80 + 0.045 * sin(x * 6.5 + 1) + 0.02 * sin(x * 15)
-    c = mix(c, mix(hex(0x5A1E8C), hex(0x2A0F5E), (y - hill) / 0.2), smooth(hill - 0.005, hill + 0.005, y))
-    return mix(c, hex(0xFFF8F0), 0.64)
+    let hill = 0.835 + 0.02 * sin(x * 6.5 + 1) + 0.008 * sin(x * 15)
+    return mix(c, mix(hex(0x5A1E8C), hex(0x2A0F5E), (y - hill) / 0.2), smooth(hill - 0.005, hill + 0.005, y))
 }
 
 func table(_ p: V2) -> V3 {
-    let far = simd_length((p - V2(330, 200)) / V2(460, 330))
-    let c = mix(mix(hex(0xFFFEFA), hex(0xEFEAE2), smooth(0, 1, far)), V3(1, 1, 1), smooth(1, 1.7, far))
-    // The film's shadow.
-    let past = V2(p.x - end - 2, abs(p.y - middle.y - 4) - height / 2), away = simd_length(simd_max(past, V2(0, 0))) + min(0, max(past.x, past.y))
-    return mix(c, hex(0x6A5646), 0.42 * (1 - smooth(-10, 13, away)))
+    let far = simd_length((p - V2(330, 170)) / V2(620, 380))
+    // The light of the film falls on the table.
+    let past = simd_length(simd_max(V2(p.x - end, abs(p.y - middle.y) - height / 2), V2(0, 0)))
+    return mix(hex(0x232226), hex(0x121213), smooth(0, 1, far)) + hex(0xFF9A5A) * 0.10 * exp(-past / 26)
 }
 
 func color(_ p: V2) -> V3 {
@@ -205,12 +204,12 @@ func color(_ p: V2) -> V3 {
     let row = height / 2 - abs(v) - 3.4 * mm, half = V2(1.98, 2.8) * mm / 2, corner = 0.5 * mm
     let hole = V2(abs((s / pitch - 0.5 - (s / pitch - 0.5).rounded()) * pitch), abs(row))
     let inside = simd_length(simd_max(hole - half + corner, V2(0, 0))) - corner
-    if inside < 0, hole.x < half.x, hole.y < half.y { return mix(table(V2(p.x, -200)), hex(0xB08A6A), 0.35 * exp(-pow(((v < 0 ? row : -row) + half.y) / 5, 2))) }
-    var c = mix(hex(0xE8A06A), hex(0xD98B54), 0.5 + 0.5 * sin(s / 190 + 0.8))
+    if inside < 0, hole.x < half.x, hole.y < half.y { return mix(hex(0x1B191A), hex(0x050505), exp(-pow(((v < 0 ? row : -row) + half.y) / 5, 2))) }
+    var c = mix(hex(0xB4551F), hex(0x8E3A14), 0.5 + 0.5 * sin(s / 190 + 0.8))
     let place = (s - gap / 2) / (frame + gap), index = place.rounded(.down), x = (place - index) * (frame + gap) / frame
     if abs(v) < 12 * mm, x < 1 { c = evening((x + index) * 0.62 + 0.62, (v / (24 * mm) + 0.5) * 0.88) }
     // Light catches every cut edge.
-    return mix(c, hex(0xFFE9CF), 0.85 * (1 - smooth(0.5, 1.6, min(edge, max(0, inside)))))
+    return mix(c, hex(0xFFD2A0), 0.6 * (1 - smooth(0.5, 1.6, min(edge, max(0, inside)))))
 }
 
 func draw(_ scale: Int) -> CGImage {
@@ -243,19 +242,19 @@ func draw(_ scale: Int) -> CGImage {
     arrow.line(to: NSPoint(x: middle.x + 29, y: y))
     arrow.line(to: NSPoint(x: middle.x + 12, y: y + 17))
     (arrow.lineWidth, arrow.lineCapStyle, arrow.lineJoinStyle) = (7, .round, .round)
-    ink(0x4A1E7A).setStroke()
+    ink(0xFFFFFF).setStroke()
     arrow.stroke()
     // What the maker exposes on the edge of a film.
     let print = NSFont.monospacedSystemFont(ofSize: 7.5, weight: .semibold)
     for index in -2..<4 {
         let x = middle.x + (Double(index) + 0.5) * (frame + gap), number = index + 7
         guard number > 5 else { continue }
-        write("\u{25B8} \(number)", print, ink(0x8A4A1E, 0.9), x: x - frame * 0.36, y: middle.y + height / 2 - 1.05 * mm)
-        write("\u{25B8} \(number)A", print, ink(0x8A4A1E, 0.9), x: x + frame * 0.14, y: middle.y + height / 2 - 1.05 * mm)
-        write("RETUȘOR 400", print, ink(0x8A4A1E, 0.9), x: x, y: middle.y - height / 2 + 1.05 * mm, spacing: 1.2)
+        write("\u{25B8} \(number)", print, ink(0xFFD9A8, 0.9), x: x - frame * 0.36, y: middle.y + height / 2 - 1.05 * mm)
+        write("\u{25B8} \(number)A", print, ink(0xFFD9A8, 0.9), x: x + frame * 0.14, y: middle.y + height / 2 - 1.05 * mm)
+        write("RETUȘOR 400", print, ink(0xFFD9A8, 0.9), x: x, y: middle.y - height / 2 + 1.05 * mm, spacing: 1.2)
     }
     // Lower down Finder may show its path bar and its status bar.
-    write("If macOS blocks it: System Settings  ›  Privacy & Security  ›  Open Anyway", .systemFont(ofSize: 12, weight: .medium), ink(0x6A5646), x: middle.x, y: 364)
+    write("If macOS blocks it: System Settings  ›  Privacy & Security  ›  Open Anyway", .systemFont(ofSize: 12, weight: .medium), ink(0xC9C2BB), x: middle.x, y: 364)
     return context.makeImage()!
 }
 
