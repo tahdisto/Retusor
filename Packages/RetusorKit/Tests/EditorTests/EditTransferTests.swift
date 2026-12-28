@@ -277,6 +277,20 @@ import UniformTypeIdentifiers
         #expect(await store.peek(tall.id)?.settings.retouch.strokes.isEmpty == true)
     }
 
+    @Test func masksAreLeftOutOnOtherShapes() async throws {
+        var masked = EditSettings()
+        masked.light.exposure = 1
+        masked.masks.masks = [Mask(id: 1, shape: .radial(MaskEllipse(center: CGPoint(x: 500, y: 500), radii: CGSize(width: 90, height: 90)))),
+                              Mask(id: 2, shape: .found(FoundMask(kind: .subject, size: PixelSize(width: 3, height: 2), weights: [0, 1, 2, 3, 4, 5])!))]
+        let copy = EditCopy(masked, groups: [.light, .masks], size: PixelSize(width: 600, height: 400)), same = try file("same.png"), other = try file("other.png")
+        var tall = other
+        tall.size = PixelSize(width: 200, height: 300)
+        let outcome = await transfer.apply(copy, title: "Paste Edits", to: [same, tall], in: here)
+        #expect(outcome.changed.count == 2 && outcome.withoutMasks == [tall.id] && outcome.withoutFound == [same.id] && outcome.withoutStrokes.isEmpty)
+        #expect(await store.peek(same.id)?.settings.masks.masks.map(\.id) == [1])
+        #expect(await store.peek(tall.id)?.settings.masks.masks.isEmpty == true)
+    }
+
     /// There are edits, and saying there are none would be wrong.
     @Test func editsThatCannotBeReadAreNotCalledNone() async throws {
         let newer = try file("newer.png"), damaged = try file("damaged.png")
@@ -316,7 +330,7 @@ import UniformTypeIdentifiers
         let copied = transfer.copied
         #expect(copied?.settings.film.isOn == true && copied?.size == PixelSize(width: 300, height: 200))
         #expect(await transfer.copy(from: plain, EditGroup.usual) == .nothing)
-        #expect(await transfer.copy(from: cropped, EditGroup.usual) == .onlyCropOrRetouching)
+        #expect(await transfer.copy(from: cropped, EditGroup.usual) == .onlyPlaces)
         #expect(transfer.copied == copied)
         #expect(await transfer.copy(from: cropped, [.crop]) == .copied)
         // The open one's are in its model, also when they aren't written yet.

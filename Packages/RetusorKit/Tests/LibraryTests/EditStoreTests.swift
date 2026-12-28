@@ -75,7 +75,7 @@ import Testing
         #expect(read.settings.light.exposure == 1 && read.settings.film == FilmSettings() && read.seed == 7)
         read.settings.film.isOn = true
         try await store.save(read, for: .file(photo))
-        #expect(try String(contentsOf: sidecar, encoding: .utf8).contains("\"format\" : 5"))
+        #expect(try String(contentsOf: sidecar, encoding: .utf8).contains("\"format\" : 6"))
     }
 
     @Test func newerFormatIsNotOverwritten() async throws {
@@ -222,7 +222,7 @@ import Testing
 
     // MARK: Photos of the library
 
-    @Test(arguments: [3, 4]) func earlierFormatsStillOpen(format: Int) async throws {
+    @Test(arguments: [3, 4, 5]) func earlierFormatsStillOpen(format: Int) async throws {
         try files.createDirectory(at: appData, withIntermediateDirectories: true)
         try await store.save(document(exposure: 1), for: .photos("one"))
         let file = try #require(try files.contentsOfDirectory(at: appData, includingPropertiesForKeys: nil).first)
@@ -230,7 +230,7 @@ import Testing
         guard case .edits(let old) = try await store.load(.photos("one")) else { Issue.record("not read"); return }
         #expect(old.settings.light.exposure == 2 && old.origin == nil)
         try await store.save(old, for: .photos("one"))
-        #expect(await store.peek(.photos("one"))?.format == 5)
+        #expect(await store.peek(.photos("one"))?.format == 6)
     }
 
     @Test func aResetOverTheLibrarysEditsIsKept() async throws {

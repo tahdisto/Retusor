@@ -1,12 +1,12 @@
 /// A part of the edits that's copied, or kept in a preset, as a whole.
 public enum EditGroup: String, CaseIterable, Codable, Sendable {
     // Written to files by these names.
-    case light, whiteBalance, color, curve, mixer, grading, effects, detail, optics, film, halation, grain, crop, retouch
+    case light, whiteBalance, color, curve, mixer, grading, effects, detail, optics, film, halation, grain, crop, masks, retouch
 
-    /// What Copy takes. The crop and the retouching belong to one photo.
-    public static let usual = Set(allCases).subtracting([.crop, .retouch])
+    /// What Copy takes. The crop, masks and the retouching belong to one photo.
+    public static let usual = Set(allCases).subtracting([.crop, .masks, .retouch])
     /// What a preset can hold.
-    public static let inPresets = allCases.filter { ![.optics, .crop, .retouch].contains($0) }
+    public static let inPresets = allCases.filter { ![.optics, .crop, .masks, .retouch].contains($0) }
     /// What makes a look. In every new preset, changed or not: one preset after another gives what the last gives alone.
     public static let look: Set<Self> = [.color, .curve, .mixer, .grading, .effects, .film, .halation, .grain]
 
@@ -25,6 +25,7 @@ public enum EditGroup: String, CaseIterable, Codable, Sendable {
         case .halation: "Halation"
         case .grain: "Grain"
         case .crop: "Crop"
+        case .masks: "Masks"
         case .retouch: "Retouching"
         }
     }
@@ -56,6 +57,7 @@ extension EditSettings {
         case .halation: halation = other.halation
         case .grain: grain = other.grain
         case .crop: geometry = other.geometry
+        case .masks: masks = other.masks
         case .retouch: retouch = other.retouch
         }
     }

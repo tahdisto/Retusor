@@ -36,12 +36,10 @@ public struct RetouchStroke: Sendable, Identifiable {
     public init(id: Int, points: [CGPoint], diameter: Double, hardness: Double, sources: RetouchSources? = nil) {
         self.id = id
         self.sources = sources
-        self.points = points.map { CGPoint(x: Self.tenths($0.x), y: Self.tenths($0.y)) }
-        self.diameter = Self.tenths(diameter)
+        self.points = points.map { CGPoint(x: StrokePath.tenths($0.x), y: StrokePath.tenths($0.y)) }
+        self.diameter = StrokePath.tenths(diameter)
         self.hardness = hardness.rounded()
     }
-
-    private static func tenths(_ value: Double) -> Double { value.isFinite && abs(value) < 1e6 ? (value * 10).rounded() / 10 + 0 : .nan }
 
     var isUsable: Bool {
         // Room for the ones that come after it.
@@ -96,36 +94,22 @@ extension RetouchStroke: Hashable {
     }
 }
 
-/// The points as one short string, each as tenths of a pixel from the one before: as a list, every number would have a
-/// line of its own in the file.
 extension RetouchStroke: Codable {
     private enum Key: String, CodingKey { case id, path, diameter, hardness, from }
 
     public init(from decoder: any Decoder) throws {
-        let values = try decoder.container(keyedBy: Key.self), path = try values.decode(String.self, forKey: .path)
-        let numbers = path.split(separator: " ").map { Int($0) }
-        guard !numbers.isEmpty, numbers.count % 2 == 0, numbers.allSatisfy({ $0.map { abs($0) < 30_000_000 } ?? false }) else {
+        let values = try decoder.container(keyedBy: Key.self)
+        guard let points = StrokePath.points(try values.decode(String.self, forKey: .path)) else {
             throw DecodingError.dataCorruptedError(forKey: .path, in: values, debugDescription: "Not a list of points")
-        }
-        var points: [CGPoint] = [], x = 0, y = 0
-        for index in stride(from: 0, to: numbers.count, by: 2) {
-            x += numbers[index]!
-            y += numbers[index + 1]!
-            points.append(CGPoint(x: Double(x) / 10, y: Double(y) / 10))
         }
         self.init(id: try values.decode(Int.self, forKey: .id), points: points, diameter: try values.decode(Double.self, forKey: .diameter), hardness: try values.decode(Double.self, forKey: .hardness),
                   sources: try values.decodeIfPresent(String.self, forKey: .from).flatMap(RetouchSources.init(text:)))
     }
 
     public func encode(to encoder: any Encoder) throws {
-        var values = encoder.container(keyedBy: Key.self), last = (x: 0, y: 0)
-        let path = points.map { point in
-            let x = Int((point.x * 10).rounded()), y = Int((point.y * 10).rounded())
-            defer { last = (x, y) }
-            return "\(x - last.x) \(y - last.y)"
-        }.joined(separator: " ")
+        var values = encoder.container(keyedBy: Key.self)
         try values.encode(id, forKey: .id)
-        try values.encode(path, forKey: .path)
+        try values.encode(StrokePath.text(points), forKey: .path)
         try values.encode(diameter, forKey: .diameter)
         try values.encode(hardness, forKey: .hardness)
         try values.encodeIfPresent(sources?.text, forKey: .from)

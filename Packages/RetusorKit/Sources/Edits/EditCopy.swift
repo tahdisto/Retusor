@@ -8,7 +8,7 @@ public struct EditCopy: Codable, Hashable, Sendable {
     public private(set) var settings: EditSettings
     /// The white balance for photos that don't know their light: how much warmer than it was. Nil if that can't be told.
     public private(set) var shift: WhiteBalance?
-    /// Of the photo it's from, upright. For the crop and the strokes. Not written down: presets have neither.
+    /// Of the photo it's from, upright. For the crop, masks and strokes. Not written down: presets have none of them.
     public private(set) var size: PixelSize?
 
     public init(_ settings: EditSettings, groups: Set<EditGroup>, shift: WhiteBalance? = nil, size: PixelSize? = nil) {
@@ -25,7 +25,7 @@ public struct EditCopy: Codable, Hashable, Sendable {
     /// `old` with these in the place of its own. `isRaw`: whether the photo knows the light it was taken in.
     public func applied(to old: EditSettings, isRaw: Bool, size target: PixelSize? = nil) -> EditSettings {
         var new = old
-        for group in groups.subtracting([.whiteBalance, .crop, .retouch]) { new.take(group, from: settings) }
+        for group in groups.subtracting([.whiteBalance, .crop, .masks, .retouch]) { new.take(group, from: settings) }
         if groups.contains(.whiteBalance) {
             switch settings.color.whiteBalance {
             // The same light on both, or none that's known.
@@ -34,6 +34,10 @@ public struct EditCopy: Codable, Hashable, Sendable {
             }
         }
         if groups.contains(.crop) { new.geometry = if let size, let target { settings.geometry.moved(from: size, to: target) } else { settings.geometry } }
+        if groups.contains(.masks), leavesMasksOut(on: target) != .all {
+            let going = settings.masks.masks.filter { !$0.isFound }
+            if !going.isEmpty || settings.masks.masks.isEmpty { new.masks.masks = going }
+        }
         if groups.contains(.retouch), !leavesStrokesOut(on: target) {
             // Places on another photo, where the best ones to copy from are others.
             let first = old.retouch.nextID, scale = if let size, let target { CGSize(width: Double(target.width) / Double(size.width), height: Double(target.height) / Double(size.height)) } else { CGSize(width: 1, height: 1) }
@@ -54,10 +58,26 @@ public struct EditCopy: Codable, Hashable, Sendable {
 extension EditCopy {
     /// Strokes only mean something on a photo of the same shape. Not known, it's taken for another.
     public func leavesStrokesOut(on target: PixelSize?) -> Bool {
-        guard groups.contains(.retouch), !settings.retouch.strokes.isEmpty else { return false }
-        guard let size, let target, size.width > 0, size.height > 0, target.width > 0, target.height > 0 else { return true }
-        return abs(Double(size.width) * Double(target.height) / (Double(size.height) * Double(target.width)) - 1) > 0.01
+        groups.contains(.retouch) && !settings.retouch.strokes.isEmpty && !hasShape(of: target)
     }
+
+    public enum LeftOut: Sendable { case none, found, all }
+
+    /// Masks too. A subject or people that were found are never where they were on another photo.
+    public func leavesMasksOut(on target: PixelSize?) -> LeftOut {
+        guard groups.contains(.masks), !settings.masks.masks.isEmpty else { return .none }
+        guard hasShape(of: target) else { return .all }
+        return settings.masks.masks.contains(where: \.isFound) ? .found : .none
+    }
+
+    private func hasShape(of target: PixelSize?) -> Bool {
+        guard let size, let target, size.width > 0, size.height > 0, target.width > 0, target.height > 0 else { return false }
+        return abs(Double(size.width) * Double(target.height) / (Double(size.height) * Double(target.width)) - 1) <= 0.01
+    }
+}
+
+private extension Mask {
+    var isFound: Bool { if case .found = shape { true } else { false } }
 }
 
 private extension RetouchStroke {

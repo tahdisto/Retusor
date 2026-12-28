@@ -7,7 +7,8 @@ public struct EditDocument: Codable, Equatable, Sendable {
     /// 3: film, halation and grain.
     /// 4: what edits of a photo in Apple Photos were made on.
     /// 5: retouching.
-    public static let currentFormat = 5
+    /// 6: masks.
+    public static let currentFormat = 6
 
     public var format = Self.currentFormat
     /// The version of the formulas the photo was last edited with.

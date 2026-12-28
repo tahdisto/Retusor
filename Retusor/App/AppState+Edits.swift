@@ -94,7 +94,7 @@ extension AppState {
         if mode == .photo, let item = items.first, items.count == 1, item.id == wanted ?? model.openID {
             if item.id == model.openID, model.phase == .ready, model.isReadOnly { return say(TransferWords.viewOnly) }
             if item.id == model.openID, model.apply(copy) {
-                if copy.leavesStrokesOut(on: model.photo?.source.size) { say(TransferWords.otherShape) }
+                if let words = TransferWords.leftOut(copy, on: model.photo?.source.size) { say(words) }
                 return
             }
             Task { if let outcome = await transfer.apply(copy, title: title, toOpen: item, in: source) { await show(outcome, TransferWords.pasted(outcome, preset: preset), of: source) } }

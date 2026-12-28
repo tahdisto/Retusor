@@ -27,13 +27,26 @@ import Observation
         public var keptSome: [PhotoID] = []
         /// Of another shape than the photo the strokes are from.
         public var withoutStrokes: [PhotoID] = []
+        /// Likewise the masks.
+        public var withoutMasks: [PhotoID] = []
+        /// Without the masks that were found in the photo they're from.
+        public var withoutFound: [PhotoID] = []
         /// Their old edits made no sense, and were set aside for the new ones.
         public var damaged: [PhotoID] = []
         /// The library's picture has our earlier edits in it, and there's no other until the photo is opened.
         public var shownLater: [PhotoID] = []
 
-        public init(changed: [PhotoID] = [], left: [PhotoID: Reason] = [:], keptSome: [PhotoID] = [], withoutStrokes: [PhotoID] = [], damaged: [PhotoID] = [], shownLater: [PhotoID] = []) {
-            (self.changed, self.left, self.keptSome, self.withoutStrokes, self.damaged, self.shownLater) = (changed, left, keptSome, withoutStrokes, damaged, shownLater)
+        public init(changed: [PhotoID] = [], left: [PhotoID: Reason] = [:], keptSome: [PhotoID] = [], withoutStrokes: [PhotoID] = [], withoutMasks: [PhotoID] = [], withoutFound: [PhotoID] = [], damaged: [PhotoID] = [],
+                    shownLater: [PhotoID] = []) {
+            (self.changed, self.left, self.keptSome, self.damaged, self.shownLater) = (changed, left, keptSome, damaged, shownLater)
+            (self.withoutStrokes, self.withoutMasks, self.withoutFound) = (withoutStrokes, withoutMasks, withoutFound)
+        }
+
+        /// What of `copy` didn't go onto the photos that were changed.
+        mutating func noteLeftOut(_ copy: EditCopy, _ sizes: [PhotoID: PixelSize?]) {
+            withoutStrokes = changed.filter { copy.leavesStrokesOut(on: sizes[$0] ?? nil) }
+            withoutMasks = changed.filter { copy.leavesMasksOut(on: sizes[$0] ?? nil) == .all }
+            withoutFound = changed.filter { copy.leavesMasksOut(on: sizes[$0] ?? nil) == .found }
         }
     }
 
@@ -43,7 +56,8 @@ import Observation
         case nothing
         /// It has some, but they're out of reach.
         case unreadable(Reason)
-        case onlyCropOrRetouching
+        /// The crop, masks or retouching: what belongs to one photo.
+        case onlyPlaces
         /// Its white balance is in kelvins, and the light they were chosen for isn't known without opening the photo.
         case copiedForRawOnly
     }
@@ -134,7 +148,7 @@ import Observation
         guard let copy else { return .nothing }
         if copy.isEmpty, !isChosen {
             let changed = settings.differences(from: EditSettings())
-            return !changed.isEmpty && changed.isSubset(of: [.crop, .retouch]) ? .onlyCropOrRetouching : .nothing
+            return !changed.isEmpty && changed.isSubset(of: [.crop, .masks, .retouch]) ? .onlyPlaces : .nothing
         }
         copied = copy
         if copy.groups.contains(.whiteBalance), copy.shift == nil, case .kelvin = copy.settings.color.whiteBalance { return .copiedForRawOnly }
@@ -192,7 +206,7 @@ import Observation
     public func apply(_ copy: EditCopy, title: String, to items: [PhotoItem], in source: BrowserSource?) async -> Outcome {
         await inTurn { [self] in
             var (outcome, changes, sizes) = await change(items.map { ($0, nil) }) { copy.applied(to: $0, isRaw: $1, size: $2) }
-            outcome.withoutStrokes = outcome.changed.filter { copy.leavesStrokesOut(on: sizes[$0] ?? nil) }
+            outcome.noteLeftOut(copy, sizes)
             if !changes.isEmpty { steps = (steps.past + [Step(title: title, source: source, changes: changes)], steps.future.filter { $0.source != source }) }
             return outcome
         }
@@ -210,7 +224,9 @@ import Observation
         }
         guard model.openID == item.id, model.phase == .ready else { return await apply(copy, title: title, to: [item], in: source) }
         guard model.apply(copy) else { return Outcome(left: [item.id: model.asksWhichEdits ? .unanswered : .viewOnly]) }
-        return copy.leavesStrokesOut(on: model.photo?.source.size) ? Outcome(changed: [item.id], withoutStrokes: [item.id]) : nil
+        var outcome = Outcome(changed: [item.id])
+        outcome.noteLeftOut(copy, [item.id: model.photo?.source.size])
+        return outcome == Outcome(changed: [item.id]) ? nil : outcome
     }
 
     public func undoTitle(in source: BrowserSource?) -> String? { steps.past.last { $0.source == source }?.title }

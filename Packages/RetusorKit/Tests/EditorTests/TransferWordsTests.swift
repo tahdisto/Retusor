@@ -1,3 +1,4 @@
+import Edits
 import Foundation
 import Library
 import Testing
@@ -33,11 +34,29 @@ import Testing
         #expect(TransferWords.takenBack(.init(changed: ids(0..<3)), isAgain: true) == "Edits applied again to 3 photos.")
     }
 
+    @Test func whatOfItWasLeftOut() {
+        #expect(TransferWords.pasted(.init(changed: ids(0..<3), withoutStrokes: ids(0..<1), withoutMasks: ids(0..<2))) ==
+            "Edits pasted onto 3 photos. Masks were left out on 2 photos of another shape. Retouching was left out on 1 photo of another shape.")
+        #expect(TransferWords.pasted(.init(changed: ids(0..<3), withoutFound: ids(0..<3))) == "Edits pasted onto 3 photos. Found subjects and people were left out, as they are elsewhere on another photo.")
+        var settings = EditSettings()
+        let size = PixelSize(width: 400, height: 300), tall = PixelSize(width: 300, height: 400)
+        func leftOut(on size: PixelSize) -> String? { TransferWords.leftOut(EditCopy(settings, groups: [.masks, .retouch], size: PixelSize(width: 400, height: 300)), on: size) }
+        #expect(leftOut(on: tall) == nil)
+        settings.masks.masks = [Mask(id: 1, shape: .linear(MaskLine(full: .zero, none: CGPoint(x: 0, y: 900))))]
+        #expect(leftOut(on: size) == nil && leftOut(on: tall) == "Masks were left out, as this photo has another shape.")
+        settings.retouch.strokes = [RetouchStroke(id: 1, points: [.zero], diameter: 9, hardness: 50)]
+        #expect(leftOut(on: tall) == "Masks and retouching were left out, as this photo has another shape.")
+        settings.masks.masks = []
+        #expect(leftOut(on: tall) == "Retouching was left out, as this photo has another shape.")
+        settings.masks.masks = [Mask(id: 1, shape: .found(FoundMask(kind: .people, size: PixelSize(width: 2, height: 1), weights: [0, 9])!))]
+        #expect(leftOut(on: size) == TransferWords.foundOnly)
+    }
+
     @Test func whatWasCopied() {
         #expect(TransferWords.copied(.copied, name: "IMG_0012.HEIC") == "Edits of IMG_0012.HEIC copied.")
         #expect(TransferWords.copied(.copied, name: nil) == "Edits copied.")
         #expect(TransferWords.copied(.nothing, name: "a") == "This photo has no edits to copy.")
         #expect(TransferWords.copied(.copiedForRawOnly, name: "a.DNG") == "Edits of a.DNG copied. Its white balance goes only onto RAW files. To take it along to others, open the photo and copy from there.")
-        #expect(TransferWords.copied(.onlyCropOrRetouching, name: "a") == "Only the crop or the retouching was changed here. Press ⇧⌘C to copy those.")
+        #expect(TransferWords.copied(.onlyPlaces, name: "a") == "Only the crop, masks or retouching were changed here. Press ⇧⌘C to copy those.")
     }
 }

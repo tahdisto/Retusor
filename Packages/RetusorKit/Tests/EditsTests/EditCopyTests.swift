@@ -12,6 +12,7 @@ import Testing
         s.grading.balance = 9; s.grading.shadows.saturation = 20; s.effects.clarity = 11; s.detail.sharpenAmount = 40; s.optics.distortion = 3
         s.film.isOn = true; s.film.film = "fuji-velvia-50"; s.halation.isOn = true; s.halation.scatter = 12; s.grain.isOn = true; s.grain.crystalSize = 2; s.geometry.angle = 2
         s.retouch.strokes = [RetouchStroke(id: 3, points: [CGPoint(x: 100, y: 200), CGPoint(x: 300, y: 200)], diameter: 60, hardness: 70, sources: RetouchSources(side: 0, pieces: [.init(index: 0, dx: 90, dy: 4)]))]
+        s.masks.masks = [Mask(id: 1, shape: .linear(MaskLine(full: .zero, none: CGPoint(x: 0, y: 3000))))]
         return s
     }
 
@@ -30,7 +31,7 @@ import Testing
         var target = EditSettings()
         target.geometry.angle = -7; target.light.contrast = 50; target.film.isOn = true
         let pasted = EditCopy(everything, groups: EditGroup.usual).applied(to: target, isRaw: false)
-        #expect(pasted.geometry.angle == -7 && pasted.retouch.strokes.isEmpty && pasted.light == everything.light && pasted.film == everything.film && pasted.hdr == false)
+        #expect(pasted.geometry.angle == -7 && pasted.retouch.strokes.isEmpty && pasted.masks.masks.isEmpty && pasted.light == everything.light && pasted.film == everything.film && pasted.hdr == false)
         // What's as taken in the first is as taken in the other too.
         let plain = EditCopy(EditSettings(), groups: EditGroup.usual).applied(to: pasted, isRaw: false)
         #expect(plain.differences(from: EditSettings()) == [.crop])

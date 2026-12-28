@@ -1,10 +1,19 @@
+import Edits
 import Foundation
 
 /// What's said after edits were copied, pasted onto many photos, or taken back.
 public enum TransferWords {
     public static let nothingCopied = "No edits copied yet. Select an edited photo and press ⌘C."
     public static let viewOnly = "This photo can only be viewed, so its edits stay as they are."
-    public static let otherShape = "Retouching was left out, as this photo has another shape."
+    public static let foundOnly = "Found subjects and people were left out, as they are elsewhere on another photo."
+
+    /// Of a paste onto the photo on screen. Nil if all of it went there.
+    public static func leftOut(_ copy: EditCopy, on size: PixelSize?) -> String? {
+        let strokes = copy.leavesStrokesOut(on: size), masks = copy.leavesMasksOut(on: size)
+        let what = strokes && masks == .all ? "Masks and retouching were" : strokes ? "Retouching was" : masks == .all ? "Masks were" : nil
+        let words = [what.map { "\($0) left out, as this photo has another shape." }, masks == .found ? foundOnly : nil].compactMap(\.self)
+        return words.isEmpty ? nil : words.joined(separator: " ")
+    }
 
     public static func copied(_ result: EditTransfer.Copying, name: String?) -> String {
         switch result {
@@ -12,7 +21,7 @@ public enum TransferWords {
         case .copiedForRawOnly: copied(.copied, name: name) + " Its white balance goes only onto RAW files. To take it along to others, open the photo and copy from there."
         case .nothing: "This photo has no edits to copy."
         case .unreadable(let reason): "This photo's edits can't be copied. \(why(reason))"
-        case .onlyCropOrRetouching: "Only the crop or the retouching was changed here. Press ⇧⌘C to copy those."
+        case .onlyPlaces: "Only the crop, masks or retouching were changed here. Press ⇧⌘C to copy those."
         }
     }
 
@@ -35,6 +44,8 @@ public enum TransferWords {
             words.append(outcome.left.isEmpty ? "The edits are the same there already." : "Nothing was changed.")
         }
         words += left(outcome)
+        if !outcome.withoutMasks.isEmpty { words.append("Masks were left out on \(photos(outcome.withoutMasks.count)) of another shape.") }
+        if !outcome.withoutFound.isEmpty { words.append(foundOnly) }
         if !outcome.withoutStrokes.isEmpty { words.append("Retouching was left out on \(photos(outcome.withoutStrokes.count)) of another shape.") }
         if !outcome.shownLater.isEmpty { words.append("\(photos(outcome.shownLater.count)) \(outcome.shownLater.count == 1 ? "shows the new edits once it's opened" : "show the new edits once they're opened").") }
         if !outcome.damaged.isEmpty { words.append("The old edits of \(photos(outcome.damaged.count)) were damaged and are kept as \(outcome.damaged.count == 1 ? "a .bak file" : ".bak files").") }
