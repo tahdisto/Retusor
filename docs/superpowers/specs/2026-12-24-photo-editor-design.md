@@ -422,7 +422,8 @@ Edits are a set of settings, not pixels. The original is never changed.
 - Retouch strokes are pasted only onto photos of the same shape, and look for their sources there.
 - Masks are pasted only onto photos of the same shape, and found subjects and people never, as they are elsewhere there; a message says so **[2026-12-28]**.
 - The copy is forgotten when the app quits; presets are for keeping.
-- Undo in the grid takes back the last paste or preset made in the folder or album on screen, group by group: what was changed since stays. It lasts until the app quits.
+- Revert to Original, in a photo's right-click menu and for those selected in the grid also in the Edit menu, takes all edits away, with crop, retouching, masks and a removed background. It's one step that can be undone, and the original file is never touched. What's saved in Apple Photos stays there until the photo is saved again, and a message says so; edits made by other apps are left alone **[2026-12-28]**.
+- Undo in the grid takes back the last paste, preset or revert made in the folder or album on screen, group by group: what was changed since stays. It lasts until the app quits.
 - Photos that can only be viewed, or were also edited elsewhere and wait for an answer, are left alone, and a message says how many. For Apple Photos the edits stay in the app until Save to Photos.
 - Presets are in the sidebar under Folders, by name. Resting the pointer on one shows it on the photo without changing anything. The examples are ordinary presets that can be changed and deleted.
 

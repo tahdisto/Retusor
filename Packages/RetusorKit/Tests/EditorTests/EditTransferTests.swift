@@ -81,6 +81,80 @@ import UniformTypeIdentifiers
         #expect(await store.peek(items[1].id)?.settings == second.settings)
     }
 
+    @Test func manyAreRevertedAndTakenBackInOneStep() async throws {
+        let items = try (0..<4).map { try file("\($0).png") }
+        // All there is, also what's never copied along.
+        var all = EditDocument(seed: 42)
+        all.settings.light.exposure = 1; all.settings.film.isOn = true; all.settings.geometry.crop = CGRect(x: 0.1, y: 0.1, width: 0.5, height: 0.5)
+        all.settings.retouch.strokes = [RetouchStroke(id: 1, points: [CGPoint(x: 50, y: 50)], diameter: 20, hardness: 50)]
+        all.settings.masks.masks = [Mask(id: 1, shape: .linear(MaskLine(full: .zero, none: CGPoint(x: 0, y: 900))))]
+        all.settings.cutout = FoundMask(kind: .subject, size: PixelSize(width: 2, height: 1), weights: [0, 255])
+        var some = EditDocument(seed: 7)
+        some.settings.light.contrast = 30
+        try await store.save(all, for: items[0].id)
+        try await store.save(some, for: items[1].id)
+        let photo = try Data(contentsOf: url(items[0]))
+        // One of them is open behind the grid.
+        await model.open(url(items[1]), as: items[1].id)
+        let outcome = await transfer.revert(items, in: here)
+        #expect(Set(outcome.changed) == Set(items[..<2].map(\.id)) && outcome.left.isEmpty && outcome.isRevert && outcome.savedBefore.isEmpty)
+        #expect(!exists(sidecar(items[0])) && !exists(sidecar(items[1])) && model.settings.isIdentity && model.canUndo)
+        #expect(try Data(contentsOf: url(items[0])) == photo)
+        #expect(transfer.undoTitle(in: here) == "Revert to Original")
+        let back = try #require(await transfer.undo(in: here))
+        #expect(back.changed.count == 2 && back.isRevert)
+        let restored = try #require(await store.peek(items[0].id))
+        #expect(restored.settings == all.settings && restored.seed == 42 && model.settings == some.settings)
+        #expect(await transfer.redo(in: here)?.isRevert == true)
+        #expect(await store.peek(items[0].id) == nil && model.settings.isIdentity)
+        #expect(await transfer.revert(items, in: here) == .init(isRevert: true))
+    }
+
+    /// The library keeps what was saved there until the photo is saved again, and others' edits stay.
+    @Test func libraryPhotosAreRevertedInTheApp() async throws {
+        func put(_ id: String) throws -> PhotoItem {
+            library.put(id, url(try file("\(id).png", in: folder)))
+            return PhotoItem(id: .photos(id))
+        }
+        let ours = try put("ours"), foreign = try put("foreign"), unsaved = try put("unsaved"), newer = try put("newer"), picture = url(try file("picture.png", in: folder))
+        var stored = EditDocument(seed: 9)
+        stored.settings.light.exposure = 1
+        library.editElsewhere("ours", picture: picture, edits: .ours(StoredEdits(base: .underOurs, document: stored)))
+        library.editElsewhere("newer", picture: picture, edits: .newer(99))
+        library.editElsewhere("foreign", picture: picture)
+        _ = await transfer.apply(film, title: "Paste Edits", to: [unsaved], in: .recents)
+        let outcome = await transfer.revert([ours, foreign, unsaved, newer], in: .recents)
+        #expect(Set(outcome.changed) == [ours.id, unsaved.id] && outcome.left == [newer.id: .viewOnly] && outcome.savedBefore == [ours.id])
+        #expect(!library.calls.contains { $0 == "save" })
+        #expect(await store.peek(unsaved.id) == nil)
+        await model.open(library: "ours")
+        #expect(model.settings.isIdentity && model.hasUnsavedEdits && !model.asksWhichEdits)
+        // The open one says so too.
+        model.undo()
+        #expect(model.settings == stored.settings)
+        #expect(await transfer.revert([ours], in: .recents).savedBefore == [ours.id])
+    }
+
+    /// Edits made on the photo as it was taken belong on that one, and not on what another app made of it.
+    @Test func revertedEditsComeBackOnTheirOwnPixels() async throws {
+        library.put("one", url(try file("one.png", in: folder)))
+        library.editElsewhere("one", picture: url(try file("picture.png", in: folder)))
+        let item = PhotoItem(id: .photos("one")), mark = try #require(try await library.edits(of: "one")).photo.mark
+        var document = EditDocument(seed: 3)
+        document.settings.light.exposure = 1; document.origin = LibraryOrigin(base: .taken, mark: mark)
+        try await store.save(document, for: item.id)
+        #expect(await transfer.revert([item], in: .recents).changed == [item.id])
+        #expect(await store.peek(item.id) == nil)
+        _ = await transfer.undo(in: .recents)
+        let back = try #require(await store.peek(item.id))
+        #expect(back.settings == document.settings && back.origin?.base == .taken)
+        // Opened meanwhile it's on the other ones, and stays as it is.
+        _ = await transfer.redo(in: .recents)
+        await model.open(library: "one")
+        #expect(model.document.origin?.base == .current)
+        #expect(await transfer.undo(in: .recents)?.keptSome == [item.id] && model.settings.isIdentity)
+    }
+
     @Test func whatWasEditedSinceStays() async throws {
         let items = try (0..<2).map { try file("\($0).png") }
         _ = await transfer.apply(film, title: "Paste Edits", to: items, in: here)

@@ -35,10 +35,14 @@ import Observation
         public var damaged: [PhotoID] = []
         /// The library's picture has our earlier edits in it, and there's no other until the photo is opened.
         public var shownLater: [PhotoID] = []
+        /// The library has edits of ours, and keeps them until the photo is saved there again.
+        public var savedBefore: [PhotoID] = []
+        /// Whether all edits were taken away, or that was taken back.
+        public var isRevert = false
 
         public init(changed: [PhotoID] = [], left: [PhotoID: Reason] = [:], keptSome: [PhotoID] = [], withoutStrokes: [PhotoID] = [], withoutMasks: [PhotoID] = [], withoutFound: [PhotoID] = [], damaged: [PhotoID] = [],
-                    shownLater: [PhotoID] = []) {
-            (self.changed, self.left, self.keptSome, self.damaged, self.shownLater) = (changed, left, keptSome, damaged, shownLater)
+                    shownLater: [PhotoID] = [], isRevert: Bool = false) {
+            (self.changed, self.left, self.keptSome, self.damaged, self.shownLater, self.isRevert) = (changed, left, keptSome, damaged, shownLater, isRevert)
             (self.withoutStrokes, self.withoutMasks, self.withoutFound) = (withoutStrokes, withoutMasks, withoutFound)
         }
 
@@ -70,7 +74,7 @@ import Observation
         var before, after: EditSettings
     }
 
-    struct Step: Sendable { var title: String, source: BrowserSource?, changes: [Change] }
+    struct Step: Sendable { var title: String, source: BrowserSource?, changes: [Change], isRevert = false }
 
     public private(set) var copied: EditCopy?
     /// While there are photos left to change.
@@ -173,9 +177,25 @@ import Observation
         await inTurn { [self] in
             var (outcome, changes, sizes) = await change(items.map { ($0, nil) }) { copy.applied(to: $0, isRaw: $1, size: $2) }
             outcome.noteLeftOut(copy, sizes)
-            if !changes.isEmpty { steps = (steps.past + [Step(title: title, source: source, changes: changes)], steps.future.filter { $0.source != source }) }
+            note(Step(title: title, source: source, changes: changes))
             return outcome
         }
+    }
+
+    /// Takes all edits away, also those that are never copied. What the library has stays until it's saved there.
+    public func revert(_ items: [PhotoItem], in source: BrowserSource?) async -> Outcome {
+        await inTurn { [self] in
+            var (outcome, changes, _) = await change(items.map { ($0, nil) }) { _, _, _ in EditSettings() }
+            outcome.isRevert = true
+            note(Step(title: Self.revertTitle, source: source, changes: changes, isRevert: true))
+            return outcome
+        }
+    }
+
+    public nonisolated static let revertTitle = "Revert to Original"
+
+    private func note(_ step: Step) {
+        if !step.changes.isEmpty { steps = (steps.past + [step], steps.future.filter { $0.source != step.source }) }
     }
 
     /// On the photo on screen, as a step of its own. One that's still opening gets them once it's there, or beside it if the
@@ -203,7 +223,7 @@ import Observation
         await inTurn { [self] in
             guard let index = steps.past.lastIndex(where: { $0.source == source }) else { return nil }
             steps.future.append(steps.past.remove(at: index))
-            let outcome = await go(steps.future.last!.changes, isBack: true), (done, later) = Self.split(steps.future.removeLast(), by: outcome)
+            let outcome = await go(steps.future.last!, isBack: true), (done, later) = Self.split(steps.future.removeLast(), by: outcome)
             if let done { steps.future.append(done) }
             if let later { steps.past.insert(later, at: index) }
             return outcome
@@ -214,7 +234,7 @@ import Observation
         await inTurn { [self] in
             guard let index = steps.future.lastIndex(where: { $0.source == source }) else { return nil }
             steps.past.append(steps.future.remove(at: index))
-            let outcome = await go(steps.past.last!.changes, isBack: false), (done, later) = Self.split(steps.past.removeLast(), by: outcome)
+            let outcome = await go(steps.past.last!, isBack: false), (done, later) = Self.split(steps.past.removeLast(), by: outcome)
             if let done { steps.past.append(done) }
             if let later { steps.future.insert(later, at: index) }
             return outcome
@@ -238,8 +258,10 @@ import Observation
         return (done.changes.isEmpty ? nil : done, later.changes.isEmpty ? nil : later)
     }
 
-    private func go(_ changes: [Change], isBack: Bool) async -> Outcome {
-        await change(changes.map { ($0.item, isBack ? Change(item: $0.item, seed: $0.seed, base: $0.base, before: $0.after, after: $0.before) : $0) }) { now, _, _ in now }.0
+    private func go(_ step: Step, isBack: Bool) async -> Outcome {
+        var outcome = await change(step.changes.map { ($0.item, isBack ? Change(item: $0.item, seed: $0.seed, base: $0.base, before: $0.after, after: $0.before) : $0) }) { now, _, _ in now }.0
+        outcome.isRevert = step.isRevert
+        return outcome
     }
 
     /// Before quitting. What was pasted is written, and a photo that's still being opened is let go of.
@@ -303,11 +325,15 @@ import Observation
         let open = model.phase == .ready ? model.openID : nil
         if let (item, again) = items.first(where: { $0.item.id == open }) {
             if !model.isReadOnly, let source = model.photo?.source {
-                let before = model.settings, after = Self.result(before, again, source.asShot != nil, source.size, body)
+                let before = model.settings
+                // Made on the photo as it was taken, they'd be something else on what another app made of it.
+                let isElsewhere = again?.base == .taken && model.document.origin?.base != .taken
+                let after = isElsewhere ? before : Self.result(before, again, source.asShot != nil, source.size, body)
                 sizes[item.id] = source.size
                 if after != before {
                     model.go(to: after)
                     changes.append(Change(item: item, seed: model.document.seed, base: model.document.origin?.base, before: before, after: after))
+                    if model.document.origin?.mark.format == StoredEdits.format { outcome.savedBefore.append(item.id) }
                 }
                 note(item, again, after)
             } else {
@@ -336,6 +362,7 @@ import Observation
                         sizes[item.id] = done.size
                         if done.isDamaged { outcome.damaged.append(item.id) }
                         if done.isShownLater, done.change != nil { outcome.shownLater.append(item.id) }
+                        if done.isSavedBefore, done.change != nil { outcome.savedBefore.append(item.id) }
                         if let change = done.change {
                             changes.append(change)
                             model.wentElsewhere(item.id, base: change.base, from: change.before, to: change.after)
@@ -365,7 +392,7 @@ import Observation
         }
     }
     private struct Done: Sendable {
-        var change: Change?, settings = EditSettings(), size: PixelSize?, isDamaged = false, isShownLater = false
+        var change: Change?, settings = EditSettings(), size: PixelSize?, isDamaged = false, isShownLater = false, isSavedBefore = false
         /// What was written, if it's just what the library has.
         var spare: EditDocument?
     }
@@ -393,7 +420,8 @@ import Observation
                 switch LibraryEdits.choose(unsaved: found, library: library.edits, mark: library.photo.mark) {
                 case .none:
                     document = EditDocument()
-                    document.origin = LibraryOrigin(base: .current, mark: library.photo.mark)
+                    // Edits that come back belong on the pixels they were made on.
+                    document.origin = LibraryOrigin(base: again?.base == .taken ? .taken : .current, mark: library.photo.mark)
                 case .unsaved(let kept):
                     document = kept
                     document.origin = LibraryOrigin(base: kept.origin?.base ?? .current, mark: library.photo.mark, revision: kept.origin?.revision)
@@ -422,7 +450,9 @@ import Observation
             done.settings = document.settings
             guard document.settings != before else { return (nil, done) }
             done.change = Change(item: item, seed: document.seed, base: document.origin?.base, before: before, after: document.settings)
-            if case .ours(let stored) = library?.edits, stored.document.settings == document.settings, (stored.base == .taken) == (document.origin?.base == .taken) { done.spare = document }
+            if case .ours(let stored) = library?.edits {
+                if stored.document.settings == document.settings, (stored.base == .taken) == (document.origin?.base == .taken) { done.spare = document } else { done.isSavedBefore = true }
+            }
             return (document, done)
         }
         // Kept here as well, it would be asked about once the photo is changed elsewhere, though there's nothing to lose.

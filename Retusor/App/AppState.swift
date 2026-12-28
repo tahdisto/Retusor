@@ -41,7 +41,10 @@ enum CenterMode { case grid, photo }
     var isBatching = false
     @ObservationIgnored var batchWork: Task<Batch.Outcome, Never>?
     private let edited: EditedThumbnails
-    private(set) var mode = CenterMode.grid
+    private(set) var mode = CenterMode.grid {
+        // What was said of others would seem to be about the photo that's opened.
+        didSet { if mode == .photo, oldValue == .grid, message?.isOfGrid == true { message = nil } }
+    }
     var showsSidebar = AppState.isShown("sidebar") {
         didSet {
             Self.keep(showsSidebar, "sidebar")

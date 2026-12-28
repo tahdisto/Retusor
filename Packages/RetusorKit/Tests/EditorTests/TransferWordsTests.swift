@@ -34,6 +34,24 @@ import Testing
         #expect(TransferWords.takenBack(.init(changed: ids(0..<3)), isAgain: true) == "Edits applied again to 3 photos.")
     }
 
+    @Test func whatWasReverted() {
+        func outcome(_ changed: Range<Int>, left: [PhotoID: EditTransfer.Reason] = [:], keptSome: Range<Int> = 0..<0, savedBefore: Range<Int> = 0..<0) -> EditTransfer.Outcome {
+            var outcome = EditTransfer.Outcome(changed: ids(changed), left: left, keptSome: ids(keptSome), isRevert: true)
+            outcome.savedBefore = ids(savedBefore)
+            return outcome
+        }
+        #expect(TransferWords.reverted(outcome(0..<1)) == "1 photo reverted to its original.")
+        #expect(TransferWords.reverted(outcome(0..<12, left: [ids(20..<21)[0]: .viewOnly])) == "12 photos reverted to their originals. 1 photo was left as it was: 1 can only be viewed.")
+        #expect(TransferWords.reverted(outcome(0..<0)) == "There were no edits made in Retușor to revert.")
+        #expect(TransferWords.reverted(outcome(0..<0, left: [ids(0..<1)[0]: .gone])) == "Nothing was changed. 1 photo was left as it was: 1 isn't there anymore.")
+        #expect(TransferWords.reverted(outcome(0..<3, savedBefore: 0..<1)) == "3 photos reverted to their originals. Apple Photos keeps the edits of 1 photo until it's saved there.")
+        #expect(TransferWords.reverted(outcome(0..<3, savedBefore: 0..<2)) == "3 photos reverted to their originals. Apple Photos keeps the edits of 2 photos until they're saved there.")
+        // Taken back, the edits are there again.
+        #expect(TransferWords.takenBack(outcome(0..<3)) == "Edits restored on 3 photos.")
+        #expect(TransferWords.takenBack(outcome(0..<3, keptSome: 0..<1)) == "Edits restored on 3 photos. What was changed since on 1 of them stays.")
+        #expect(TransferWords.takenBack(outcome(0..<1), isAgain: true) == "1 photo reverted to its original.")
+    }
+
     @Test func whatOfItWasLeftOut() {
         #expect(TransferWords.pasted(.init(changed: ids(0..<3), withoutStrokes: ids(0..<1), withoutMasks: ids(0..<2))) ==
             "Edits pasted onto 3 photos. Masks were left out on 2 photos of another shape. Retouching was left out on 1 photo of another shape.")

@@ -109,6 +109,29 @@ extension AppState {
         }
     }
 
+    // MARK: Reverting
+
+    /// Of the open photo the list only knows once it's written.
+    private func isEdited(_ item: PhotoItem) -> Bool { item.marks.contains(.edited) || (item.id == model.openID && model.canReset) }
+    func canRevert(_ items: [PhotoItem]) -> Bool { !hasSheet && items.contains(where: isEdited) }
+    /// Looking through a whole library would hold up the menu.
+    var canRevertSelected: Bool { mode == .grid && !hasSheet && (browser.selection.count > 500 || canRevert(selectedItems)) }
+
+    func revertSelected() { revert(selectedItems) }
+
+    func revert(_ items: [PhotoItem]) {
+        guard !hasSheet else { return }
+        let items = items.filter(isEdited)
+        endTyping()
+        // On the one on screen it's a step like any other, and can be seen.
+        if mode == .photo, items.count == 1, items[0].id == model.openID, model.phase == .ready { return model.isReadOnly ? say(TransferWords.viewOnly) : model.resetAll() }
+        let source = browser.source
+        Task {
+            let outcome = await transfer.revert(items, in: source)
+            await show(outcome, TransferWords.reverted(outcome), of: source)
+        }
+    }
+
     func undoInGrid() {
         let source = browser.source
         Task { if let outcome = await transfer.undo(in: source) { await show(outcome, TransferWords.takenBack(outcome), of: source, canUndo: false) } }

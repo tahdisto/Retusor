@@ -292,6 +292,9 @@ final class GridKeeper: NSObject, NSCollectionViewDataSource, NSCollectionViewDe
             entry.submenu = all
             menu.addItem(entry)
         }
+        let revert = NSMenuItem(title: EditTransfer.revertTitle, action: edits?.canRevert(targets) == true ? #selector(revertEdits) : nil, keyEquivalent: "")
+        revert.representedObject = targets
+        menu.addItem(revert)
         if style == .grid, let edits {
             let export = NSMenuItem(title: BatchWords.export(targets.count), action: edits.canBatch ? #selector(exportPhotos) : nil, keyEquivalent: "")
             export.representedObject = targets
@@ -319,6 +322,7 @@ final class GridKeeper: NSObject, NSCollectionViewDataSource, NSCollectionViewDe
     @objc private func copyEdits(_ sender: NSMenuItem) { if let item = sender.representedObject as? PhotoItem { edits?.copyEdits(of: item) } }
     @objc private func pasteEdits(_ sender: NSMenuItem) { if let items = sender.representedObject as? [PhotoItem] { edits?.pasteEdits(onto: items) } }
     @objc private func applyPreset(_ sender: NSMenuItem) { if let (preset, items) = sender.representedObject as? (Preset, [PhotoItem]) { edits?.apply(preset.edits, preset: preset.name, to: items) } }
+    @objc private func revertEdits(_ sender: NSMenuItem) { if let items = sender.representedObject as? [PhotoItem] { edits?.revert(items) } }
     @objc private func exportPhotos(_ sender: NSMenuItem) { if let items = sender.representedObject as? [PhotoItem] { edits?.askHowToExport(items) } }
     @objc private func saveEdits(_ sender: NSMenuItem) { if let items = sender.representedObject as? [PhotoItem] { edits?.saveEdits(of: items) } }
     @objc private func showInFinder(_ sender: NSMenuItem) { if let urls = sender.representedObject as? [URL] { NSWorkspace.shared.activateFileViewerSelecting(urls) } }

@@ -87,8 +87,9 @@ private struct EditItems: View {
             .keyboardShortcut("z", modifiers: [.command, .shift])
             .disabled(!state.isTyping && !(state.canEdit ? model.canRedo : isInGrid && state.transfer.redoTitle(in: state.browser.source) != nil))
         Divider()
-        Button("Reset All Edits", systemImage: "arrow.counterclockwise") { model.resetAll() }
-            .disabled(!model.canReset || !state.canEdit)
+        // Of the photo, or of those that are selected in the grid.
+        Button(isInGrid ? EditTransfer.revertTitle : "Reset All Edits", systemImage: "arrow.counterclockwise") { if isInGrid { state.revertSelected() } else { model.resetAll() } }
+            .disabled(isInGrid ? !state.canRevertSelected : !model.canReset || !state.canEdit)
     }
 
     private var isInGrid: Bool { state.mode == .grid && !state.hasSheet }

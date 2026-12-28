@@ -52,11 +52,18 @@ public enum TransferWords {
         return words.joined(separator: " ")
     }
 
+    public static func reverted(_ outcome: EditTransfer.Outcome) -> String {
+        guard !outcome.changed.isEmpty else { return ([outcome.left.isEmpty ? "There were no edits made in Retușor to revert." : "Nothing was changed."] + left(outcome)).joined(separator: " ") }
+        var words = ["\(photos(outcome.changed.count)) reverted to \(outcome.changed.count == 1 ? "its original" : "their originals")."] + left(outcome)
+        if !outcome.savedBefore.isEmpty { words.append("Apple Photos keeps the edits of \(photos(outcome.savedBefore.count)) until \(outcome.savedBefore.count == 1 ? "it's" : "they're") saved there.") }
+        return words.joined(separator: " ")
+    }
+
     /// `isAgain`: done once more after it was taken back.
     public static func takenBack(_ outcome: EditTransfer.Outcome, isAgain: Bool = false) -> String {
-        if isAgain { return pasted(outcome, isAgain: true) }
+        if isAgain { return outcome.isRevert ? reverted(outcome) : pasted(outcome, isAgain: true) }
         guard !outcome.changed.isEmpty else { return ([outcome.left.isEmpty ? "There was nothing left to take back." : "Nothing was taken back."] + left(outcome)).joined(separator: " ") }
-        var words = ["Edits taken back on \(photos(outcome.changed.count))."] + left(outcome)
+        var words = ["Edits \(outcome.isRevert ? "restored" : "taken back") on \(photos(outcome.changed.count))."] + left(outcome)
         if !outcome.keptSome.isEmpty { words.append("What was changed since on \(outcome.keptSome.count.formatted()) of them stays.") }
         return words.joined(separator: " ")
     }

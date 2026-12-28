@@ -61,6 +61,7 @@ There's no ready-made download yet. To build Retușor from source, see [Building
 ### Presets and copying
 - Copy the edits of one photo (⌘C) and paste them onto another, or onto hundreds selected in the grid. One undo takes it all back, and leaves what you changed since
 - ⇧⌘C asks which groups to copy, from white balance to grain
+- Revert to Original in a photo's right-click menu takes all edits off the selected photos, in one step you can undo
 - Presets in the sidebar: rest the pointer on one to see it on your photo, click to apply it. Eight looks on film come along, and any photo's look can be saved as another
 
 ### Effects, detail and optics
