@@ -67,6 +67,47 @@ import os
         #expect(await store.peek(.photos("one")) == nil)
     }
 
+    /// The library tells the size of the finished picture. The crop and the strokes are made on the whole one.
+    @Test func whatIsCopiedFromACroppedPhotoKnowsItsRealSize() async throws {
+        await model.open(library: "one")
+        model.change {
+            $0.geometry.crop = CGRect(x: 0.25, y: 0, width: 0.5, height: 1)
+            $0.retouch.strokes = [RetouchStroke(id: 1, points: [CGPoint(x: 150, y: 100)], diameter: 20, hardness: 75)]
+        }
+        // At once, before it was saved by itself.
+        await model.saveToPhotos()
+        #expect(!model.hasUnsavedEdits && model.notice == nil)
+        library.put("two", try photo("two.png", gray: 0.4))
+        await model.open(library: "two")
+        let transfer = EditTransfer(model: model)
+        #expect(await transfer.copy(from: PhotoItem(id: .photos("one"), size: PixelSize(width: 150, height: 200)), [.crop, .retouch], isChosen: true) == .copied)
+        #expect(transfer.copied?.size == PixelSize(width: 300, height: 200))
+        let outcome = await transfer.apply(try #require(transfer.copied), title: "Paste", toOpen: PhotoItem(id: .photos("two")), in: .recents)
+        #expect(outcome == nil && model.settings.retouch.strokes.first?.points == [CGPoint(x: 150, y: 100)], "\(model.settings.retouch.strokes)")
+        #expect(model.settings.geometry.crop == CGRect(x: 0.25, y: 0, width: 0.5, height: 1))
+    }
+
+    /// Pasted onto in the grid and taken back, a photo is as the library has it. Nothing may stay here, or a later change
+    /// elsewhere would bring up the question which edits to keep.
+    @Test func whatWasTakenBackInTheGridLeavesNothingHere() async throws {
+        await model.open(library: "one")
+        model.change { $0.light.exposure = 1 }
+        await model.saveToPhotos()
+        library.put("two", try photo("two.png", gray: 0.4))
+        await model.open(library: "two")
+        var film = EditSettings()
+        film.film.isOn = true
+        let transfer = EditTransfer(model: model), items = [PhotoItem(id: .photos("one"))]
+        #expect(await transfer.apply(EditCopy(film, groups: [.film]), title: "Paste", to: items, in: .recents).changed == [.photos("one")])
+        #expect(await store.peek(.photos("one"))?.settings.film.isOn == true)
+        #expect(await transfer.undo(in: .recents)?.changed == [.photos("one")])
+        #expect(await store.peek(.photos("one")) == nil)
+        // Reverted in Photos.
+        library.editElsewhere("one", picture: try photo("back.png", gray: 0.5), edits: OpenedPhoto.Edits.none)
+        await model.open(library: "one")
+        #expect(!model.asksWhichEdits && model.settings.isIdentity)
+    }
+
     @Test func editsComeBackOverTheOriginal() async throws {
         library.editElsewhere("one", picture: try photo("bright.png", gray: 0.8), edits: ours(1))
         await model.open(library: "one")

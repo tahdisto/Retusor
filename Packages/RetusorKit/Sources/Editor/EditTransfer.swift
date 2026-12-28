@@ -376,7 +376,11 @@ import Observation
             }
         }
     }
-    private struct Done: Sendable { var change: Change?, settings = EditSettings(), size: PixelSize?, isDamaged = false, isShownLater = false }
+    private struct Done: Sendable {
+        var change: Change?, settings = EditSettings(), size: PixelSize?, isDamaged = false, isShownLater = false
+        /// What was written, if it's just what the library has.
+        var spare: EditDocument?
+    }
 
     /// By the same rules as when it's opened.
     private nonisolated static func one(_ item: PhotoItem, _ again: Change?, _ store: EditStore, _ library: (any PhotoLibrary)?, _ decoder: PhotoDecoder, _ body: @escaping Body) async throws -> Done {
@@ -395,7 +399,7 @@ import Observation
             guard there != nil else { throw Left(reason: .gone) }
         }
         let library = there, known = size
-        return try await store.change(item.id, stamp: stamp) { found in
+        let done = try await store.change(item.id, stamp: stamp) { found in
             var document: EditDocument, done = Done(size: known)
             if let library {
                 switch LibraryEdits.choose(unsaved: found, library: library.edits, mark: library.photo.mark) {
@@ -430,7 +434,11 @@ import Observation
             done.settings = document.settings
             guard document.settings != before else { return (nil, done) }
             done.change = Change(item: item, seed: document.seed, base: document.origin?.base, before: before, after: document.settings)
+            if case .ours(let stored) = library?.edits, stored.document.settings == document.settings, (stored.base == .taken) == (document.origin?.base == .taken) { done.spare = document }
             return (document, done)
         }
+        // Kept here as well, it would be asked about once the photo is changed elsewhere, though there's nothing to lose.
+        if let spare = done.spare { try await store.remove(item.id, ifStill: spare) }
+        return done
     }
 }

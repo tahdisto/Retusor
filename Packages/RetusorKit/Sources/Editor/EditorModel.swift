@@ -436,6 +436,8 @@ import Retouch
         noteWork()
         // From here on it's the version that was really used, or the first save would look like a change of it.
         document.decoder = photo.decoderVersion ?? document.decoder
+        // What the edits are made on. The library only tells the size of what comes of them.
+        if libraryPhoto != nil { document.photo = PhotoStamp(width: photo.source.size.width, height: photo.source.size.height, date: nil) }
         decodedWith = options
         decodedWith.decoderVersion = document.decoder
         decodedWith.hdr = decodeOptions.hdr && options.hdr
@@ -1005,7 +1007,7 @@ import Retouch
         isDirty = false
         document.settings = settings
         document.engine = EditDocument(seed: 0).engine
-        document.photo = stamp ?? (libraryPhoto == nil ? nil : photo.map { PhotoStamp(width: $0.source.size.width, height: $0.source.size.height, date: nil) }) ?? document.photo
+        document.photo = stamp ?? document.photo
         // Another decoder may have been chosen that the photo isn't read with yet. The file says what it was seen with.
         if !choseDecoder { document.decoder = photo?.decoderVersion ?? document.decoder }
         var document = document
