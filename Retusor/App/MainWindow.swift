@@ -17,9 +17,9 @@ struct MainWindow: View {
         return Binding(get: { isShown }, set: { if state.hasPanel, $0 != state.showsPanel { state.showsPanel = $0 } })
     }
 
+    /// Asked anew each time: the system's button keeps the binding it was given first, and would go on hiding what's hidden.
     private var showsSidebar: Binding<NavigationSplitViewVisibility> {
-        let isShown = state.showsSidebar && !state.photoOnly
-        return Binding(get: { isShown ? .all : .detailOnly }, set: { if !state.photoOnly, ($0 != .detailOnly) != state.showsSidebar { state.showsSidebar = $0 != .detailOnly } })
+        Binding(get: { state.showsSidebar && !state.photoOnly ? .all : .detailOnly }, set: { if !state.photoOnly, ($0 != .detailOnly) != state.showsSidebar { state.showsSidebar = $0 != .detailOnly } })
     }
 
     var body: some View {
