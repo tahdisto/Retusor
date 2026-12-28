@@ -10,6 +10,7 @@ import Retouch
 import TestSupport
 import Testing
 import UniformTypeIdentifiers
+import os
 @testable import Editor
 
 @MainActor @Suite struct BatchTests {
@@ -205,6 +206,17 @@ import UniformTypeIdentifiers
         #expect(await batch.run(.folder(out, png), [item, item]).untouched == 2)
         await gate.open()
         #expect(await running.value.done == [item.id])
+    }
+
+    /// How much of a file in iCloud Drive has come isn't known, only that it's coming.
+    @Test func aFileThatIsInICloud() async throws {
+        let items = try [file("a.heic"), file("b.heic")], preparer = batch.preparer
+        preparer.isOffDisk = { $0.id == items[0].id }
+        for (item, expected) in zip(items, [[0, 1], [Double]()]) {
+            let told = OSAllocatedUnfairLock(initialState: [Double]())
+            try await preparer.prepare(item, for: preparer.edits(of: item)) { share in told.withLock { $0.append(share) } }.done()
+            #expect(told.withLock { $0 } == expected)
+        }
     }
 
     // MARK: Edits as they are when it's a photo's turn

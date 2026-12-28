@@ -14,6 +14,9 @@ public enum BatchWords {
 
     public static func place(_ progress: Batch.Progress) -> String { "\(min(progress.done + 1, progress.total).formatted()) of \(progress.total.formatted())" }
 
+    /// The name of the photo under way, unless it isn't here yet.
+    public static func doing(_ progress: Batch.Progress) -> String { progress.isDownloading ? "Downloading from iCloud" : progress.name }
+
     /// Asked before the app quits.
     public static func waiting(_ count: Int, isSaving: Bool) -> String {
         "\(count.formatted()) \(count == 1 ? "photo is" : "photos are") still to be \(isSaving ? "saved to Apple Photos" : "exported"). Quit anyway?"

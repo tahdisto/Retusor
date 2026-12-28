@@ -209,6 +209,55 @@ import Testing
         #expect(!model.hasUnsavedEdits && stored("two")?.document.settings.light.contrast == 10)
     }
 
+    // MARK: From iCloud
+
+    /// What's shown moves while a photo comes from iCloud, the first one as well as those that are read ahead of time.
+    @Test func aDownloadIsSeen() async throws {
+        let items = put("one", "two", "three"), first = Gate(), rest = Gate(), saving = Gate()
+        for item in items { try await edit(item) }
+        for gate in [first, rest, saving] { await gate.close() }
+        library.hooks.onDownload = { id, progress in
+            guard id != "three" else { return }
+            progress(0.4)
+            await (id == "one" ? first : rest).pass()
+            progress(1)
+        }
+        library.hooks.onRendered = { if $0 == "one" { await saving.pass() } }
+        var shares: [Double] = []
+        func whole() -> Double { batch.progress?.whole ?? 0 }
+        let running = Task { await batch.run(.photos, items) }
+        #expect(await waits { batch.progress?.download == 0.4 })
+        #expect(batch.progress?.isDownloading == true && batch.progress?.part == 0)
+        shares.append(whole())
+        // Written now, while half of the next one is there.
+        await first.open()
+        #expect(await waits { await saving.arrivals == 1 })
+        #expect(await waits { await rest.arrivals == 1 })
+        #expect(batch.progress?.done == 0 && batch.progress?.isDownloading == false && batch.progress?.name == "one.HEIC")
+        shares.append(whole())
+        await saving.open()
+        #expect(await waits { batch.progress?.done == 1 && batch.progress?.isDownloading == true })
+        #expect(batch.progress?.download == 0.4)
+        shares.append(whole())
+        await rest.open()
+        #expect(await waits { batch.progress?.done == 2 || batch.progress == nil })
+        shares.append(batch.progress == nil ? 1 : whole())
+        #expect(await running.value.done.count == 3)
+        #expect(shares == shares.sorted() && Set(shares).count == 4 && shares[0] > 0, "\(shares)")
+    }
+
+    @Test func whatIsHereIsNotDownloaded() async throws {
+        let items = put("one", "two"), saving = Gate()
+        for item in items { try await edit(item) }
+        await saving.close()
+        library.hooks.onRendered = { if $0 == "one" { await saving.pass() } }
+        let running = Task { await batch.run(.photos, items) }
+        #expect(await waits { await saving.arrivals == 1 })
+        #expect(batch.progress?.download == nil && batch.progress?.isDownloading == false)
+        await saving.open()
+        #expect(await running.value.done.count == 2)
+    }
+
     @Test func openedWhileItIsSaved() async throws {
         let items = put("one"), gate = Gate()
         try await edit(items[0])

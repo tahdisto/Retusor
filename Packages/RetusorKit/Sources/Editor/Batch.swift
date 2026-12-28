@@ -20,8 +20,11 @@ import Observation
         public var name: String
         /// Of that photo, from 0 to 1.
         public var part: Double
-        /// Of all of them.
-        public var whole: Double { total > 0 ? (Double(done) + part) / Double(total) : 0 }
+        /// How much of that photo has come from iCloud, from 0 to 1. Nil when it needn't.
+        public var download: Double?
+        public var isDownloading: Bool { download.map { $0 < 1 } ?? false }
+        /// Of all of them. A download is half the work on its photo.
+        public var whole: Double { total > 0 ? (Double(done) + (download.map { ($0 + part) / 2 } ?? part)) / Double(total) : 0 }
     }
 
     public enum Reason: Hashable, Sendable {
@@ -109,6 +112,10 @@ import Observation
     @ObservationIgnored private var work: Task<Void, Never>?
     /// The next photo, read while the one before it is written.
     @ObservationIgnored private var ahead: Task<PhotoPreparer.Prepared, any Error>?
+    /// How much has come of the photos that are in iCloud. The next one's download begins before its turn.
+    @ObservationIgnored private var downloads: [Int: Double] = [:]
+    /// The photo under way isn't read yet.
+    @ObservationIgnored private var isReading = false
     @ObservationIgnored private var taken = TakenNames([])
     /// Folders that were waited for in vain.
     @ObservationIgnored private var lost: Set<URL> = []
@@ -128,7 +135,7 @@ import Observation
             return outcome
         }
         progress = Progress(done: 0, total: items.count, name: "", part: 0)
-        (self.items, outcome, lost, isEnding) = (items, Outcome(job: job), [], false)
+        (self.items, outcome, lost, downloads, isEnding) = (items, Outcome(job: job), [], [:], false)
         let activity = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "Going through many photos")
         preparer.clear()
         if job == .photos {
@@ -188,12 +195,15 @@ import Observation
     private func goThrough() async {
         if case .folder(let folder, _) = outcome.job { taken = await TakenNames.inside(folder) }
         for index in items.indices where !isEnding {
-            progress = Progress(done: index, total: items.count, name: items[index].name ?? "", part: 0)
+            progress = Progress(done: index, total: items.count, name: items[index].name ?? "", part: 0, download: downloads[index])
+            isReading = true
             do {
                 let (photo, document) = try await take(index)
                 defer { photo.done() }
+                isReading = false
                 progress?.name = photo.name
-                if index + 1 < items.count, !isEnding { ahead = Task { try await preparer.prepare(items[index + 1], for: edits(of: items[index + 1])) } }
+                if progress?.download != nil { progress?.download = 1 }
+                if index + 1 < items.count, !isEnding { ahead = Task { try await prepare(items[index + 1], index + 1, for: edits(of: items[index + 1])) } }
                 try await put(photo, document, index)
                 outcome.done.append(items[index].id)
                 if photo.photo.source.hasAlpha || document.settings.cutout != nil { outcome.clear += 1 }
@@ -208,6 +218,10 @@ import Observation
                 if reason.stopsAll { return }
             }
         }
+    }
+
+    private func prepare(_ item: PhotoItem, _ index: Int, for edits: ItemEdits) async throws -> PhotoPreparer.Prepared {
+        try await preparer.prepare(item, for: edits) { share in Task { @MainActor in self.downloaded(share, of: index) } }
     }
 
     private struct NothingToDo: Error {}
@@ -252,7 +266,7 @@ import Observation
                     if let ready, preparer.fits(ready, edits) { return (ready, edits.document ?? EditDocument(seed: 0)) }
                     ready?.done()
                     ready = nil
-                    ready = try await preparer.prepare(item, for: edits)
+                    ready = try await prepare(item, index, for: edits)
                 } catch DecodeError.missing {
                     guard case .file(let url) = item.id, await isElsewhere(url.deletingLastPathComponent(), { self.items[index].id != item.id }) else { throw DecodeError.missing }
                 }
@@ -295,6 +309,13 @@ import Observation
     private func note(_ part: Double, of index: Int) {
         guard let now = progress, now.done == index, part > now.part else { return }
         progress?.part = part
+    }
+
+    /// These too, and by then the photo may be read.
+    private func downloaded(_ share: Double, of index: Int) {
+        guard let now = progress, now.done < index || (now.done == index && isReading), share >= downloads[index] ?? 0 else { return }
+        downloads[index] = share
+        if now.done == index { progress?.download = share }
     }
 
     /// Whether a folder that isn't there turns out to have been moved. The news of it comes a little later than the move. A photo

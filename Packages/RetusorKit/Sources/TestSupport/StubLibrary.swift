@@ -22,6 +22,8 @@ public final class StubLibrary: PhotoLibrary {
     /// What a test wants to happen on the way. Called without any lock held.
     public struct Hooks: Sendable {
         public var onOpen, onEdits: (@Sendable (String) async throws -> Void)?
+        /// For a photo that's in iCloud: says how much of it has come.
+        public var onDownload: (@Sendable (String, _ progress: @Sendable (Double) -> Void) async throws -> Void)?
         /// Before the picture is rendered, after it, and once the library has changed but `save` hasn't returned.
         public var onSave, onFrame, onRendered, onSaved: (@Sendable (String) async throws -> Void)?
         public init() {}
@@ -141,6 +143,7 @@ public final class StubLibrary: PhotoLibrary {
     public func open(_ id: String, base: EditBase, into folder: URL, progress: @escaping @Sendable (Double) -> Void) async throws -> OpenedPhoto {
         note("open \(base.rawValue)")
         try await hooks.onOpen?(id)
+        try await hooks.onDownload?(id, progress)
         try Task.checkCancellation()
         guard let photo = state.withLockUnchecked({ $0.photos[id] }) else { throw PhotoLibraryError.gone }
         let last = photo.edits.last, shown = last?.picture ?? photo.taken

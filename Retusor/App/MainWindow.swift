@@ -219,12 +219,12 @@ private struct BatchProgress: View {
 
     var body: some View {
         if let progress = batch.progress {
-            let title = "\(batch.isSaving ? "Saving" : "Exporting") \(BatchWords.place(progress))"
+            let title = "\(batch.isSaving ? "Saving" : "Exporting") \(BatchWords.place(progress))", doing = BatchWords.doing(progress)
             HStack(spacing: 8) {
                 ProgressView(value: progress.whole).progressViewStyle(.circular).controlSize(.small).accessibilityLabel(title)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(title).monospacedDigit()
-                    Text(progress.name.isEmpty ? " " : progress.name).foregroundStyle(.secondary).truncationMode(.middle)
+                    Text(doing.isEmpty ? " " : doing).foregroundStyle(.secondary).truncationMode(.middle)
                 }
                 .font(.caption).lineLimit(1).frame(width: 130, alignment: .leading)
                 Button("Cancel", systemImage: "xmark") { batch.cancel() }.labelStyle(.iconOnly).buttonStyle(.borderless).help("Cancel. What's finished stays.")

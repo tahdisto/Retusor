@@ -29,6 +29,9 @@ import Library
     /// For tests: those that aren't done with, and the most there were.
     private(set) var held = 0, mostHeld = 0
 
+    /// Whether a photo in a folder has to come from iCloud first.
+    var isOffDisk: (PhotoItem) -> Bool = \.isOffDisk
+
     private let model: EditorModel, decoder: PhotoDecoder
     /// Not the model's, which is cleared whenever a photo is opened.
     private let copies: URL
@@ -42,14 +45,19 @@ import Library
         return try await model.edits(of: item)
     }
 
-    func prepare(_ item: PhotoItem, for edits: ItemEdits) async throws -> Prepared {
+    /// `progress`, from 0 to 1, is called only if it has to come from iCloud.
+    func prepare(_ item: PhotoItem, for edits: ItemEdits, progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> Prepared {
         switch item.id {
         case .file(let url):
+            // Reading it brings it back, and doesn't say how far that is.
+            let isOffDisk = isOffDisk(item)
+            if isOffDisk { progress(0) }
             let options = Self.options(for: edits, url), photo = try await decoder.decode(url, options: options)
+            if isOffDisk { progress(1) }
             return hold(url.lastPathComponent, photo, nil, edits.base, options)
         case .photos(let id):
             guard let library = model.library else { throw PhotoLibraryError.unavailable }
-            let opened = try await library.open(id, base: edits.base, into: copies) { _ in }, options = Self.options(for: edits, opened.file)
+            let opened = try await library.open(id, base: edits.base, into: copies, progress: progress), options = Self.options(for: edits, opened.file)
             do {
                 return hold(opened.name, try await decoder.decode(opened.file, options: options), opened, edits.base, options)
             } catch {
