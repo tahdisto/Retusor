@@ -105,7 +105,7 @@ public struct Viewport: Equatable, Sendable {
     }
 
     /// The part of the canvas nothing lies over.
-    private func free(of canvas: PixelSize) -> CGRect {
+    func free(of canvas: PixelSize) -> CGRect {
         CGRect(x: covered.left, y: covered.top, width: max(1, Double(canvas.width) - covered.left - covered.right),
                height: max(1, Double(canvas.height) - covered.top - covered.bottom))
     }

@@ -5,6 +5,7 @@ import Engine
 import Export
 import Foundation
 import Library
+import Subjects
 import TestSupport
 import Testing
 @testable import Editor
@@ -63,7 +64,9 @@ import Testing
         await model.open(url, as: .file(url))
         let (geometry, distortion) = Self.settings(name)
         model.change { $0.geometry = geometry; $0.optics.distortion = distortion }
-        let tool = RetouchTool(model: model)
+        let tool = RetouchTool(model: model), masks = MaskTool(model: model, finder: SubjectFinder())
+        masks.open()
+        masks.addBrush()
         tool.open()
         #expect(tool.isOpen)
         for zoom in ["fit", "50%", "100%", "300%"] {
@@ -87,6 +90,12 @@ import Testing
                     tool.hover(at: CGPoint(x: -5000, y: -5000), reach: 0)
                     let mark = try #require(tool.marks.last { $0.id == stroke.id }, "\(name), \(zoom): no mark at \(seen)")
                     back.append(hypot(mark.place.x - seen.x, mark.place.y - seen.y))
+                    model.undo()
+                    // With the brush of a mask, in units.
+                    guard masks.press(at: seen, reach: 0) else { Issue.record("\(name), \(zoom): no mask can be painted at \(seen)"); continue }
+                    masks.release()
+                    let painted = try #require(masks.masks.first?.strokes.last?.points.first), pixel = Double(Self.size.longSide) / MaskSettings.longSide
+                    errors.append(hypot(dot.x - painted.x * pixel, dot.y - painted.y * pixel))
                     model.undo()
                     number += 1
                 }

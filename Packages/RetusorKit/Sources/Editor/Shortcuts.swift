@@ -6,11 +6,13 @@ public enum CanvasKey: Sendable {
     /// Held: shows the photo as it was.
     case original
     case photoOnly
-    case crop, retouch
+    case crop, retouch, masks
     /// The brush.
-    case smaller, larger, softer, harder
+    case smaller, larger, softer, harder, eraser
     /// The marks of what was painted over.
     case marks
+    /// What a mask covers, in red.
+    case wash
     case delete, previousStroke, nextStroke
     /// Held: drags the photo whatever tool is active.
     case hand
@@ -53,6 +55,9 @@ public enum CanvasKey: Sendable {
         case "r": self = .crop
         case "q": self = .retouch
         case "h": self = .marks
+        case "m": self = .masks
+        case "o": self = .wash
+        case "x": self = .eraser
         case " ": self = .hand
         case "\r", "\u{3}": self = .finish
         case "\u{1b}": self = .cancel

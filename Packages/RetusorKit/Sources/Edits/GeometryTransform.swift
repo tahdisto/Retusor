@@ -14,7 +14,7 @@ public struct GeometryTransform: Equatable, Sendable {
     /// How far a point moves along its radius to find its source: by this part of the radius squared, 1 at the corners.
     public let distortionK: Float
 
-    private let source: PixelSize
+    public let source: PixelSize
     /// Uncropped picture to photo with the distortion taken out, and back.
     private let toSource: simd_double3x3
     private let fromSource: simd_double3x3

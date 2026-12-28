@@ -76,8 +76,10 @@ import Retouch
     public var showsClippedShadows = false { didSet { if showsClippedShadows != oldValue { refresh() } } }
     /// Takes the place of those marks while a slider is dragged with ⌥ held.
     public var peek: Overlay? { didSet { if peek != oldValue { refresh() } } }
+    /// The mask that's to be seen in red, if any, as the tool says.
+    @ObservationIgnored var wash: () -> Int? = { nil }
     var overlay: Overlay? {
-        peek ?? (showsClippedHighlights || showsClippedShadows ? .clipping(highlights: showsClippedHighlights, shadows: showsClippedShadows) : nil)
+        peek ?? wash().map(Overlay.mask) ?? (showsClippedHighlights || showsClippedShadows ? .clipping(highlights: showsClippedHighlights, shadows: showsClippedShadows) : nil)
     }
     /// How many times brighter than white the screen can be now. It changes with the screen's brightness.
     public var displayPeak = 1.0 { didSet { if displayPeak != oldValue, isShownInHDR { settingsVersion += 1; refresh() } } }
@@ -915,7 +917,7 @@ import Retouch
     }
 
     /// Draws again, once: changes that come while a frame is on its way wait and go into the next one together.
-    private func refresh() {
+    func refresh() {
         measure()
         needsRender = true
         guard rendering == nil else { return }
@@ -953,7 +955,7 @@ import Retouch
             guard histogramVersion != version || histogram == nil else { return }
             // Of the whole picture, whatever part is on screen, and without what's painted over it.
             var counted = frame
-            if overlay != nil || showsWholeFrame || layout.region.size != picture.cgSize {
+            if request.overlay != nil || showsWholeFrame || layout.region.size != picture.cgSize {
                 let size = renderer.outputSize(request.settings, source: source)
                 var small = RenderRequest(settings: request.settings, region: CGRect(origin: .zero, size: size.cgSize), scale: min(1, 1024 / Double(size.longSide)))
                 small.caching = .histogram

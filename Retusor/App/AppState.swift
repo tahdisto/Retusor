@@ -618,7 +618,7 @@ enum CenterMode { case grid, photo }
             }
         case .hand:
             isHandHeld = isDown
-        case .previous, .next:
+        case .previous, .next, .masks, .wash, .eraser:
             return false
         }
         return true

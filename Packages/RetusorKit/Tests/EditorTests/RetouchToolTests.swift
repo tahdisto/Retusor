@@ -187,12 +187,12 @@ import Testing
     @Test func aStrokeBeyondTheHorizonStaysInReach() throws {
         model.change { $0.geometry.vertical = 100; $0.geometry.horizontal = 100; $0.optics.distortion = 60 }
         model.viewport.zoom = .scale(0.25)
-        let transform = try #require(model.geometry), middle = CGPoint(x: 320, y: 200)
+        let onPhoto = try #require(model.places), middle = CGPoint(x: 320, y: 200)
         #expect(tool.press(at: middle, reach: 0))
         var places: [CGPoint] = []
         for step in 1...40 { places.append(CGPoint(x: 320 + 40 * Double(step), y: 200 + 40 * Double(step))) }
         for step in 1...40 { places.append(CGPoint(x: 320 - 40 * Double(step), y: 200 - 40 * Double(step))) }
-        let isBeyond = places.contains { tool.inPhoto($0, transform).x < -1e8 }
+        let isBeyond = places.contains { onPhoto.inPhoto($0).x < -1e8 }
         #expect(isBeyond)
         for place in places { tool.drag(to: place) }
         for place in [places[39], places[79]] { tool.drag(to: place, isStraight: true) }

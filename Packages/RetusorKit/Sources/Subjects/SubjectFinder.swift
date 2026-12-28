@@ -5,7 +5,7 @@ import Edits
 import Vision
 
 /// Something in a photo that a mask can be made of.
-public struct Found: Sendable, Identifiable {
+public struct Found: Equatable, Sendable, Identifiable {
     public let id: Int
     public let mask: FoundMask
     /// In the units of masks.

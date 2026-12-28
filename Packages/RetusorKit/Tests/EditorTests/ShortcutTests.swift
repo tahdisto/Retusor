@@ -21,6 +21,7 @@ import Testing
         #expect(try pressed("\r", code: 36) == .finish)
         #expect(try pressed("\u{1b}", code: 53) == .cancel)
         #expect(try pressed("q", code: 12) == .retouch && pressed("h", code: 4) == .marks && pressed("w", code: 13) == nil)
+        #expect(try pressed("m", code: 46) == .masks && pressed("o", code: 31) == .wash && pressed("x", code: 7) == .eraser && pressed("x", code: 7, .command) == nil)
         #expect(try pressed("[", code: 33) == .smaller && pressed("]", code: 30) == .larger && pressed("{", code: 33, .shift) == .softer && pressed("}", code: 30, .shift) == .harder)
         // From one stroke to the next, as ⌥ with an arrow goes from word to word.
         #expect(try pressed("\u{F702}", code: 123, [.option, .function, .numericPad]) == .previousStroke && pressed("\u{F703}", code: 124, .option) == .nextStroke)
