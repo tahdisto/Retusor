@@ -101,6 +101,7 @@ public final class ApplePhotos: PhotoLibrary {
     }
 
     public func photo(_ id: String) async -> LibraryPhoto? { Self.asset(id).map(LibraryPhoto.init) }
+    public func name(of id: String) async -> String? { Self.asset(id).flatMap(Self.original)?.filename }
 
     public func edits(of id: String) async throws -> (photo: LibraryPhoto, edits: OpenedPhoto.Edits) {
         guard let asset = Self.asset(id) else { throw PhotoLibraryError.gone }

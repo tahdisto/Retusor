@@ -144,6 +144,8 @@ public protocol PhotoLibrary: Sendable {
     func thumbnail(of id: String, side: Int) -> AsyncStream<ThumbnailPicture>
 
     func photo(_ id: String) async -> LibraryPhoto?
+    /// What its file was called.
+    func name(of id: String) async -> String?
     /// The photo, and what the library has of anyone's edits in it. Without its picture, so nothing comes from iCloud.
     func edits(of id: String) async throws -> (photo: LibraryPhoto, edits: OpenedPhoto.Edits)
     /// Copies the photo into `folder`, from iCloud if it has to. `progress`, from 0 to 1, is called only for that.

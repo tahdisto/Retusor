@@ -164,41 +164,7 @@ import Observation
     /// The edits of a photo, open or not. Nil without any.
     public func settings(of item: PhotoItem) async throws(Left) -> EditSettings? { try await document(of: item)?.settings }
 
-    private func document(of item: PhotoItem) async throws(Left) -> EditDocument? {
-        if model.openID == item.id, model.phase == .ready {
-            var document = model.document
-            document.settings = model.settings
-            return document
-        }
-        guard !model.store.isInCloud(item.id) else { throw Left(reason: .offline) }
-        var stamp: PhotoStamp?
-        if case .file(let url) = item.id, !item.marks.contains(.inCloud) { stamp = await model.decoder.stamp(url) }
-        let here = await model.store.look(at: item.id, stamp: stamp)
-        if case .newerFormat = here { throw Left(reason: .viewOnly) }
-        if case .unreadable = here { throw Left(reason: .failed(EditorModel.words(EditStoreError.unreadable))) }
-        guard case .photos(let id) = item.id, let library = model.library else {
-            switch here {
-            case .edits(let document): return document
-            case .damaged: throw Left(reason: .failed("The file with them is damaged."))
-            default: return nil
-            }
-        }
-        let there: (photo: LibraryPhoto, edits: OpenedPhoto.Edits)
-        do { there = try await library.edits(of: id) } catch {
-            if case .edits(let document) = here { return document }
-            throw Left(error)
-        }
-        switch LibraryEdits.choose(unsaved: here, library: there.edits, mark: there.photo.mark) {
-        case .unsaved(let document): return document
-        case .saved(let stored):
-            var document = stored.document
-            document.origin = LibraryOrigin(base: stored.base, mark: there.photo.mark)
-            return document
-        case .none: return nil
-        case .viewOnly: throw Left(reason: .viewOnly)
-        case .ask: throw Left(reason: .unanswered)
-        }
-    }
+    private func document(of item: PhotoItem) async throws(Left) -> EditDocument? { try await model.edits(of: item).document }
 
     // MARK: Steps
 
@@ -382,8 +348,8 @@ import Observation
     /// Why a photo's edits can't be read or changed.
     public struct Left: Error {
         public let reason: Reason
-        fileprivate init(reason: Reason) { self.reason = reason }
-        fileprivate init(_ error: any Error) {
+        init(reason: Reason) { self.reason = reason }
+        init(_ error: any Error) {
             reason = switch error {
             case let left as Left: left.reason
             case PhotoLibraryError.offline: .offline

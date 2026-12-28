@@ -1,0 +1,49 @@
+import Edits
+import Export
+import Foundation
+import Library
+import Testing
+@testable import Editor
+
+@Suite struct BatchWordsTests {
+    private func outcome(done: Int, _ left: [(String, Batch.Reason)] = [], untouched: Int = 0, wasCanceled: Bool = false) -> Batch.Outcome {
+        var outcome = Batch.Outcome(job: .folder(URL(filePath: "/Out"), ExportOptions()))
+        outcome.done = (0..<done).map { .photos("done \($0)") }
+        for (name, reason) in left {
+            outcome.left[.photos(name)] = reason
+            outcome.names[.photos(name)] = name
+        }
+        (outcome.untouched, outcome.wasCanceled) = (untouched, wasCanceled)
+        return outcome
+    }
+
+    @Test func whatIsSaid() {
+        #expect(BatchWords.said(outcome(done: 24)) == "24 photos were exported.")
+        #expect(BatchWords.said(outcome(done: 1)) == "1 photo was exported.")
+        #expect(BatchWords.said(outcome(done: 22, [("IMG_9", .viewOnly), ("IMG_3", .viewOnly)])) == "22 of 24 photos were exported. IMG_3 and IMG_9 can only be viewed.")
+        #expect(BatchWords.said(outcome(done: 1, [("IMG_3", .gone)])) == "1 of 2 photos was exported. IMG_3 isn't there anymore.")
+        #expect(BatchWords.said(outcome(done: 0, [("IMG_3", .offline)])) == "Nothing was exported. IMG_3 is in iCloud and can't be downloaded now.")
+        #expect(BatchWords.said(outcome(done: 3, [("IMG_3", .unanswered)])) == "3 of 4 photos were exported. IMG_3 was also edited elsewhere: open it to choose which edits to keep.")
+        #expect(BatchWords.said(outcome(done: 3, [("IMG_3", .failed("This photo can't be opened. The file may be damaged."))])) == "3 of 4 photos were exported. IMG_3: This photo can't be opened. The file may be damaged.")
+    }
+
+    @Test func manyAreCounted() {
+        let many = (0..<12).map { ("IMG_\($0)", Batch.Reason.gone) }
+        #expect(BatchWords.said(outcome(done: 1000, many)) == "\(1000.formatted()) of \(1012.formatted()) photos were exported. IMG_0, IMG_1, IMG_2, IMG_3, IMG_4, and 7 more aren't there anymore.")
+        // What couldn't be asked for its name is only counted.
+        var nameless = outcome(done: 1, [("a", .gone), ("b", .gone)])
+        nameless.names = [:]
+        #expect(BatchWords.said(nameless) == "1 of 3 photos was exported. 2 photos aren't there anymore.")
+        let three = ["b", "a", "c"].map { ($0, Batch.Reason.offline) }
+        #expect(BatchWords.said(outcome(done: 1, three)) == "1 of 4 photos was exported. a, b, and c are in iCloud and can't be downloaded now.")
+        // A few reasons are enough.
+        let odd = (0..<5).map { ("IMG_\($0)", Batch.Reason.failed("Reason \($0).")) }
+        #expect(BatchWords.said(outcome(done: 1, odd)) == "1 of 6 photos was exported. IMG_0: Reason 0. IMG_1: Reason 1. 3 more photos couldn't be exported.")
+    }
+
+    @Test func whyItStopped() {
+        #expect(BatchWords.said(outcome(done: 2, untouched: 3, wasCanceled: true)) == "Canceled. 2 of 5 photos were exported.")
+        #expect(BatchWords.said(outcome(done: 2, [("IMG_3", .noSpace)], untouched: 3)) == "2 of 6 photos were exported. There isn't enough space left on the disk.")
+        #expect(BatchWords.said(outcome(done: 0, [("IMG_3", .folderGone("Out"))], untouched: 3)) == "Nothing was exported. The folder “Out” isn't there anymore.")
+    }
+}

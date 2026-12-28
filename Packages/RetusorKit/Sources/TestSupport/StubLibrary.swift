@@ -129,6 +129,8 @@ public final class StubLibrary: PhotoLibrary {
 
     public func photo(_ id: String) async -> LibraryPhoto? { state.withLockUnchecked { state in state.photos[id].map { Self.look(id, $0) } } }
 
+    public func name(of id: String) async -> String? { state.withLockUnchecked { $0.photos[id]?.name } }
+
     public func edits(of id: String) async throws -> (photo: LibraryPhoto, edits: OpenedPhoto.Edits) {
         note("edits")
         try await hooks.onEdits?(id)

@@ -84,11 +84,23 @@ public struct ExportOptions: Codable, Equatable, Sendable {
         let isRaw = UTType(filenameExtension: (photo as NSString).pathExtension)?.conforms(to: .rawImage) == true
         return result.caseInsensitiveCompare(photo) == .orderedSame || (isRaw && (format == .jpeg || format == .heic)) ? "\(name) Edited.\(format.fileExtension)" : result
     }
+
+    /// The same name with the first number that makes it one that isn't taken.
+    public static func freeName(_ name: String, isTaken: (String) -> Bool) -> String {
+        guard isTaken(name) else { return name }
+        let base = (name as NSString).deletingPathExtension, ending = (name as NSString).pathExtension
+        var number = 2
+        while isTaken("\(base)-\(number).\(ending)") { number += 1 }
+        return "\(base)-\(number).\(ending)"
+    }
 }
 
 public enum ExportError: Error, Equatable {
     /// With the system's reason.
     case cannotWrite(String)
+    case noSpace
+    /// With its name. It was moved or deleted, or its disk is gone.
+    case folderGone(String)
     /// There's a file by that name, and nobody said to replace it.
     case exists
     /// The destination is the photo itself, which is never written to.

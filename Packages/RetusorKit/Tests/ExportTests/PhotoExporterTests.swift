@@ -230,13 +230,11 @@ import simd
 
         let locked = folder.appending(path: "locked", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: locked, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o555])
-        for place in [locked.appending(path: "a.jpg"), folder.appending(path: "nowhere/a.jpg")] {
-            do {
-                try await exporter.export(photo, settings: EditSettings(), options: ExportOptions(), to: place)
-                Issue.record("wrote to \(place.lastPathComponent)")
-            } catch let error as ExportError {
-                guard case .cannotWrite(let reason) = error, !reason.isEmpty else { Issue.record("\(error)"); continue }
-            }
+        do {
+            try await exporter.export(photo, settings: EditSettings(), options: ExportOptions(), to: locked.appending(path: "a.jpg"))
+            Issue.record("wrote to a locked folder")
+        } catch let error as ExportError {
+            if case .cannotWrite(let reason) = error, !reason.isEmpty {} else { Issue.record("\(error)") }
         }
         #expect(try FileManager.default.contentsOfDirectory(atPath: locked.path(percentEncoded: false)).isEmpty)
     }
@@ -391,7 +389,14 @@ import simd
 
     @Test func aFolderThatIsGoneIsNamed() async throws {
         let photo = try await photo(PixelSize(width: 60, height: 40)), gone = folder.appending(path: "Stick/out.jpg")
-        await #expect(throws: ExportError.cannotWrite("The folder “Stick” isn't there anymore.")) { try await exporter.export(photo, settings: EditSettings(), options: ExportOptions(), to: gone) }
+        await #expect(throws: ExportError.folderGone("Stick")) { try await exporter.export(photo, settings: EditSettings(), options: ExportOptions(), to: gone) }
+    }
+
+    /// Whichever part of the system says it.
+    @Test func aFullDiskIsToldApart() {
+        let deep = CocoaError(.fileWriteUnknown, userInfo: [NSUnderlyingErrorKey: POSIXError(.ENOSPC)])
+        for error in [CocoaError(.fileWriteOutOfSpace), POSIXError(.ENOSPC), POSIXError(.EDQUOT), deep] as [any Error] { #expect(PhotoExporter.told(error) == .noSpace) }
+        #expect(PhotoExporter.told(CocoaError(.fileWriteNoPermission)) == .cannotWrite(CocoaError(.fileWriteNoPermission).localizedDescription))
     }
 
     @Test func everyFormatKeepsThePrintResolution() async throws {

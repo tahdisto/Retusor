@@ -43,4 +43,10 @@ import UniformTypeIdentifiers
         #expect(try JSONDecoder().decode(ExportOptions.self, from: JSONEncoder().encode(options)) == options)
         #expect(ExportOptions().keepsMetadata && ExportOptions().keepsLocation)
     }
+
+    @Test func aNameInUseGetsANumber() {
+        func free(_ name: String, _ taken: Set<String>) -> String { ExportOptions.freeName(name) { taken.contains($0) } }
+        #expect(free("a.jpg", []) == "a.jpg" && free("a.jpg", ["a.jpg"]) == "a-2.jpg" && free("a.jpg", ["a.jpg", "a-2.jpg"]) == "a-3.jpg")
+        #expect(free("IMG 1.b Edited.heic", ["IMG 1.b Edited.heic"]) == "IMG 1.b Edited-2.heic")
+    }
 }

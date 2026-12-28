@@ -159,7 +159,7 @@ public actor PhotoExporter {
     private func write(to url: URL, replacing: Bool, _ writeDraft: (URL) throws -> Void) throws {
         let files = FileManager.default, place = url.deletingLastPathComponent()
         // The system would say that the file isn't there, which is why it's being written.
-        guard exists(place) else { throw ExportError.cannotWrite("The folder “\(place.lastPathComponent)” isn't there anymore.") }
+        guard exists(place) else { throw ExportError.folderGone(place.lastPathComponent) }
         do {
             let folder = try files.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: url, create: true)
             defer { try? files.removeItem(at: folder) }
@@ -178,8 +178,18 @@ public actor PhotoExporter {
         } catch CocoaError.fileWriteFileExists {
             throw ExportError.exists
         } catch {
-            throw ExportError.cannotWrite(error.localizedDescription)
+            throw exists(place) ? Self.told(error) : ExportError.folderGone(place.lastPathComponent)
         }
+    }
+
+    /// The system wraps the reason up in one or more others.
+    static func told(_ error: any Error) -> ExportError {
+        var next: NSError? = error as NSError
+        while let one = next {
+            if one.domain == NSCocoaErrorDomain && one.code == CocoaError.fileWriteOutOfSpace.rawValue || one.domain == NSPOSIXErrorDomain && [ENOSPC, EDQUOT].contains(Int32(one.code)) { return .noSpace }
+            next = one.userInfo[NSUnderlyingErrorKey] as? NSError
+        }
+        return .cannotWrite(error.localizedDescription)
     }
 
     private func writeOrdinary(_ image: CGImage, _ metadata: [CFString: Any], _ options: ExportOptions, to url: URL) throws {

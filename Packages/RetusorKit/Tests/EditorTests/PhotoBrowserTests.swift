@@ -504,6 +504,7 @@ private final class FedLibrary: PhotoLibrary {
     func changes(of id: String) -> AsyncStream<LibraryPhoto?> { AsyncStream { $0.finish() } }
     func thumbnail(of id: String, side: Int) -> AsyncStream<ThumbnailPicture> { AsyncStream { $0.finish() } }
     func photo(_ id: String) async -> LibraryPhoto? { nil }
+    func name(of id: String) async -> String? { nil }
     func edits(of id: String) async throws -> (photo: LibraryPhoto, edits: OpenedPhoto.Edits) { throw PhotoLibraryError.gone }
     func open(_ id: String, base: EditBase, into folder: URL, progress: @escaping @Sendable (Double) -> Void) async throws -> OpenedPhoto { throw PhotoLibraryError.gone }
     func save(_ save: PhotoSave, to id: String, progress: @escaping @Sendable (Double) -> Void) async throws -> LibraryPhoto { throw PhotoLibraryError.gone }

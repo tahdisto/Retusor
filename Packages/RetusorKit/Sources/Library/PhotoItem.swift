@@ -29,6 +29,12 @@ public struct PhotoItem: Identifiable, Hashable, Sendable {
     /// Another one whenever its edits were changed by someone else.
     public var edits = ""
 
+    /// Whether iCloud has taken the photo off the disk by now, or still has it only there.
+    public var isOffDisk: Bool {
+        guard case .file(let url) = id else { return false }
+        return FolderLister.isInCloud(url.deletingLastPathComponent(), url.lastPathComponent)
+    }
+
     public init(id: PhotoID, name: String? = nil, size: PixelSize? = nil, taken: Date? = nil, marks: PhotoMarks = [], others: [URL] = [], version: String = "") {
         (self.id, self.name, self.size, self.taken, self.marks, self.others, self.version) = (id, name, size, taken, marks, others, version)
     }

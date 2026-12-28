@@ -131,6 +131,12 @@ public actor EditStore {
         return FolderLister.isInCloud(url.deletingLastPathComponent(), url.lastPathComponent + ".retusor")
     }
 
+    /// Has iCloud put it on the disk again. Not in the store's turn, or everyone else would wait for the network too.
+    public nonisolated func bringBack(_ photo: PhotoID) async {
+        guard isInCloud(photo), case .file(let url) = photo else { return }
+        _ = try? Data(contentsOf: URL(filePath: url.path(percentEncoded: false) + ".retusor", directoryHint: .notDirectory))
+    }
+
     /// `document` with the revision it's about to be saved to Apple Photos with, for a photo that isn't open anymore. If other
     /// edits wait here by now, such as pasted ones, they stay, and only the revision is noted in them.
     public func keep(_ document: EditDocument, for photo: PhotoID) throws {

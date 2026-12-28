@@ -314,6 +314,8 @@ import Retouch
         return unwritten.isEmpty ? nil : saveNotice
     }
 
+    func unwrittenEdits(of id: PhotoID) -> EditDocument? { unwritten[id] }
+
     private func writeUnwritten() async {
         for (id, document) in unwritten {
             var isGone = false
@@ -1104,6 +1106,8 @@ import Retouch
         case ExportError.busy: "Another photo is still being exported. Try again when it's done."
         case ExportError.exists: "There's already a file by that name."
         case ExportError.cannotWrite(let reason): "The file couldn't be written. \(reason)"
+        case ExportError.noSpace: "There isn't enough space left on the disk."
+        case ExportError.folderGone(let name): "The folder “\(name)” isn't there anymore."
         case DecodeError.failed(let reason): "This photo couldn't be read. \(sentence(reason))"
         case EditStoreError.newerFormat: "They were made with a newer version of Retușor."
         case EditStoreError.unreadable: "The file with its edits can't be read at the moment."

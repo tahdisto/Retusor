@@ -1,0 +1,46 @@
+import Foundation
+import Library
+
+/// What's said once many photos were gone through.
+public enum BatchWords {
+    /// Names listed for one reason, and reasons that concern only a photo or two.
+    private static let names = 5, reasons = 2
+
+    public static func said(_ outcome: Batch.Outcome) -> String {
+        let done = outcome.done.count, total = done + outcome.left.count + outcome.untouched
+        var words = outcome.wasCanceled ? ["Canceled."] : []
+        if done == 0 {
+            words.append("Nothing was exported.")
+        } else {
+            words.append("\(done == total ? done.formatted() : "\(done.formatted()) of \(total.formatted())") \(total == 1 ? "photo" : "photos") \(done == 1 ? "was" : "were") exported.")
+        }
+        return (words + left(outcome)).joined(separator: " ")
+    }
+
+    private static func left(_ outcome: Batch.Outcome) -> [String] {
+        let groups = Dictionary(grouping: outcome.left.keys) { outcome.left[$0]! }
+        func who(_ reason: Batch.Reason) -> String { list(groups[reason]!, outcome.names) }
+        func isOne(_ reason: Batch.Reason) -> Bool { groups[reason]!.count == 1 }
+        var words: [String] = []
+        if groups[.viewOnly] != nil { words.append("\(who(.viewOnly)) can only be viewed.") }
+        if groups[.unanswered] != nil { words.append("\(who(.unanswered)) \(isOne(.unanswered) ? "was also edited elsewhere: open it" : "were also edited elsewhere: open them") to choose which edits to keep.") }
+        if groups[.gone] != nil { words.append("\(who(.gone)) \(isOne(.gone) ? "isn't" : "aren't") there anymore.") }
+        if groups[.offline] != nil { words.append("\(who(.offline)) \(isOne(.offline) ? "is" : "are") in iCloud and can't be downloaded now.") }
+        let failed = groups.compactMap { reason, photos in if case .failed(let why) = reason { (why, who(reason), photos.count) } else { nil } }.sorted { $0.1.localizedStandardCompare($1.1) == .orderedAscending }
+        words += failed.prefix(reasons).map { "\($0.1): \($0.0)" }
+        let more = failed.dropFirst(reasons).reduce(0) { $0 + $1.2 }
+        if more > 0 { words.append("\(more.formatted()) more \(more == 1 ? "photo" : "photos") couldn't be exported.") }
+        // Of these there's only one, as it ends there.
+        if groups[.noSpace] != nil { words.append("There isn't enough space left on the disk.") }
+        for case .folderGone(let name) in groups.keys { words.append("The folder “\(name)” isn't there anymore.") }
+        return words
+    }
+
+    /// "a, b, and 3 more".
+    private static func list(_ photos: [PhotoID], _ names: [PhotoID: String]) -> String {
+        let known = photos.compactMap { names[$0] }.sorted { $0.localizedStandardCompare($1) == .orderedAscending }.prefix(Self.names)
+        let others = photos.count - known.count
+        if known.isEmpty { return others == 1 ? "1 photo" : "\(others.formatted()) photos" }
+        return (known + (others > 0 ? ["\(others.formatted()) more"] : [])).formatted(.list(type: .and).locale(Locale(identifier: "en_US")))
+    }
+}
