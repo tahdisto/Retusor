@@ -106,9 +106,9 @@ struct PrintStage: RenderStage {
 
     /// Without a film the light is developed as it would have been before it.
     private func develop(_ input: StageImage, grain: PooledTexture?, _ grainBuffers: [MTLBuffer], grid: GridRect, plan: RenderPlan, gpu: GPU, encoder: MTLComputeCommandEncoder) throws -> StageImage {
-        let color = try gpu.pool.texture(grid.width, grid.height)
-        try gpu.run("print_light", on: encoder, textures: [input.color.texture, color.texture, (grain ?? input.color).texture],
-                    buffers: [gpu.buffer(plan.source.toneCurve ?? ToneCurves.apple)] + grainBuffers,
+        let color = try gpu.pool.texture(grid.width, grid.height), masked = try MaskedTone(plan, grid: grid, gpu: gpu, encoder: encoder)
+        try gpu.run("print_light", on: encoder, textures: [input.color.texture, color.texture, (grain ?? input.color).texture, masked.weights?.texture],
+                    buffers: [gpu.buffer(plan.source.toneCurve ?? ToneCurves.apple)] + grainBuffers + masked.buffers,
                     uniforms: LookStage.developUniforms(plan), size: (grid.width, grid.height))
         return StageImage(color: color, surroundings: nil, grid: grid)
     }

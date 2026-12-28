@@ -135,7 +135,9 @@ struct LightStage: RenderStage {
                         textures: [input.color.texture, exposed.texture, lifted?.texture, cut.color.texture, cut.surroundings.texture, cut.bright?.texture],
                         buffers: [gpu.buffer(gpu.film.exposure(emulsion, film).values), gpu.buffer(ToneCurves.sceneTable)], uniforms: uniforms, size: size)
         } else if let lifted {
-            try gpu.run("light_lift", on: encoder, textures: [input.color.texture, lifted.texture, cut.color.texture, cut.surroundings.texture, cut.bright?.texture], uniforms: uniforms, size: size)
+            let masked = try MaskedTone(plan, grid: input.grid, gpu: gpu, encoder: encoder)
+            try gpu.run("light_lift", on: encoder, textures: [input.color.texture, lifted.texture, cut.color.texture, cut.surroundings.texture, cut.bright?.texture, masked.weights?.texture],
+                        buffers: masked.buffers, uniforms: uniforms, size: size)
         }
         var glow: PooledTexture?
         if let halo, let lifted {

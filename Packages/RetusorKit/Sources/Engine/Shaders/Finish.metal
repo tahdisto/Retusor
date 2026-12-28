@@ -7,13 +7,16 @@ struct FinishUniforms {
     float balance;
     uint hasCurve;
     uint hasGrading;
+    /// The one that's shown over the picture, or -1, and where its weights begin.
+    int mask;
+    int2 offset;
 };
 
 static float3 encoded(float3 x) { return select(1.055 * pow(max(x, 0.0), 1 / 2.4) - 0.055, x * 12.92, x <= 0.0031308); }
 static float3 decoded(float3 x) { return select(pow((max(x, 0.0) + 0.055) / 1.055, 2.4), x / 12.92, x <= 0.04045); }
 
 kernel void finish(texture2d<float, access::read> source [[texture(0)]], texture2d<float, access::write> target [[texture(1)]],
-                   constant FinishUniforms &u [[buffer(0)]], constant float4 *table [[buffer(1)]], uint2 position [[thread_position_in_grid]]) {
+                   texture2d_array<float, access::read> weights [[texture(2)]], constant FinishUniforms &u [[buffer(0)]], constant float4 *table [[buffer(1)]], uint2 position [[thread_position_in_grid]]) {
     float4 pixel = source.read(position);
     // Everything here is made for 0…1. HDR light past that gets what white gets, and its extra brightness back.
     float3 color = max(pixel.rgb, 0.0);
@@ -35,5 +38,10 @@ kernel void finish(texture2d<float, access::read> source [[texture(0)]], texture
         lab.x *= 1 + change.z;
         color = saturate(fromOklab(lab));
     }
-    target.write(float4(color * extra, pixel.a), position);
+    color *= extra;
+    if (u.mask >= 0) {
+        // A red like that of sRGB, half of it where the mask is full.
+        color = mix(color, float3(0.6274, 0.0691, 0.0164), 0.5 * weights.read(uint2(int2(position) + u.offset), u.mask / 4)[u.mask % 4]);
+    }
+    target.write(float4(color, pixel.a), position);
 }

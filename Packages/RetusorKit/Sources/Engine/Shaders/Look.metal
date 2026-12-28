@@ -1,27 +1,9 @@
 #include "Common.h"
-#include "Tones.h"
+#include "MaskedTone.h"
 
 // Everything between cutting the picture out and the finishing touches: tone and color, effects, and the development into
 // what a screen can show. It's one pass over the pixels, or two with a blur between them where something looks at the
 // pixels around. Reading and writing the whole picture costs more than most of the arithmetic.
-
-struct ToneUniforms {
-    float3x3 whiteBalance;
-    /// Stops.
-    float exposure;
-    /// How much of the HDR version's extra light to use, 0…1.
-    float gainWeight;
-    /// −1…1 each.
-    float contrast;
-    float highlights;
-    float shadows;
-    float whites;
-    float blacks;
-    float vibrance;
-    float saturation;
-    uint mixes;
-    uint hasColorGain;
-};
 
 struct EffectsUniforms {
     int2 origin;
@@ -45,24 +27,8 @@ struct EffectsUniforms {
     int radius;
 };
 
-/// Where the sliders move a tone, in stops. Highlights and Shadows go by the brightness around the pixel, so what's
-/// inside a bright or dark area keeps its contrast; the rest go by the pixel. `ToneCurves.moved` is the same in Swift.
-static float toneMoved(float p, float base, constant ToneUniforms &u) {
-    float before = p;
-    float above = max(0.0, base + 2);
-    p += u.highlights * 0.5 * above * above / (above + 0.8);
-    base += p - before;
-    p += u.shadows * 1.6 * (1 - smoothstep(-5.5, -1.0, base));
-    p += u.whites * 0.7 * smoothstep(-3.0, 0.3, p);
-    p += u.blacks * (u.blacks > 0 ? 1.5 : 4) * (1 - smoothstep(-9.0, -3.2, p));
-    // An S through middle gray that leaves white and black where they are.
-    float pivot = log2(0.18), d = p - pivot, across = d / (d > 0 ? -pivot : 6.5);
-    if (abs(across) < 1) { p += u.contrast * 0.6 * d * (1 - across * across) * (1 - across * across); }
-    return p;
-}
-
 /// The mixer, vibrance and saturation, all by OKLab hue and chroma.
-static float3 recolored(float3 color, constant ToneUniforms &u, constant float4 *mixer) {
+static float3 recolored(float3 color, thread const ToneUniforms &u, constant float4 *mixer) {
     float3 lab = oklab(color);
     float chroma = length(lab.yz);
     if (chroma < 1e-5) { return color; }
@@ -89,30 +55,30 @@ static float3 recolored(float3 color, constant ToneUniforms &u, constant float4 
 }
 
 /// Keeps small differences and holds back big ones, which are edges and would get halos.
-static float held(float x, float most) { return x / (1 + abs(x) / most); }
+static float softened(float x, float most) { return x / (1 + abs(x) / most); }
 
 /// White balance, exposure, the tone sliders, the mixer, dehaze and clarity.
-static float3 toned(float3 color, Surroundings surroundings, float3 gain, constant ToneUniforms &t, constant EffectsUniforms &u, constant float4 *mixer) {
+static float3 toned(float3 color, Surroundings surroundings, float3 gain, thread const ToneUniforms &t, float dehaze, float clarity, constant float4 *mixer) {
     color = max(color, 0.0);
     float before = stops(brightness(color));
     color = max(t.whiteBalance * color * exp2(t.gainWeight * gain), 0.0) * exp2(t.exposure);
     float p = stops(brightness(color)), change = toneMoved(p, surroundings.base + p - before, t) - p;
     color *= exp2(change);
     if (t.mixes || t.vibrance != 0 || t.saturation != 0) { color = max(recolored(color, t, mixer), 0.0); }
-    if (u.dehaze != 0) {
+    if (dehaze != 0) {
         // Haze was measured before the tone sliders, so it's taken out as it was then.
         float moved = exp2(t.gainWeight * surroundings.gain + t.exposure + change);
         float3 was = color / moved;
         float haze = clamp(surroundings.haze, 0.0, 0.8);
-        if (u.dehaze > 0) {
-            float air = 0.9 * u.dehaze * haze;
+        if (dehaze > 0) {
+            float air = 0.9 * dehaze * haze;
             was = max(was - air, 0.0) / (1 - air);
         } else {
-            was = mix(was, float3(0.8), -u.dehaze * (0.15 + 0.5 * haze));
+            was = mix(was, float3(0.8), -dehaze * (0.15 + 0.5 * haze));
         }
         color = was * moved;
     }
-    return color * exp2(0.6 * u.clarity * held(surroundings.detail, 1.5));
+    return color * exp2(0.6 * clarity * softened(surroundings.detail, 1.5));
 }
 
 static float vignetteDistance(float2 position, constant EffectsUniforms &u) {
@@ -134,13 +100,28 @@ static float vignette(float here, uint2 position, constant EffectsUniforms &u) {
 
 /// All of it, when no pixel needs its neighbors.
 kernel void look(texture2d<float, access::read> source [[texture(0)]], texture2d<float, access::read> around [[texture(1)]],
-                 texture2d<float, access::write> target [[texture(2)]], texture2d<float, access::read> gains [[texture(4)]], constant ToneUniforms &t [[buffer(0)]], constant float4 *mixer [[buffer(1)]],
-                 constant EffectsUniforms &u [[buffer(2)]], constant DevelopUniforms &v [[buffer(3)]], constant float *apple [[buffer(4)]],
-                 uint2 position [[thread_position_in_grid]]) {
+                 texture2d<float, access::write> target [[texture(2)]], texture2d<float, access::read> gains [[texture(4)]],
+                 texture2d_array<float, access::read> weights [[texture(5)]], constant ToneUniforms &whole [[buffer(0)]], constant float4 *mixer [[buffer(1)]],
+                 constant EffectsUniforms &u [[buffer(2)]], constant DevelopUniforms &development [[buffer(3)]], constant float *apple [[buffer(4)]],
+                 constant Masked &m [[buffer(5)]], constant float4x4 *changes [[buffer(6)]], constant float3 *balances [[buffer(7)]], uint2 position [[thread_position_in_grid]]) {
     float4 pixel = source.read(position);
+    ToneUniforms t = whole;
+    DevelopUniforms v = development;
+    float dehaze = u.dehaze, clarity = u.clarity;
+    float4x4 sliders;
+    if (masked(int2(position), m, weights, changes, sliders)) {
+        takeLight(t, sliders, m);
+        takeColor(t, sliders, m, balances);
+        if (v.encoding != 3) { develop(v, t, m); }
+        dehaze = sliders[3].x;
+        clarity = sliders[2].w;
+    } else if (m.isUntouched) {
+        target.write(pixel, position);
+        return;
+    }
     Surroundings surroundings(around.read(position));
     float3 gain = t.hasColorGain ? gains.read(position).rgb : float3(surroundings.gain);
-    float3 color = toned(pixel.rgb, surroundings, gain, t, u, mixer);
+    float3 color = toned(pixel.rgb, surroundings, gain, t, dehaze, clarity, mixer);
     color *= exp2(vignette(stops(brightness(color)), position, u));
     target.write(float4(developed(color, v, apple), pixel.a), position);
 }
@@ -148,14 +129,31 @@ kernel void look(texture2d<float, access::read> source [[texture(0)]], texture2d
 /// What comes before the blurs, and the brightness they're made of.
 kernel void look_before(texture2d<float, access::read> source [[texture(0)]], texture2d<float, access::read> around [[texture(1)]],
                         texture2d<float, access::write> target [[texture(2)]], texture2d<float, access::write> light [[texture(3)]],
-                        texture2d<float, access::read> gains [[texture(4)]], constant ToneUniforms &t [[buffer(0)]], constant float4 *mixer [[buffer(1)]], constant EffectsUniforms &u [[buffer(2)]],
-                        uint2 position [[thread_position_in_grid]]) {
+                        texture2d<float, access::read> gains [[texture(4)]], texture2d_array<float, access::read> weights [[texture(5)]],
+                        constant ToneUniforms &whole [[buffer(0)]], constant float4 *mixer [[buffer(1)]], constant EffectsUniforms &u [[buffer(2)]],
+                        constant DevelopUniforms &development [[buffer(3)]], constant float *apple [[buffer(4)]],
+                        constant Masked &m [[buffer(5)]], constant float4x4 *changes [[buffer(6)]], constant float3 *balances [[buffer(7)]], uint2 position [[thread_position_in_grid]]) {
     float4 pixel = source.read(position);
+    ToneUniforms t = whole;
+    float dehaze = u.dehaze, clarity = u.clarity;
+    float4x4 sliders;
+    bool isMasked = masked(int2(position), m, weights, changes, sliders);
+    if (isMasked) {
+        takeLight(t, sliders, m);
+        takeColor(t, sliders, m, balances);
+        dehaze = sliders[3].x;
+        clarity = sliders[2].w;
+    }
     Surroundings surroundings(around.read(position));
     float3 gain = t.hasColorGain ? gains.read(position).rgb : float3(surroundings.gain);
-    float3 color = toned(pixel.rgb, surroundings, gain, t, u, mixer);
-    target.write(float4(color, pixel.a), position);
+    float3 color = !isMasked && m.isUntouched ? pixel.rgb : toned(pixel.rgb, surroundings, gain, t, dehaze, clarity, mixer);
     light.write(float4(stops(brightness(color))), position);
+    if (!isMasked && !m.isUntouched && m.count > 0 && m.isAlone) {
+        DevelopUniforms v = development;
+        color *= exp2(vignette(stops(brightness(color)), uint2(int2(position) - u.offset), u));
+        color = developed(color, v, apple);
+    }
+    target.write(float4(color, pixel.a), position);
 }
 
 static float4 read(texture2d<float, access::read> source, int2 place, constant EffectsUniforms &u) {
@@ -180,8 +178,8 @@ kernel void look_blur(texture2d<float, access::read> source [[texture(0)]], text
 /// What comes after them: texture, sharpening, the vignette and the development.
 kernel void look_after(texture2d<float, access::read> source [[texture(0)]], texture2d<float, access::read> light [[texture(1)]],
                        texture2d<float, access::read> blurred [[texture(2)]], texture2d<float, access::write> target [[texture(3)]],
-                       constant EffectsUniforms &u [[buffer(0)]], constant DevelopUniforms &v [[buffer(1)]], constant float *apple [[buffer(2)]],
-                       uint2 position [[thread_position_in_grid]]) {
+                       texture2d_array<float, access::read> weights [[texture(4)]], constant EffectsUniforms &u [[buffer(0)]], constant DevelopUniforms &development [[buffer(1)]],
+                       constant float *apple [[buffer(2)]], constant Masked &m [[buffer(3)]], constant float4x4 *changes [[buffer(4)]], uint2 position [[thread_position_in_grid]]) {
     int2 place = int2(position) + u.offset, last = int2(source.get_width(), source.get_height()) - 1;
     float4 pixel = source.read(uint2(place));
     float here = light.read(uint2(place)).r, mask = 1;
@@ -195,6 +193,19 @@ kernel void look_after(texture2d<float, access::read> source [[texture(0)]], tex
         target.write(float4(float3(mask), 1), position);
         return;
     }
-    float change = 0.8 * u.texture * held(blur.r - blur.g, 0.5) + 1.2 * u.sharpen * mask * held(here - blur.b, 0.8) + vignette(here, position, u);
+    DevelopUniforms v = development;
+    float texture = u.texture, sharpen = u.sharpen;
+    float4x4 sliders;
+    if (masked(place, m, weights, changes, sliders)) {
+        ToneUniforms t = {};
+        takeLight(t, sliders, m);
+        if (v.encoding != 3) { develop(v, t, m); }
+        texture = sliders[2].z;
+        sharpen = sliders[3].y;
+    } else if (m.count > 0 && m.isAlone) {
+        target.write(pixel, position);
+        return;
+    }
+    float change = 0.8 * texture * softened(blur.r - blur.g, 0.5) + 1.2 * sharpen * mask * softened(here - blur.b, 0.8) + vignette(here, position, u);
     target.write(float4(developed(pixel.rgb * exp2(change), v, apple), pixel.a), position);
 }

@@ -125,6 +125,40 @@ var inHDR = everything
 inHDR.hdr = true
 try await slider("Light in HDR", target: 16, from: inHDR, peak: 4) { $0.light.exposure = $1 }
 try await slider("Effects in HDR", target: 16, from: inHDR, peak: 4) { $0.effects.clarity = $1 * 30 }
+/// Gradients, ellipses and strokes over each other, each with changes of its own.
+func masks(_ count: Int) -> MaskSettings {
+    var settings = MaskSettings()
+    settings.masks = (1...count).map { id in
+        let place = Double(id) / Double(count)
+        var mask = Mask(id: id, shape: id % 2 == 0 ? .linear(MaskLine(full: CGPoint(x: 10000 * place, y: 500), none: CGPoint(x: 9000 - 8000 * place, y: 7000)))
+            : .radial(MaskEllipse(center: CGPoint(x: 10000 * place, y: 3500), radii: CGSize(width: 4000, height: 2500), angle: 30 * place, feather: 60)))
+        mask.strokes = [MaskStroke(points: (0...20).map { CGPoint(x: 400 * Double($0) + 500, y: 1000 * Double(id % 7) + 300 * sin(Double($0))) }, diameter: 900, hardness: 40, isErasing: id % 3 == 0)]
+        (mask.changes.exposure, mask.changes.shadows, mask.changes.temperature, mask.changes.saturation, mask.changes.clarity) = (0.4 - place, 20, 30 * place, 10, 15)
+        return mask
+    }
+    return settings
+}
+func masked(_ start: EditSettings, _ count: Int) -> EditSettings {
+    var settings = start
+    settings.masks = masks(count)
+    return settings
+}
+var grainOnly = everything
+grainOnly.grain.isOn = true
+func drag(_ settings: inout EditSettings, _ value: Double) { settings.masks.masks[1].shape = .linear(MaskLine(full: CGPoint(x: 2000 + 3000 * value, y: 500), none: CGPoint(x: 7000, y: 7000 * value))) }
+try await slider("Mask light, 8 masks,", target: 16, from: masked(everything, 8)) { $0.masks.masks[3].changes.exposure = $1 }
+try await slider("Mask light, 4 masks, with film,", target: 16, from: masked(onFilm, 4)) { $0.masks.masks[3].changes.exposure = $1 }
+try await slider("Mask light, 8 masks, with film,", target: 20, from: masked(onFilm, 8)) { $0.masks.masks[3].changes.exposure = $1 }
+try await slider("Mask light, 8 masks, with grain only,", target: 16, from: masked(grainOnly, 8)) { $0.masks.masks[3].changes.exposure = $1 }
+try await slider("Dragging a gradient, 8 masks,", target: 16, from: masked(everything, 8), drag)
+try await slider("Dragging a gradient, 8 masks, with film,", target: 20, from: masked(onFilm, 8), drag)
+/// A stroke of 100 pieces that goes on, over 30 others.
+var painted = masked(everything, 8)
+painted.masks.masks[0].strokes = (0..<30).map { line in MaskStroke(points: (0..<10).map { CGPoint(x: 900 * Double($0), y: 200 * Double(line) + 100 * Double($0 % 2)) }, diameter: 700, hardness: 50) }
+try await slider("Painting a mask, 100 pieces over 30 strokes,", target: 16, from: painted) { settings, value in
+    let stroke = MaskStroke(points: (0..<101).map { CGPoint(x: 90 * Double($0), y: 3000 + 800 * sin(Double($0) / 8) + 100 * value) }, diameter: 800, hardness: 50)
+    settings.masks.masks[0].strokes = Array(settings.masks.masks[0].strokes.prefix(30)) + [stroke]
+}
 try await slider("Noise", target: 50) { $0.detail.noiseLuminance = 30 + $1 * 30 }
 try await slider("Perspective", target: 50) { $0.geometry.vertical = $1 * 20 }
 

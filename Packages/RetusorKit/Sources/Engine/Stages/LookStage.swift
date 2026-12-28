@@ -74,24 +74,31 @@ struct LookStage: RenderStage {
         /// Film takes all of the gain map, whatever the light settings say.
         var gainWeight: Double
         var detail: Double
+        var masks: [Mask]
     }
 
     func key(_ plan: RenderPlan) -> AnyHashable? {
-        let settings = plan.settings, detail = settings.detail
-        let isToned = settings.light.adjusts || settings.color.adjusts || settings.mixer.adjusts || Self.gainWeight(plan) > 0
-        // An untouched picture is already what a screen can show.
-        guard plan.source.encoding != .display && plan.emulsion == nil || isToned || settings.effects.adjusts || detail.adjustsSharpening || plan.showsSharpenMask else { return nil }
+        let settings = plan.settings, detail = settings.detail, masks = plan.masks.filter(\.acts)
+        guard !isUntouched(plan) || !masks.isEmpty else { return nil }
         return Key(light: settings.light, color: settings.color, mixer: settings.mixer, effects: settings.effects,
-                   sharpening: detail.adjustsSharpening || plan.showsSharpenMask ? [detail.sharpenAmount, detail.sharpenRadius, detail.sharpenMasking] : [],
-                   showsMask: plan.showsSharpenMask, crop: settings.effects.vignetteAmount == 0 ? nil : plan.crop, peak: plan.peak, encoding: plan.source.encoding, isDeveloped: plan.emulsion == nil, gainWeight: Self.gainWeight(plan), detail: plan.detailScale / plan.scale)
+                   sharpening: detail.adjustsSharpening || plan.showsSharpenMask || masks.contains { $0.changes.sharpness > 0 } ? [detail.sharpenAmount, detail.sharpenRadius, detail.sharpenMasking] : [],
+                   showsMask: plan.showsSharpenMask, crop: settings.effects.vignetteAmount == 0 ? nil : plan.crop, peak: plan.peak, encoding: plan.source.encoding, isDeveloped: plan.emulsion == nil, gainWeight: Self.gainWeight(plan), detail: plan.detailScale / plan.scale, masks: masks)
+    }
+
+    /// Without masks. Such a picture is already what a screen can show.
+    private func isUntouched(_ plan: RenderPlan) -> Bool {
+        let settings = plan.settings, isToned = settings.light.adjusts || settings.color.adjusts || settings.mixer.adjusts || Self.gainWeight(plan) > 0
+        return (plan.source.encoding == .display || plan.emulsion != nil) && !isToned && !settings.effects.adjusts && !settings.detail.adjustsSharpening && !plan.showsSharpenMask
     }
 
     static func gainWeight(_ plan: RenderPlan) -> Double { ToneCurves.gainWeight(plan.settings.light, source: plan.source, peak: plan.peak, onFilm: plan.emulsion?.film != nil) }
 
     /// Whether anything looks at the pixels around.
     private func looksAround(_ plan: RenderPlan) -> Bool {
-        plan.settings.effects.texture != 0 || plan.settings.detail.adjustsSharpening || plan.showsSharpenMask
+        looksAroundItself(plan) || plan.masks.contains { $0.acts && ($0.changes.texture != 0 || $0.changes.sharpness > 0) }
     }
+
+    private func looksAroundItself(_ plan: RenderPlan) -> Bool { plan.settings.effects.texture != 0 || plan.settings.detail.adjustsSharpening || plan.showsSharpenMask }
 
     /// The blurs, in pixels of the full-size picture: texture's finest and broadest detail, and sharpening's.
     private func sigmas(_ plan: RenderPlan) -> [Double] {
@@ -109,22 +116,22 @@ struct LookStage: RenderStage {
         if plan.emulsion != nil { develop.encoding = 3 }
         var effects = effectsUniforms(plan, input: input, grid: grid)
         let mixer = try gpu.buffer(ColorWheel.mixerTable(plan.settings.mixer)), curve = try gpu.buffer(plan.source.toneCurve ?? ToneCurves.apple)
-        let color = try gpu.pool.texture(grid.width, grid.height)
+        let color = try gpu.pool.texture(grid.width, grid.height), masked = try MaskedTone(plan, grid: input.grid, isUntouched: isUntouched(plan), isAlone: !looksAroundItself(plan), gpu: gpu, encoder: encoder)
         guard looksAround(plan) else {
-            try gpu.run("look", on: encoder, textures: [input.color.texture, input.surroundings?.texture, color.texture, nil, input.colorGain?.texture],
-                        buffers: [mixer, gpu.buffer([effects]), gpu.buffer([develop]), curve], uniforms: tone, size: (grid.width, grid.height))
+            try gpu.run("look", on: encoder, textures: [input.color.texture, input.surroundings?.texture, color.texture, nil, input.colorGain?.texture, masked.weights?.texture],
+                        buffers: [mixer, gpu.buffer([effects]), gpu.buffer([develop]), curve] + masked.buffers, uniforms: tone, size: (grid.width, grid.height))
             return StageImage(color: color, surroundings: nil, grid: grid)
         }
         let size = (width: input.grid.width, height: input.grid.height)
         let clear = try gpu.pool.texture(size.width, size.height), light = try gpu.pool.texture(size.width, size.height, .r16Float)
-        try gpu.run("look_before", on: encoder, textures: [input.color.texture, input.surroundings?.texture, clear.texture, light.texture, input.colorGain?.texture],
-                    buffers: [mixer, gpu.buffer([effects])], uniforms: tone, size: size)
+        try gpu.run("look_before", on: encoder, textures: [input.color.texture, input.surroundings?.texture, clear.texture, light.texture, input.colorGain?.texture, masked.weights?.texture],
+                    buffers: [mixer, gpu.buffer([effects]), gpu.buffer([develop]), curve] + masked.buffers, uniforms: tone, size: size)
         let weights = try gpu.buffer(gaussians(sigmas(plan), radius: radius(plan)))
         let across = try gpu.pool.texture(size.width, size.height), down = try gpu.pool.texture(size.width, size.height)
         try gpu.run("look_blur", on: encoder, textures: [light.texture, across.texture], buffers: [weights], uniforms: effects, size: size)
         effects.vertical = 1
         try gpu.run("look_blur", on: encoder, textures: [across.texture, down.texture], buffers: [weights], uniforms: effects, size: size)
-        try gpu.run("look_after", on: encoder, textures: [clear.texture, light.texture, down.texture, color.texture], buffers: [gpu.buffer([develop]), curve],
+        try gpu.run("look_after", on: encoder, textures: [clear.texture, light.texture, down.texture, color.texture, masked.weights?.texture], buffers: [gpu.buffer([develop]), curve] + masked.buffers,
                     uniforms: effects, size: (grid.width, grid.height))
         return StageImage(color: color, surroundings: nil, grid: grid)
     }

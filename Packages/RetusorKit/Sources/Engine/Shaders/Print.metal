@@ -1,5 +1,5 @@
 #include "Common.h"
-#include "Tones.h"
+#include "MaskedTone.h"
 
 struct PrintUniforms {
     /// Where the film's table begins, and how much density each of the two covers.
@@ -88,10 +88,18 @@ kernel void print_film(texture2d<float, access::read> source [[texture(0)]], tex
 
 /// The picture without a film: the light that would leave the density its crystals have, developed the usual way.
 kernel void print_light(texture2d<float, access::read> source [[texture(0)]], texture2d<float, access::write> target [[texture(1)]],
-                        texture2d<float, access::read> grain [[texture(2)]], constant DevelopUniforms &u [[buffer(0)]], constant float *apple [[buffer(1)]],
-                        constant GrainUniforms &g [[buffer(2)]], constant float4 *tone [[buffer(3)]], uint2 position [[thread_position_in_grid]]) {
+                        texture2d<float, access::read> grain [[texture(2)]], texture2d_array<float, access::read> weights [[texture(3)]],
+                        constant DevelopUniforms &development [[buffer(0)]], constant float *apple [[buffer(1)]], constant GrainUniforms &g [[buffer(2)]],
+                        constant float4 *tone [[buffer(3)]], constant Masked &m [[buffer(4)]], constant float4x4 *changes [[buffer(5)]], uint2 position [[thread_position_in_grid]]) {
     uint2 place = uint2(int2(position) + g.offset);
     float4 pixel = source.read(place);
+    DevelopUniforms u = development;
+    float4x4 sliders;
+    if (masked(int2(position), m, weights, changes, sliders)) {
+        ToneUniforms t = {};
+        takeLight(t, sliders, m);
+        develop(u, t, m);
+    }
     if (g.hasGrain) {
         float3 light = max(pixel.rgb, 0.0), spread = toneAt(g.slope * log10(1 + light / g.toe), tone, g);
         // Nothing is brighter than white, so toward it there's less and less for crystals to do, as on a print.

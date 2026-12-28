@@ -23,7 +23,7 @@ inline float3 rolledOff(float3 x, float white, float peak) {
     return select(min(knee + (1 - knee) * z * (1 + z / (m * m)) / (1 + z), 1.0), x, x <= knee) * peak;
 }
 
-inline float3 curve(float3 x, constant DevelopUniforms &u, constant float *apple) {
+inline float3 curve(float3 x, thread const DevelopUniforms &u, constant float *apple) {
     switch (u.encoding) {
         case 0: return rolledOff(x, u.white, u.peak);
         case 1: {
@@ -42,7 +42,7 @@ inline float3 curve(float3 x, constant DevelopUniforms &u, constant float *apple
 }
 
 /// Brings light of any brightness into what a screen can show.
-inline float3 developed(float3 color, constant DevelopUniforms &u, constant float *apple) {
+inline float3 developed(float3 color, thread const DevelopUniforms &u, constant float *apple) {
     color = clamp(color, 0.0, 65504.0);
     // Left for the film.
     if (u.encoding == 3) { return color; }

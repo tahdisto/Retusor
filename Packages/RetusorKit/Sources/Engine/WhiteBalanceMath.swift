@@ -41,10 +41,23 @@ public enum WhiteBalanceMath {
     }
 
     /// CIE 1931 x, y.
-    static func chromaticity(_ white: WhitePoint) -> SIMD2<Double> {
-        let mireds = 1e6 / white.temperature
-        let uv = locus(mireds) + normal(mireds) * (white.tint / tintPerDuv)
-        return SIMD2(3 * uv.x, 2 * uv.y) / (2 * uv.x - 8 * uv.y + 4)
+    static func chromaticity(_ white: WhitePoint) -> SIMD2<Double> { Glow(white.temperature).chromaticity(tint: white.tint) }
+
+    /// A black body and the way across the locus there, which is what takes long to work out.
+    private struct Glow {
+        let place, across: SIMD2<Double>
+
+        init(_ temperature: Double) { (place, across) = (locus(1e6 / temperature), normal(1e6 / temperature)) }
+
+        func chromaticity(tint: Double) -> SIMD2<Double> {
+            let uv = place + across * (tint / tintPerDuv)
+            return SIMD2(3 * uv.x, 2 * uv.y) / (2 * uv.x - 8 * uv.y + 4)
+        }
+
+        func cones(tint: Double) -> SIMD3<Double> {
+            let xy = chromaticity(tint: tint)
+            return cat16 * SIMD3(xy.x / xy.y, 1, (1 - xy.x - xy.y) / xy.y)
+        }
     }
 
     static func whitePoint(_ xy: SIMD2<Double>) -> WhitePoint {
@@ -71,16 +84,13 @@ public enum WhiteBalanceMath {
     private static let conesFromRec2020 = cat16 * xyzFromRec2020
     private static let whiteCones = conesFromRec2020 * SIMD3(1, 1, 1)
 
-    private static func cones(_ white: WhitePoint) -> SIMD3<Double> {
-        let xy = chromaticity(white)
-        return cat16 * SIMD3(xy.x / xy.y, 1, (1 - xy.x - xy.y) / xy.y)
-    }
+    private static func cones(_ white: WhitePoint) -> SIMD3<Double> { Glow(white.temperature).cones(tint: white.tint) }
 
     /// Those of the chosen light, which always keeps some blue: far from the colors of glowing bodies, warm lights run out of
     /// real ones, and the picture would go vivid blue and then green. Nearing the least there may be, more tint does ever
     /// less. `from` is the light the photo was taken in.
-    private static func cones(_ white: WhitePoint, from: SIMD3<Double>) -> SIMD3<Double> {
-        let full = cones(white), plain = cones(WhitePoint(temperature: white.temperature, tint: 0)), least = min(0.2 * from.z, plain.z / 2)
+    private static func cones(_ glow: Glow, tint: Double, from: SIMD3<Double>) -> SIMD3<Double> {
+        let full = glow.cones(tint: tint), plain = glow.cones(tint: 0), least = min(0.2 * from.z, plain.z / 2)
         guard least > 0, full.z < 2 * least else { return full }
         let blue = least * (1 + exp(full.z / least - 2))
         // On the way from no tint to this one.
@@ -99,11 +109,34 @@ public enum WhiteBalanceMath {
         let from = original(source)
         guard let to = chosen(balance, source), to != from else { return nil }
         let taken = cones(from)
-        let result = conesFromRec2020.inverse * simd_double3x3(diagonal: taken / cones(to, from: taken)) * conesFromRec2020
+        let result = conesFromRec2020.inverse * simd_double3x3(diagonal: taken / cones(Glow(to.temperature), tint: to.tint, from: taken)) * conesFromRec2020
         // Gray stays as bright as it was.
         let brightness = simd_dot(result * SIMD3(1, 1, 1), SIMD3(0.262700, 0.677998, 0.059302))
         let columns = [result.columns.0, result.columns.1, result.columns.2].map { SIMD3<Float>($0 / brightness) }
         return simd_float3x3(columns[0], columns[1], columns[2])
+    }
+
+    /// Points on each side of the table of a mask's white balances.
+    static let shiftSide = 41
+
+    /// Rec.2020 to cones and back, and what each cone's gain adds to the brightness of gray.
+    static var cones: (to: simd_float3x3, from: simd_float3x3, even: SIMD3<Float>) {
+        let from = conesFromRec2020.inverse
+        func float(_ matrix: simd_double3x3) -> simd_float3x3 { simd_float3x3(SIMD3<Float>(matrix.columns.0), SIMD3<Float>(matrix.columns.1), SIMD3<Float>(matrix.columns.2)) }
+        return (float(conesFromRec2020), float(from), SIMD3<Float>((from.transpose * SIMD3(0.262700, 0.677998, 0.059302)) * whiteCones))
+    }
+
+    /// What each cone gains for every temperature and tint of the relative sliders, one tint after another, as logarithms:
+    /// in between those bend little, and never go below zero.
+    static func shifts(_ source: SourceImage) -> [SIMD3<Float>] {
+        let from = original(source), taken = cones(from), steps = (0..<shiftSide).map { 200 * Double($0) / Double(shiftSide - 1) - 100 }
+        return steps.flatMap { temperature in
+            let glow = Glow(white(.relative(temperature: temperature, tint: 0), asShot: from).temperature)
+            return steps.map { tint in
+                let gains = taken / cones(glow, tint: white(.relative(temperature: temperature, tint: tint), asShot: from).tint, from: taken)
+                return SIMD3(Float(log2(gains.x)), Float(log2(gains.y)), Float(log2(gains.z)))
+            }
+        }
     }
 
     /// The balance that makes `rgb` gray: linear Rec.2020, as it was before any white balance. Nil when it's too dark to tell.

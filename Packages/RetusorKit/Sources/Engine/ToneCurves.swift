@@ -3,7 +3,7 @@ import Foundation
 
 /// The numbers the tone and develop shaders share.
 enum ToneCurves {
-    /// How much of the gain map shows. In HDR it's what there's room for under the peak, as ISO 21496-1 has it. Without,
+    /// How much of the gain map shows. Where masks lie, MaskedTone.h has the same. In HDR it's what there's room for under the peak, as ISO 21496-1 has it. Without,
     /// it's none in an untouched photo, and more as highlights or exposure come down.
     /// On film it's all there: film has room for it.
     static func gainWeight(_ light: LightSettings, source: SourceImage, peak: Double, onFilm: Bool = false) -> Double {
@@ -15,14 +15,15 @@ enum ToneCurves {
         return min(1, max(0, room, -light.highlights / 100, -light.exposure / 2))
     }
 
-    /// Where the brightest white the photo can hold ends up, 1 at least. The roll-off brings it back to the peak.
+    /// Where the brightest white the photo can hold ends up, 1 at least. The roll-off brings it back to the peak. Where masks
+    /// lie, MaskedTone.h has the same.
     static func brightestWhite(_ light: LightSettings, source: SourceImage, peak: Double) -> Double {
         let weight = source.gain != nil ? gainWeight(light, source: source, peak: peak) : 1
         let stops = log2(Double(source.headroom)) * weight + light.exposure
         return max(1, exp2(moved(stops, by: light)))
     }
 
-    /// `toneMoved` in Look.metal, for a tone with nothing brighter or darker around it.
+    /// `toneMoved` in MaskedTone.h, for a tone with nothing brighter or darker around it.
     static func moved(_ stops: Double, by light: LightSettings) -> Double {
         func smoothstep(_ low: Double, _ high: Double, _ x: Double) -> Double {
             let t = min(1, max(0, (x - low) / (high - low)))

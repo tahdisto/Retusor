@@ -28,6 +28,8 @@ final class GPU {
     let pool: TexturePool
     let film = FilmTables()
     let masks = MaskWeights()
+    /// White balances for masks, of the last photo's light.
+    private var balances: (asShot: WhitePoint?, table: MTLBuffer)?
     private let library: MTLLibrary
     private var pipelines: [String: MTLComputePipelineState] = [:]
 
@@ -50,6 +52,13 @@ final class GPU {
     func buffer<Value>(_ values: [Value]) throws -> MTLBuffer {
         guard let buffer = values.withUnsafeBytes({ device.makeBuffer(bytes: $0.baseAddress!, length: $0.count) }) else { throw EngineError.allocation }
         return buffer
+    }
+
+    func balances(_ source: SourceImage) throws -> MTLBuffer {
+        if let balances, balances.asShot == source.asShot { return balances.table }
+        let table = try buffer(WhiteBalanceMath.shifts(source))
+        balances = (source.asShot, table)
+        return table
     }
 
     /// A cube of colors to look others up in.
