@@ -289,13 +289,14 @@ public final class ApplePhotos: PhotoLibrary {
         // Asked to change one that can't be changed, Photos would end the app.
         guard asset.canPerform(.content) else { throw PhotoLibraryError.readOnly }
         guard LibraryPhoto(asset).mark.isSame(as: save.expected) else { throw PhotoLibraryError.changedElsewhere }
+        let edits = try save.edits.data()
         let (input, found) = try await input(of: asset, base: .underOurs) { _ in }
         // Its video comes with what's under our edit, while the still is the one that was taken: the halves would differ.
         if case .live = save.content, save.edits.base == .taken, found == .foreign || Self.isMadeOnAnEdit(asset) {
             throw PhotoLibraryError.refused("The video of this Live Photo has edits from another app, which can't be left out.")
         }
         let output = PHContentEditingOutput(contentEditingInput: input.value)
-        output.adjustmentData = PHAdjustmentData(formatIdentifier: StoredEdits.format, formatVersion: String(EditDocument.currentFormat), data: try JSONEncoder().encode(save.edits))
+        output.adjustmentData = PHAdjustmentData(formatIdentifier: StoredEdits.format, formatVersion: String(EditDocument.currentFormat), data: edits)
         switch save.content {
         case .still(let write):
             let type = output.supportedRenderedContentTypes.contains(.heic) ? UTType.heic : output.defaultRenderedContentType ?? .jpeg

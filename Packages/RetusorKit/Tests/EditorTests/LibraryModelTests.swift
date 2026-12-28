@@ -640,6 +640,19 @@ import os
         #expect(!model.hasUnsavedEdits)
     }
 
+    /// Given more than it takes, Photos would end the app.
+    @Test func editsTooLargeForPhotosStayHere() async throws {
+        await openedAndChanged()
+        let size = PixelSize(width: 1536, height: 1152)
+        var state: UInt32 = 7
+        let noise = (0..<size.width * size.height).map { _ in state = state &* 1_664_525 &+ 1_013_904_223; return UInt8(state >> 24) }
+        model.change { $0.masks.masks = [Mask(id: 1, shape: .found(FoundMask(kind: .subject, size: size, weights: noise)!))] }
+        await model.saveToPhotos()
+        #expect(model.notice?.contains("Apple Photos keeps up to 2 MB of edits") == true && model.noticeAction == .saveAsNewPhoto && model.hasUnsavedEdits)
+        #expect(library.shown("one")?.edits == OpenedPhoto.Edits.none)
+        #expect(await store.peek(.photos("one"))?.settings.masks.masks.count == 1)
+    }
+
     @Test func aSaveCanBeCancelled() async throws {
         await openedAndChanged()
         library.hooks.onSave = { _ in try await Task.sleep(for: .seconds(20)) }

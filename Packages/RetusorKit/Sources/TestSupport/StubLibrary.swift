@@ -161,7 +161,7 @@ public final class StubLibrary: PhotoLibrary {
             guard (photo.edits.last?.mark ?? EditMark()).isSame(as: save.expected) else { throw PhotoLibraryError.changedElsewhere }
             return photo
         }
-        _ = try check()
+        _ = (try check(), try save.edits.data())
         try await hooks.onSave?(id)
         let picture = folder.appending(path: "\(UUID().uuidString).heic")
         switch save.content {

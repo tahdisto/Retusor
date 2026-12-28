@@ -70,6 +70,16 @@ public struct StoredEdits: Codable, Equatable, Sendable {
     public var document: EditDocument
 
     public init(revision: UUID = UUID(), base: EditBase, document: EditDocument) { (self.revision, self.base, self.document) = (revision, base, document) }
+
+    /// Given one byte more, Photos ends the app.
+    static let most = 2 << 20
+
+    /// As the library keeps them.
+    public func data() throws -> Data {
+        let data = try JSONEncoder().encode(self)
+        guard data.count <= Self.most else { throw PhotoLibraryError.refused("Apple Photos keeps up to 2 MB of edits with a photo, and the found masks and strokes of this one take more.") }
+        return data
+    }
 }
 
 public struct OpenedPhoto: Sendable {
