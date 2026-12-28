@@ -1,7 +1,7 @@
 # Retușor: a photo editor with film emulation
 
 Date: 2026-12-24
-Status: approved by the user on 2026-12-24
+Status: approved by the user on 2026-12-24. Masks and batch export were added for version 0.8 on 2026-12-28 and wait for approval.
 
 Markers in the text: **[user's decision]** — the choice was made in conversation; **[my decision]** — proposed by me, can be changed before work starts. Everything without a marker follows from these decisions.
 
@@ -38,11 +38,15 @@ The base is a fork of `tahdisto/Compositor` (a Photoshop analog, MIT). Only what
 - Presets, copying and pasting edits **[user's decision]**
 - Export of a single photo: JPEG, HEIC, TIFF 16-bit, PNG
 
+### Added in version 0.8
+
+- Masks: a brush, linear and radial gradients, the subject and people found by macOS **[user's decision, 2026-12-28]**
+- Export of several photos to a folder, and saving the edits of several photos to Apple Photos **[user's decision, 2026-12-28]**
+
 ### Not included
 
-- Layers, layer masks, selections, brushes, text, shapes, GIF, video, PSD, `.comp` projects, MCP
-- Local masks (brush, gradient, object selection). The user did not choose them; the edit format is versioned, they can be added later
-- Batch export. The user did not choose it
+- Layers, layer masks, selections, painting with color, text, shapes, GIF, video, PSD, `.comp` projects, MCP
+- Masks by color, by brightness and of the sky. The user did not choose them; macOS finds no sky in ordinary photos
 - A Lightroom-style catalog: import into a database, ratings, flags, search
 - Motion picture film and print film in the selection list. The profile converter will support them, they will not appear in the interface **[my decision]**
 - An "effect strength" slider for film as a whole: mixing a developed frame with an undeveloped one is physically meaningless **[my decision]**
@@ -101,8 +105,8 @@ The reference is Photomator: dark, calm, the photo takes the main place. One win
 
 ```
 ┌──────────────┬──────────────────────────────────────┬──────────────────┐
-│ PHOTOS       │                                      │ Edit     Film    │
-│  Recents     │                                      │ Crop     Retouch │
+│ PHOTOS       │                                      │ Edit Masks Film  │
+│  Recents     │                                      │ Crop Retouch     │
 │  Favorites   │                                      ├──────────────────┤
 │  Albums ▸    │                                      │ histogram        │
 │              │              photo                   │ ▾ Light          │
@@ -174,6 +178,22 @@ Crop with aspect ratios, rotation, horizon straightening, flipping, vertical and
 
 The whole frame is shown and the crop stays inside it: what perspective pushes out of the frame can't be cropped back in **[my decision]**.
 
+### The Masks tab (Masks)
+
+A mask is a part of the photo with changes of its own: light, color, texture, clarity, dehaze and sharpness, added to those of the Edit tab.
+
+**[my decisions, 2026-12-28]**
+- A mask is one shape, a linear gradient, an ellipse, the subject, people or nothing, and strokes of the brush over it, which add or erase. At most eight on a photo.
+- Outside a mask nothing changes that could be seen. A mask over the whole photo gives what the same sliders on the Edit tab give. Where masks lie over each other their changes add up, no further than a slider goes.
+- Inverting turns the mask into its opposite; what is painted afterwards still adds.
+- Masks stay on the same thing in the photo when it's cropped, turned or straightened.
+- The subject and people are found on the Mac, without the network. What was found is kept with the edits, so another version of macOS doesn't change an old photo. Its edge can be corrected with the brush.
+- A red wash shows the mask while it's painted or dragged, while it changes nothing yet, and when it's switched on.
+- Curve, mixer, color grading, film, halation and grain have no masks. On film, masks change the light the film gets.
+- The tab says that only the still of a Live Photo is changed by masks.
+- Keys: M opens and leaves the tab, O shows the wash, X changes between brush and eraser, `[` and `]` change the size, with Shift the hardness, Delete deletes the selected mask.
+- With five tabs the panel is at least 340 points wide.
+
 ### The Retouch tab (Retouch)
 
 One brush: size and hardness. Paint over a spot and it is restored from its surroundings. Each stroke is a separate point on the photo, it can be selected and deleted, and is one undo step. There is no Done or Cancel.
@@ -195,8 +215,8 @@ Working space: linear Rec.2020, 16-bit floating point, highlights brighter than 
  2 Retouch         patches in original coordinates
  3 Noise           reduction on source pixels
  4 Geometry        manual distortion, perspective, rotation, crop
- 5 Light & color   white balance, exposure, tones, mixer, vibrance
- 6 Effects         texture, clarity, dehaze, sharpening, vignette
+ 5 Light & color   white balance, exposure, tones, mixer, vibrance   ┐ with the changes
+ 6 Effects         texture, clarity, dehaze, sharpening, vignette    ┘ inside masks
  7 Halation        in linear light, before development
  8 Film            layer exposure → crystal development (grain) → print
    or neutral development on a virtual emulsion
@@ -234,6 +254,7 @@ Working space: linear Rec.2020, 16-bit floating point, highlights brighter than 
 - **Film for HEIC, JPEG and PNG:** before stage 7 the camera tone curve is approximately removed, otherwise contrast would stack twice. iPhone local processing cannot be fully undone, so film from RAW will be more accurate.
 - **Neutral development** for RAW: an S-curve with a soft roll-off into white, middle gray stays in place.
 - When film is on, the tone curve is set by the film and paper, and neutral development is not applied.
+- **Masks** are worked out for each rendered pixel from its place on the photo, so they are the same on the canvas, in tiles of a file and in a thumbnail. All of them are applied in the one pass of light and color.
 
 ### Speed
 
@@ -246,11 +267,14 @@ Speed is tuned for an M4 Pro **[user's decision, 2026-12-24]**.
 | Operation (24 MP HEIC, canvas 3024×1964, M4 Pro) | Target |
 | --- | --- |
 | Light, color, film, halation, grain, curve: slider → frame, p95 | ≤ 16 ms |
+| The same inside a mask, painting a mask and dragging a gradient, p95: with eight masks, on film with four / on film with eight | ≤ 16 ms / ≤ 20 ms |
 | Noise, perspective: slider → frame, p95 | ≤ 50 ms |
 | Retouch stroke up to 200 px | ≤ 300 ms |
 | Open HEIC 24 MP: first image / final | ≤ 100 ms / ≤ 500 ms |
 | Open ProRAW 48 MP: first image / final | ≤ 100 ms / ≤ 2 s |
 | Export JPEG with film, grain, halation | ≤ 3 s |
+| Batch export with film, each photo | ≤ 0.7 s |
+| Light slider while a batch is exported, p95 | ≤ 33 ms |
 | Scrolling a grid of 2,000 frames | no dropped frames |
 
 These are targets, not measurements. They are checked by an automated speed test on a Release build; if a target is unreachable, a report about it goes to the user rather than the target being silently changed.
@@ -338,7 +362,7 @@ Edits are a set of settings, not pixels. The original is never changed.
 
 ### Files on disk
 
-- A file `IMG_0001.HEIC.retusor` is created next to the photo: JSON with the format version, engine version, full values of the settings of changed groups, retouch strokes and a random number for the grain pattern.
+- A file `IMG_0001.HEIC.retusor` is created next to the photo: JSON with the format version, engine version, full values of the settings of changed groups, retouch strokes, masks and a random number for the grain pattern.
 - **Stability of appearance [my decision]:** values are saved in full, so new default values do not change old edits. But if a formula itself is improved, old photos may change slightly: previous shader versions are not kept. For a personal app this is cheaper than maintaining all engine versions.
 - Writing is automatic: 0.5 s after the last change, when switching photos and on quit. The write is atomic.
 - The file appears only after the first edit and is deleted on a full reset.
@@ -352,6 +376,7 @@ Edits are a set of settings, not pixels. The original is never changed.
 
 - While work is in progress, edits are kept in the app's data.
 - They get into the library only on the Save to Photos command **[my decision]**: the finished frame plus the settings, to continue later. Reverting to the original is the standard one, by means of Photos.
+- **Several photos at once [user's decision, 2026-12-28]:** the app asks once, then saves them one after another. Photos without unsaved edits are skipped. One that was edited in another app, or waits for an answer, is left alone and named **[my decision]**.
 - Saved as HEIC where Photos takes it, full size, quality 0.9, with all metadata, whatever the export options are **[my decision]**.
 - **The photo has already been edited in Photos or another app [my decision]:** the current appearance opens, as in the library itself. The Start from Original button takes the source file, including RAW; before saving such a variant the app warns that the previous edits will be replaced. The camera's own automatic adjustments don't count as edits.
 - **Divergence:** if a photo was changed in the library after the last save, and the app has unsaved edits, the app asks which to keep. Without unsaved edits the library wins.
@@ -370,8 +395,8 @@ Edits are a set of settings, not pixels. The original is never changed.
 
 ### Presets and copying
 
-- A preset is a named set of settings. When saving, groups are selected: light, color, curve, mixer, color grading, effects, detail, film, halation, grain. Crop and retouching are not part of presets.
-- `⌘C` copies a photo's edits, `⌘V` pastes onto one or several selected ones. `⇧⌘C` opens group selection; by default crop and retouching are off.
+- A preset is a named set of settings. When saving, groups are selected: light, color, curve, mixer, color grading, effects, detail, film, halation, grain. Crop, masks and retouching are not part of presets.
+- `⌘C` copies a photo's edits, `⌘V` pastes onto one or several selected ones. `⇧⌘C` opens group selection; by default crop, masks and retouching are off.
 - Pasting onto several photos is undone in one action.
 - Several example presets with films are shipped.
 
@@ -379,6 +404,7 @@ Edits are a set of settings, not pixels. The original is never changed.
 - The chosen groups replace those of the other photo, also where they are at their defaults. White balance is a group of its own, apart from Color; HDR goes with Light. A preset holds neither optics, crop nor retouching.
 - A white balance in kelvins stays one between RAW files. On other photos it becomes the same shift from the light the photo was taken in.
 - Retouch strokes are pasted only onto photos of the same shape, and look for their sources there.
+- Masks are pasted only onto photos of the same shape, and found subjects and people never, as they are elsewhere there; a message says so **[2026-12-28]**.
 - The copy is forgotten when the app quits; presets are for keeping.
 - Undo in the grid takes back the last paste or preset made in the folder or album on screen, group by group: what was changed since stays. It lasts until the app quits.
 - Photos that can only be viewed, or were also edited elsewhere and wait for an answer, are left alone, and a message says how many. For Apple Photos the edits stay in the app until Save to Photos.
@@ -387,6 +413,14 @@ Edits are a set of settings, not pixels. The original is never changed.
 ## 10. Export
 
 A single photo: format, quality, long-side size, profile (sRGB, Display P3, Adobe RGB), capture metadata. By default all of it is kept, including geolocation; both the metadata as a whole and geolocation separately can be turned off in settings **[user's decision]**. The picture is rendered at the file's size with the same shaders as the view, so a smaller file looks like the preview. An existing file is not overwritten without asking.
+
+**Several photos [user's decision, 2026-12-28]** selected in the grid go to one folder with the same options, or to Apple Photos (section 9).
+
+**[my decisions, 2026-12-28]**
+- They are written one after another in the order of the grid, while the app goes on being used. Each goes out with its edits as they are when its turn comes.
+- A name in use gets a number, `IMG_0001-2.jpg`; no file is ever replaced.
+- A photo that can't be exported is left out, and named at the end with the reason. Without space or without the folder the export stops.
+- Canceled, it keeps the finished files and leaves no half of one. Quitting asks first.
 
 ## 11. Code structure
 
@@ -397,6 +431,7 @@ A single photo: format, quality, long-side size, profile (sRGB, Display P3, Adob
 | `Edits` | settings model, versions, history, presets, copying | Metal |
 | `Library` | folders, Photos, thumbnails, edit files | interface |
 | `Retouch` | strokes and patch computation | interface |
+| `Subjects` | finding the subject and people in a picture | files, interface, Metal |
 | `Export` | encoding and metadata | interface |
 | `UI` | window, panels, canvas, grid | engine internals |
 
@@ -438,6 +473,7 @@ After each stage the app builds, runs and is useful by itself. A plan is written
 | **2. Film** | Profile converter, film, halation, grain, "Film" tab | The reference, grain and halation checks pass, the user has looked at the result |
 | **3. Library** | Folders, Photos, grid, filmstrip, thumbnails | 2,000 frames scroll smoothly, an edit is saved to Photos, opens again, a Live Photo stays live |
 | **4. Retouching and presets** | Brush, presets, copying | Edits are transferred to selected frames, retouching meets the target |
+| **Version 0.8** | Masks, export and saving of several photos | Masks keep their place and meet the targets, a batch never overwrites or loses anything |
 
 ## 14. Left to the implementer's discretion
 
