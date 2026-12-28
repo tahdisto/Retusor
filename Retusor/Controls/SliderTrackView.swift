@@ -103,6 +103,17 @@ struct SliderTrackView: View {
         .frame(height: 22)
         // Its own arrow, so a cursor left behind by something else (a label's left-right scrub cursor) doesn't stay.
         .pointerStyle(.default)
-        .accessibilityElement()
+    }
+}
+
+extension View {
+    /// What VoiceOver meets in place of a slider drawn here: the system's own. The drawn one would be "unknown" to it.
+    func spokenAsSlider(_ title: String, value: Double, in range: ClosedRange<Double>, format: FloatingPointFormatStyle<Double> = .number.precision(.fractionLength(0)),
+                        set: @escaping (Double) -> Void, step: @escaping (_ up: Bool) -> Void) -> some View {
+        accessibilityRepresentation {
+            Slider(value: Binding(get: { value }, set: { set($0) }), in: range) { Text(title) }
+                .accessibilityValue(Text(value, format: format))
+                .accessibilityAdjustableAction { step($0 == .increment) }
+        }
     }
 }

@@ -84,7 +84,7 @@ import Testing
         let small = try #require(ThumbnailReader.decoded(url)), draft = try #require(await thumbnails.draft(small, document)), real = try #require(await thumbnails.picture(url, document))
         #expect(draft.isDraft && abs(Double(draft.size.width) / Double(draft.size.height) - Double(real.size.width) / Double(real.size.height)) < 0.02)
         let difference = mean(draft) - mean(real)
-        #expect(max(abs(difference.x), abs(difference.y), abs(difference.z)) < 12, "\(difference)")
+        #expect(max(abs(difference.x), abs(difference.y), abs(difference.z)) < 12, "The small one \(mean(small)), the draft \(mean(draft)), the real one \(mean(real))")
     }
 
     @Test func proRawOnFilmIsReadForFilm() {

@@ -168,7 +168,7 @@ final class GridKeeper: NSObject, NSCollectionViewDataSource, NSCollectionViewDe
             isFirst = false
             takeKeyboard()
         }
-        collection.setAccessibilityValue("\(list.count) photos")
+        collection.setAccessibilityValue(list.count == 1 ? "1 photo" : "\(list.count.formatted()) photos")
     }
 
     private func select(_ selection: IndexSet, _ current: PhotoID?) {

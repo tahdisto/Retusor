@@ -43,7 +43,7 @@ struct PresetSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             Text(isNew ? "Save as Preset" : "Rename Preset").font(.headline)
             VStack(alignment: .leading, spacing: 4) {
-                TextField("Name", text: $name, prompt: Text("Name")).textFieldStyle(.roundedBorder).labelsHidden().focused($isNaming)
+                TextField("Name", text: $name, prompt: Text("Name")).textFieldStyle(.roundedBorder).labelsHidden().accessibilityLabel("Name").focused($isNaming)
                 if let taken {
                     Text(isNew ? "There's already a preset called “\(taken.name)”. This one takes its place." : "There's already a preset called “\(taken.name)”.")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)

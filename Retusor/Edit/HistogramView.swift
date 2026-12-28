@@ -27,6 +27,7 @@ struct HistogramView: View {
         .clipShape(.rect(cornerRadius: 5))
         .accessibilityElement()
         .accessibilityLabel("Histogram")
+        .accessibilityAddTraits(.isImage)
         .overlay(alignment: .top) {
             HStack {
                 mark("Show Clipped Shadows", isOn: $model.showsClippedShadows, share: model.histogram?.clippedShadows, color: .blue)

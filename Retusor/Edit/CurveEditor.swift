@@ -55,20 +55,18 @@ struct CurveEditor: View {
         .clipShape(.rect(cornerRadius: 5))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Curve")
-        // The parametric curve has its sliders; the others are changed by their points.
-        .accessibilityHidden(page == .parametric)
         .accessibilityChildren {
             ForEach(Array(page.points(of: curve).enumerated()), id: \.offset) { index, point in
                 Rectangle()
-                    .accessibilityLabel("Point at \(Int((point.x * 255).rounded()))")
-                    .accessibilityValue("\(Int((point.y * 255).rounded()))")
-                    .accessibilityAdjustableAction { direction in
-                        model.change { page.movePoint(index, by: direction == .increment ? 0.02 : -0.02, in: &$0.curve) }
-                    }
+                    .spokenAsSlider("Point at \(Int((point.x * 255).rounded()))", value: (point.y * 255).rounded(), in: 0...255,
+                                    set: { value in model.change { page.movePoint(index, by: value / 255 - point.y, in: &$0.curve) } },
+                                    step: { up in model.change { page.movePoint(index, by: up ? 0.02 : -0.02, in: &$0.curve) } })
                     .accessibilityAction(named: "Remove Point") { model.change { page.removePoint(at: CGPoint(x: point.x, y: point.y), from: &$0.curve) } }
             }
         }
         .accessibilityAction(named: "Add Point") { model.change { page.addPoint(to: &$0.curve) } }
+        // The parametric curve has its sliders; the others are changed by their points. Last, as an action after it shows it again.
+        .accessibilityHidden(page == .parametric)
     }
 
     private func end() {

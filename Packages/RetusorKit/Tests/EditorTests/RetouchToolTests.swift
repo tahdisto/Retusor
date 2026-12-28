@@ -55,6 +55,46 @@ import Testing
         #expect(strokes.count == 1)
     }
 
+    /// Whatever was done before, every stroke in the picture has its mark, and views are told when marks change.
+    @Test func marksAreNeverLost() async throws {
+        final class Told: @unchecked Sendable { var isTrue = false }
+        // The same numbers every time.
+        var dice: UInt64 = 7
+        func number(_ range: ClosedRange<Double>) -> Double {
+            dice = dice &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return range.lowerBound + Double(dice >> 33) / Double(1 << 31) * (range.upperBound - range.lowerBound)
+        }
+        func spot() -> CGPoint { CGPoint(x: number(0...640), y: number(0...400)) }
+        for step in 0..<150 {
+            let before = tool.marks, told = Told()
+            withObservationTracking { _ = tool.marks } onChange: { told.isTrue = true }
+            switch Int(number(0...14.99)) {
+            case 0...4:
+                if tool.press(at: spot(), reach: 24) { tool.drag(to: spot()) }
+                tool.release()
+            case 5: if tool.press(at: spot(), reach: 24) { tool.drag(to: spot()) }
+            case 6: tool.cancelStroke()
+            case 7: tool.hover(at: spot(), reach: 24)
+            case 8: model.undo()
+            case 9: model.redo()
+            case 10: tool.showsMarks.toggle()
+            case 11: model.showsOriginal.toggle()
+            case 12: model.viewport.magnify(by: number(0.5...2), at: spot(), canvas: model.canvasSize, output: model.pictureSize)
+            case 13: await model.open(url, as: .file(url))
+            default:
+                tool.close()
+                tool.open()
+            }
+            #expect(tool.marks == before || told.isTrue, "step \(step)")
+            guard step % 10 == 9 else { continue }
+            tool.release()
+            tool.hover(at: nil, reach: 0)
+            (tool.showsMarks, model.showsOriginal) = (true, false)
+            #expect(tool.marks.count == strokes.count - tool.outside, "step \(step)")
+        }
+        #expect(strokes.count > 5)
+    }
+
     @Test func aHandThatClicksMovesALittle() {
         paint([(120, 100), (122, 101), (123, 103)])
         #expect(strokes[0].points == [CGPoint(x: 100, y: 100)])

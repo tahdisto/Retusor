@@ -59,9 +59,7 @@ struct SliderRow: View {
                 .scrubbable(value, step: step, onBegin: begin, onChange: { set(clamped($0)) }, onEnd: end)
             SliderTrackView(fraction: scale.fraction(of: value, in: range), origin: hasMiddle && range.lowerBound < 0 ? scale.fraction(of: 0, in: range) : nil, colors: track.colors?.map { Color(nsColor: $0) },
                             onBegin: begin, onChange: { set(clamped((scale.value(at: $0, in: range) / step).rounded() * step)) }, onEnd: end, onReset: reset)
-                .accessibilityLabel(title)
-                .accessibilityValue(Text(value, format: format))
-                .accessibilityAdjustableAction { direction in set(scale.stepped(value, up: direction == .increment, in: range, step: step)) }
+                .spokenAsSlider(title, value: value, in: range, format: format, set: { set(clamped($0)) }, step: { set(scale.stepped(value, up: $0, in: range, step: step)) })
             NumberField(title: title, value: value, decimals: decimals, step: decimals == 2 ? 0.1 : step, visit: model.visit) { set(clamped($0)) }
                 .frame(width: 44)
         }

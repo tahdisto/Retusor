@@ -42,9 +42,8 @@ struct GradingSection: View {
                             onChange: { fraction in model.change { $0[keyPath: luminance.path] = SliderScale.linear.value(at: fraction, in: luminance.range).rounded() } },
                             onEnd: model.endDrag, onReset: { model.change { $0[keyPath: luminance.path] = 0 } })
                 .help(luminance.help)
-                .accessibilityLabel("\(title) Luminance")
-                .accessibilityValue(Text(wheel.luminance, format: .number.precision(.fractionLength(0))))
-                .accessibilityAdjustableAction { direction in model.change { $0[keyPath: luminance.path] += direction == .increment ? 5 : -5 } }
+                .spokenAsSlider("\(title) Luminance", value: wheel.luminance, in: luminance.range, set: { value in model.change { $0[keyPath: luminance.path] = value } },
+                                step: { up in model.change { $0[keyPath: luminance.path] = SliderScale.linear.stepped(wheel.luminance, up: up, in: luminance.range, step: 1) } })
             number("L", "\(title) Luminance", wheel.luminance, luminance.range) { value in model.change { $0[keyPath: luminance.path] = value } }
         }
     }
