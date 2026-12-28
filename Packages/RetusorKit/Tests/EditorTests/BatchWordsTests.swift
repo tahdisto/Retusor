@@ -61,4 +61,14 @@ import Testing
         #expect(saved(2, untouched: 3, wasCanceled: true) == "Canceled. 2 of 5 photos were saved to Apple Photos. What wasn't saved is kept in Retușor.")
         #expect(saved(1, (0..<4).map { ("IMG_\($0)", .failed("Reason \($0).")) }).contains("2 more photos couldn't be saved.") )
     }
+
+    @Test func whatIsAskedAndShown() {
+        #expect(BatchWords.waiting(17, isSaving: false) == "17 photos are still to be exported.")
+        #expect(BatchWords.waiting(1, isSaving: true) == "1 photo is still to be saved to Apple Photos.")
+        #expect(BatchWords.export(1) == "Export…" && BatchWords.export(1200) == "Export \(1200.formatted()) Photos…")
+        #expect(BatchWords.save(0) == "Save to Photos" && BatchWords.save(24) == "Save 24 Photos to Apple Photos")
+        #expect(BatchWords.question(24) == "Save the edits of 24 photos to Apple Photos?" && BatchWords.question(1) == "Save the edits of this photo to Apple Photos?")
+        #expect(BatchWords.place(.init(done: 6, total: 24, name: "a", part: 0.5)) == "7 of 24")
+        #expect(Batch.Progress(done: 6, total: 24, name: "a", part: 0.5).whole == 6.5 / 24 && Batch.Progress(done: 0, total: 0, name: "", part: 0).whole == 0)
+    }
 }

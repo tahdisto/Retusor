@@ -21,6 +21,11 @@ struct MessageView: View {
                         }
                         .buttonStyle(.glass).buttonBorderShape(.capsule).controlSize(.small)
                     }
+                    if let action = message.action { Button(action.title, action: action.perform).buttonStyle(.glass).buttonBorderShape(.capsule).controlSize(.small) }
+                    if message.isLasting {
+                        Button { state.message = nil } label: { Label("Dismiss", systemImage: "xmark").labelStyle(.iconOnly).frame(width: 20, height: 20).contentShape(.rect) }
+                            .buttonStyle(.plain).help("Dismiss")
+                    }
                 }
                 .font(.callout)
                 .padding(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
@@ -29,7 +34,7 @@ struct MessageView: View {
                 // The brush ends here.
                 .pointerStyle(.default)
                 .task(id: Lasting(message: message.id, isHovered: isHovered)) {
-                    guard !isHovered else { return }
+                    guard !isHovered, !message.isLasting else { return }
                     // Longer if there's something to press.
                     try? await Task.sleep(for: .seconds(message.undo == nil ? 6 : 12))
                     if !Task.isCancelled, state.message?.id == message.id { state.message = nil }

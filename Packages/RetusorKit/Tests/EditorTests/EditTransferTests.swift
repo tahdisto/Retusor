@@ -298,7 +298,7 @@ import UniformTypeIdentifiers
         try Data("{".utf8).write(to: sidecar(damaged))
         func words(_ item: PhotoItem) async -> String { TransferWords.copied(await transfer.copy(from: item, EditGroup.usual), name: nil) }
         #expect(await words(newer) == "This photo's edits can't be copied. They were made with a newer version of Retușor.")
-        #expect(await words(damaged) == "This photo's edits can't be copied. The file with them is damaged.")
+        #expect(await words(damaged) == "This photo's edits can't be copied. The file with its edits is damaged.")
         #expect(exists(sidecar(damaged)))
         guard case .file(let url) = try file("in.png", in: folder).id else { return }
         library.put("one", url)

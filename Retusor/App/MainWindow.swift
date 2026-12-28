@@ -43,6 +43,7 @@ struct MainWindow: View {
             return true
         }
         .sheet(isPresented: $state.exports) { ExportSheet(state: state, model: model) }
+        .sheet(item: $state.batchRequest) { BatchSheet(state: state, request: $0) }
         .sheet(item: $state.copies) { CopySheet(state: state, request: $0) }
         .sheet(item: $state.presetSheet) { PresetSheet(state: state, purpose: $0) }
         .sheet(isPresented: $state.picksFromPhotos) {
@@ -155,10 +156,26 @@ struct MainWindow: View {
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
+        if state.isBatching, let batch = state.batch {
+            ToolbarItem(placement: .primaryAction) { BatchProgress(batch: batch) }
+            ToolbarSpacer(.fixed, placement: .primaryAction)
+        }
         if state.mode == .grid {
             ToolbarItem(placement: .primaryAction) {
                 Menu("Sort", systemImage: "arrow.up.arrow.down") { SortPicker(browser: state.browser) }
                     .disabled(state.browser.state != .photos || !state.browser.canSort).help("Choose the order of the photos")
+            }
+            ToolbarSpacer(.fixed, placement: .primaryAction)
+            if state.isInLibrary {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Save to Photos", systemImage: "photo.badge.checkmark") { state.saveEdits() }
+                        .disabled(!state.canBatch).help("Save the edits of the selected photos to Apple Photos (⌘S)")
+                }
+            }
+            ToolbarItem(placement: .primaryAction) {
+                Button("Export", systemImage: "square.and.arrow.up") { state.askHowToExport() }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!state.canBatch).help("Save the selected photos to files (⇧⌘E)")
             }
         } else {
             ToolbarItem(placement: .navigation) {
@@ -192,6 +209,28 @@ struct MainWindow: View {
                     .buttonStyle(.borderedProminent)
                     .disabled(model.phase != .ready).help("Save the finished photo to a file (⇧⌘E)")
             }
+        }
+    }
+}
+
+/// How far the batch is. In the toolbar it covers no photos, however long it takes.
+private struct BatchProgress: View {
+    let batch: Batch
+
+    var body: some View {
+        if let progress = batch.progress {
+            let title = "\(batch.isSaving ? "Saving" : "Exporting") \(BatchWords.place(progress))"
+            HStack(spacing: 8) {
+                ProgressView(value: progress.whole).progressViewStyle(.circular).controlSize(.small).accessibilityLabel(title)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(title).monospacedDigit()
+                    Text(progress.name.isEmpty ? " " : progress.name).foregroundStyle(.secondary).truncationMode(.middle)
+                }
+                .font(.caption).lineLimit(1).frame(width: 130, alignment: .leading)
+                Button("Cancel", systemImage: "xmark") { batch.cancel() }.labelStyle(.iconOnly).buttonStyle(.borderless).help("Cancel. What's finished stays.")
+            }
+            .padding(.horizontal, 10)
+            .help(progress.name)
         }
     }
 }

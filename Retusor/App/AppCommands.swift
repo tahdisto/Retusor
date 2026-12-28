@@ -43,13 +43,18 @@ private struct FileItems: View {
         Button("Show in Finder", systemImage: "finder") { NSWorkspace.shared.activateFileViewerSelecting(state.shownFiles) }
             .disabled(state.shownFiles.isEmpty)
         Divider()
-        Button("Save to Photos", systemImage: "photo.badge.checkmark") { state.saveToPhotos() }
+        // In the grid for all that are selected.
+        Button(BatchWords.save(state.isInLibrary ? selected : 0), systemImage: "photo.badge.checkmark") { state.saveEdits() }
             .keyboardShortcut("s")
-            .disabled(!state.canEdit || !(model.canSaveToPhotos || model.needsAccessToSave))
-        Button("Export…", systemImage: "square.and.arrow.up") { state.exports = true }
+            .disabled(state.mode == .grid ? !state.canBatch || !state.isInLibrary : !state.canEdit || !(model.canSaveToPhotos || model.needsAccessToSave))
+        Button(BatchWords.export(selected), systemImage: "square.and.arrow.up") { state.askHowToExport() }
             .keyboardShortcut("e", modifiers: [.command, .shift])
-            .disabled(!state.canEdit)
+            .disabled(state.mode == .grid ? !state.canBatch : !state.canEdit)
+        // The toolbar has it as well, but isn't always there.
+        if state.isBatching { Button("Cancel \(state.batch?.isSaving == true ? "Saving" : "Exporting")", systemImage: "xmark") { state.batch?.cancel() } }
     }
+
+    private var selected: Int { state.mode == .grid ? state.browser.selection.count : 0 }
 }
 
 /// Photos opened one by one. The system makes this menu only for apps with documents.

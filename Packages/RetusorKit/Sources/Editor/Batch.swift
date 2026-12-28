@@ -20,6 +20,8 @@ import Observation
         public var name: String
         /// Of that photo, from 0 to 1.
         public var part: Double
+        /// Of all of them.
+        public var whole: Double { total > 0 ? (Double(done) + part) / Double(total) : 0 }
     }
 
     public enum Reason: Hashable, Sendable {
@@ -86,6 +88,11 @@ import Observation
 
     /// Nil when there's nothing to do.
     public private(set) var progress: Progress?
+    public var isSaving: Bool { progress != nil && outcome.job == .photos }
+    /// How many come after the one under way.
+    public var waiting: Int { progress.map { isEnding ? 0 : $0.total - $0.done - 1 } ?? 0 }
+    /// The photo under way is the last.
+    private var isEnding = false
 
     @ObservationIgnored let preparer: PhotoPreparer
     @ObservationIgnored var write: Write
@@ -119,7 +126,7 @@ import Observation
             return outcome
         }
         progress = Progress(done: 0, total: items.count, name: "", part: 0)
-        (self.items, outcome, lost) = (items, Outcome(job: job), [])
+        (self.items, outcome, lost, isEnding) = (items, Outcome(job: job), [], false)
         let activity = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "Going through many photos")
         preparer.clear()
         if job == .photos {
@@ -135,7 +142,7 @@ import Observation
         ProcessInfo.processInfo.endActivity(activity)
         model.savesMany = false
         outcome.untouched = items.count - outcome.done.count - outcome.left.count - outcome.unneeded
-        outcome.wasCanceled = work.isCancelled && outcome.untouched > 0
+        outcome.wasCanceled = (work.isCancelled || isEnding) && outcome.untouched > 0
         (progress, self.work, ahead, self.items) = (nil, nil, nil, [])
         return outcome
     }
@@ -156,6 +163,12 @@ import Observation
         ahead?.cancel()
     }
 
+    /// What's under way is still finished, and nothing after it is begun.
+    public func finish() {
+        isEnding = true
+        ahead?.cancel()
+    }
+
     /// The same photos, or the folder they go to, under another path.
     public func folderMoved(from old: URL, to new: URL) {
         guard progress != nil else { return }
@@ -172,13 +185,13 @@ import Observation
 
     private func goThrough() async {
         if case .folder(let folder, _) = outcome.job { taken = await TakenNames.inside(folder) }
-        for index in items.indices {
+        for index in items.indices where !isEnding {
             progress = Progress(done: index, total: items.count, name: items[index].name ?? "", part: 0)
             do {
                 let (photo, document) = try await take(index)
                 defer { photo.done() }
                 progress?.name = photo.name
-                if index + 1 < items.count { ahead = Task { try await preparer.prepare(items[index + 1], for: edits(of: items[index + 1])) } }
+                if index + 1 < items.count, !isEnding { ahead = Task { try await preparer.prepare(items[index + 1], for: edits(of: items[index + 1])) } }
                 try await put(photo, document, index)
                 outcome.done.append(items[index].id)
             } catch is NothingToDo {

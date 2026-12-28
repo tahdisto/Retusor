@@ -34,6 +34,12 @@ enum CenterMode { case grid, photo }
     let presets: PresetShelf
     let browser: PhotoBrowser
     let loader: ThumbnailLoader
+    let folders: FolderAccess
+    /// Made when it's first needed.
+    var batch: Batch?
+    /// While it runs. How far it is changes many times a second, which only what shows that should follow.
+    var isBatching = false
+    @ObservationIgnored var batchWork: Task<Void, Never>?
     private let edited: EditedThumbnails
     private(set) var mode = CenterMode.grid
     var showsSidebar = AppState.isShown("sidebar") {
@@ -102,8 +108,11 @@ enum CenterMode { case grid, photo }
     /// The one a command about a photo is for.
     var shownPhoto: PhotoID? { mode == .photo ? centered : browser.current }
     /// Something is asked over the window, which waits for it.
-    var hasSheet: Bool { exports || picksFromPhotos || copies != nil || presetSheet != nil || isAsking || panels > 0 }
+    var hasSheet: Bool { exports || batchRequest != nil || picksFromPhotos || copies != nil || presetSheet != nil || isAsking || panels > 0 }
     var copies: CopyRequest?
+    var batchRequest: BatchRequest?
+    /// Where many photos were exported to last, as long as it can be reached.
+    var exportFolder: URL?
     var presetSheet: PresetSheet.Purpose?
     /// The preset under the pointer, and what's about to be shown because of it.
     @ObservationIgnored var pointedAt: UUID?
@@ -120,7 +129,7 @@ enum CenterMode { case grid, photo }
     /// The system's windows for files that are open. They have a process of their own, and keys told to a menu would be taken
     /// from what's typed there.
     private var panels = 0
-    private func whileAsking<Answer>(_ ask: () async -> Answer) async -> Answer {
+    func whileAsking<Answer>(_ ask: () async -> Answer) async -> Answer {
         panels += 1
         defer { panels -= 1 }
         return await ask()
@@ -146,6 +155,7 @@ enum CenterMode { case grid, photo }
             try files.createDirectory(at: support, withIntermediateDirectories: true)
             let renderer = try Renderer(device: device), retoucher = try Retoucher(device: device)
             let store = EditStore(appData: support.appending(path: "Edits", directoryHint: .isDirectory)), folders = FolderAccess(storage: support.appending(path: "Folders.plist"))
+            self.folders = folders
             let library = ApplePhotos(), copies = URL.cachesDirectory.appending(path: "OpenPhotos", directoryHint: .isDirectory)
             let thumbnails = ThumbnailCache(folder: URL.cachesDirectory.appending(path: "Thumbnails", directoryHint: .isDirectory))
             model = EditorModel(renderer: renderer, decoder: PhotoDecoder(device: device), store: store, exporter: PhotoExporter(renderer: renderer, device: device, retoucher: retoucher), folders: folders,
@@ -172,9 +182,10 @@ enum CenterMode { case grid, photo }
             }
             thumbnails.trim()
             // The last run's.
-            try? files.removeItem(at: copies)
-            browser.folderMoved = { [model, transfer] old, new in
+            for old in [copies, Self.batchCopies] { try? files.removeItem(at: old) }
+            browser.folderMoved = { [model, transfer, weak self] old, new in
                 transfer.folderMoved(from: old, to: new)
+                self?.batch?.folderMoved(from: old, to: new)
                 Task { await model.folderMoved(from: old, to: new) }
             }
             transfer.isPhotoShown = { [weak self] in self?.mode == .photo }

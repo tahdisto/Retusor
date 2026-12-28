@@ -10,6 +10,10 @@ extension AppState {
         let id = UUID()
         var text: String
         var undo: (() -> Void)?
+        /// Something else to go on with.
+        var action: (title: String, perform: () -> Void)?
+        /// It stays until it's closed: it comes when the person may be looking elsewhere.
+        var isLasting = false
         /// That's for photos in the grid, and in a photo there's its own undo.
         var isOfGrid = false
         /// Where that was done. Elsewhere, undo would take back something else.
@@ -28,7 +32,7 @@ extension AppState {
     /// The JPEG of a RAW pair is one of its own, though the list finds the RAW by it.
     /// Right after an arrow key that's the next one, while the last one's edits are still being written.
     private var openItem: PhotoItem? { (wanted ?? model.openID).map { id in browser.list.index(of: id).map { browser.list[$0] }.flatMap { $0.id == id ? $0 : nil } ?? PhotoItem(id: id, name: title) } }
-    private var selectedItems: [PhotoItem] { browser.selection.filter { $0 < browser.list.count }.map { browser.list[$0] } }
+    var selectedItems: [PhotoItem] { browser.selection.filter { $0 < browser.list.count }.map { browser.list[$0] } }
     /// The one that was selected last.
     private var currentItem: PhotoItem? {
         guard let index = browser.current.flatMap({ browser.list.index(of: $0) }), browser.selection.contains(index) else { return selectedItems.first }

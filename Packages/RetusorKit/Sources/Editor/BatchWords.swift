@@ -1,10 +1,23 @@
 import Foundation
 import Library
 
-/// What's said once many photos were gone through.
+/// What's said of many photos, while the batch goes through them and after that.
 public enum BatchWords {
     /// Names listed for one reason, and reasons that concern only a photo or two.
     private static let names = 5, reasons = 2
+
+    /// The commands' names, for as many as are selected.
+    public static func export(_ count: Int) -> String { count > 1 ? "Export \(count.formatted()) Photos…" : "Export…" }
+    public static func save(_ count: Int) -> String { count > 1 ? "Save \(count.formatted()) Photos to Apple Photos" : "Save to Photos" }
+
+    public static func question(_ count: Int) -> String { "Save the edits of \(count == 1 ? "this photo" : "\(count.formatted()) photos") to Apple Photos?" }
+
+    public static func place(_ progress: Batch.Progress) -> String { "\(min(progress.done + 1, progress.total).formatted()) of \(progress.total.formatted())" }
+
+    /// Asked before the app quits.
+    public static func waiting(_ count: Int, isSaving: Bool) -> String {
+        "\(count.formatted()) \(count == 1 ? "photo is" : "photos are") still to be \(isSaving ? "saved to Apple Photos" : "exported")."
+    }
 
     public static func said(_ outcome: Batch.Outcome) -> String {
         let done = outcome.done.count, total = done + outcome.left.count + outcome.untouched, isSaving = outcome.job == .photos

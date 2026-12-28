@@ -11,20 +11,7 @@ struct ExportSheet: View {
         VStack(spacing: 0) {
             Form {
                 Section("Export") {
-                    Picker("Format", selection: $state.exportOptions.format) {
-                        ForEach(ExportOptions.Format.allCases, id: \.self) { Text($0.title).tag($0) }
-                    }
-                    if state.exportOptions.format.hasQuality {
-                        LabeledContent("Quality") {
-                            HStack {
-                                Slider(value: $state.exportOptions.quality, in: 0.1...1).labelsHidden()
-                                Text(state.exportOptions.quality, format: .percent.precision(.fractionLength(0))).monospacedDigit().frame(width: 44, alignment: .trailing)
-                            }
-                        }
-                    }
-                    Picker("Color Profile", selection: $state.exportOptions.profile) {
-                        ForEach(ExportOptions.Profile.allCases, id: \.self) { Text($0.title).tag($0) }
-                    }
+                    FormatRows(options: $state.exportOptions)
                     if model.isClear {
                         LabeledContent("Background", value: state.exportOptions.format.keepsTransparency ? "Transparent" : "White")
                             .help("PNG and TIFF files can be transparent. In the other formats, what's clear in the photo is white.")
@@ -35,8 +22,7 @@ struct ExportSheet: View {
                     }
                 }
                 Section {
-                    TextField("Long Side", value: $state.exportOptions.longSide, format: .number.grouping(.never), prompt: Text("Full size"))
-                        .help("In pixels. Left empty, the photo keeps its size.")
+                    LongSideField(options: $state.exportOptions)
                     LabeledContent("Size") {
                         let size = state.exportOptions.size(of: model.finishedSize)
                         Text(verbatim: "\(size.width) × \(size.height)").monospacedDigit()
@@ -79,6 +65,36 @@ struct ExportSheet: View {
         .interactiveDismissDisabled(state.isWriting)
         .onAppear { if !state.isWriting { state.exportProblem = nil } }
         .onChange(of: state.exportProblem) { _, problem in if let problem { AccessibilityNotification.Announcement(problem).post() } }
+    }
+}
+
+struct FormatRows: View {
+    @Binding var options: ExportOptions
+
+    var body: some View {
+        Picker("Format", selection: $options.format) {
+            ForEach(ExportOptions.Format.allCases, id: \.self) { Text($0.title).tag($0) }
+        }
+        if options.format.hasQuality {
+            LabeledContent("Quality") {
+                HStack {
+                    Slider(value: $options.quality, in: 0.1...1).labelsHidden()
+                    Text(options.quality, format: .percent.precision(.fractionLength(0))).monospacedDigit().frame(width: 44, alignment: .trailing)
+                }
+            }
+        }
+        Picker("Color Profile", selection: $options.profile) {
+            ForEach(ExportOptions.Profile.allCases, id: \.self) { Text($0.title).tag($0) }
+        }
+    }
+}
+
+struct LongSideField: View {
+    @Binding var options: ExportOptions
+
+    var body: some View {
+        TextField("Long Side", value: $options.longSide, format: .number.grouping(.never), prompt: Text("Full size"))
+            .help("In pixels. Left empty, the photo keeps its size.")
     }
 }
 

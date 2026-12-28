@@ -41,7 +41,7 @@ extension EditorModel {
         guard case .photos(let id) = item.id, let library else {
             switch here {
             case .edits(let document): return ItemEdits(document: document)
-            case .damaged: throw EditTransfer.Left(reason: .failed("The file with them is damaged."))
+            case .damaged: throw EditTransfer.Left(reason: .failed("The file with its edits is damaged."))
             default: return ItemEdits()
             }
         }

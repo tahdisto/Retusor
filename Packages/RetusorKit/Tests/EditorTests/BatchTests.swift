@@ -176,6 +176,25 @@ import UniformTypeIdentifiers
         #expect(await batch.run(.folder(trip, ExportOptions(format: .tiff)), items).done.count == 5)
     }
 
+    /// As before quitting.
+    @Test func endedItFinishesThePhotoUnderWay() async throws {
+        let items = try (0..<5).map { try file("\($0).heic") }, gate = Gate()
+        #expect(batch.waiting == 0)
+        await gate.close()
+        hold(gate)
+        let running = Task { await batch.run(.folder(out, png), items) }
+        #expect(await waits { await gate.arrivals >= 1 })
+        #expect(batch.waiting == 4 && !batch.isSaving)
+        batch.finish()
+        #expect(batch.waiting == 0)
+        await gate.open()
+        let outcome = await running.value
+        #expect(outcome.done == [items[0].id] && outcome.untouched == 4 && outcome.wasCanceled && outcome.left.isEmpty)
+        #expect(names(out) == ["0.png"] && batch.progress == nil && names(copies).isEmpty)
+        // The next one goes through all of them.
+        #expect(await batch.run(.folder(out, png), items).done.count == 5)
+    }
+
     @Test func oneAtATime() async throws {
         let item = try file("a.heic"), gate = Gate()
         await gate.close()

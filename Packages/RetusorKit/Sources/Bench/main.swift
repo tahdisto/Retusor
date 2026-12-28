@@ -248,6 +248,32 @@ let look = try exporter.videoLook(decoded, settings: onFilm, seed: 1), videoFram
 let still = CIContext().createCGImage(videoFrame, from: videoFrame.extent)!, frameImage = CIImage(cgImage: still)
 try await measure("Frame of a Live Photo's video, with film", target: 16, runs: 60, warmUp: 5) { run in _ = try await look.render(frameImage, seconds: Double(run) / 30, scale: 1920.0 / 5712) }
 
+let batchNames = "Batch of 20 HEIC 24 MP with film, each, Light, a batch beside it, slider"
+if filter.map({ batchNames.localizedCaseInsensitiveContains($0) }) ?? true {
+    let store = EditStore(appData: folder.appending(path: "BatchEdits")), out = folder.appending(path: "Out", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+    let model = EditorModel(renderer: try Renderer(device: device), decoder: decoder, store: store, exporter: exporter, folders: FolderAccess(storage: folder.appending(path: "BatchFolders.plist")))
+    let own = PhotoExporter(renderer: try Renderer(device: device), device: device, retoucher: try Retoucher(device: device))
+    let batch = Batch(model: model, exporter: own, decoder: PhotoDecoder(device: device), copies: folder.appending(path: "BatchCopies"))
+    var items: [PhotoItem] = []
+    for number in 0..<20 {
+        let url = folder.appending(path: "batch \(number).heic")
+        try FileManager.default.copyItem(at: heicURL, to: url)
+        var document = EditDocument(seed: UInt32(number))
+        document.settings = onFilm
+        try await store.save(document, for: .file(url))
+        items.append(PhotoItem(id: .file(url), name: url.lastPathComponent))
+    }
+    var times: [Double] = []
+    for _ in 0..<2 { times.append(await milliseconds { _ = await batch.run(.folder(out, ExportOptions()), items) } / Double(items.count)) }
+    report("Batch of 20 HEIC 24 MP with film, each", times: times, target: 700)
+    let running = Task { while !Task.isCancelled { _ = await batch.run(.folder(out, ExportOptions()), items) } }
+    try await slider("Light, a batch beside it,", target: 33) { $0.light.exposure = $1 }
+    running.cancel()
+    batch.cancel()
+    _ = await running.value
+}
+
 /// What the open photo feels while thumbnails of edited ones are made beside it.
 let beside = EditedThumbnails(renderer: try Renderer(device: device), decoder: PhotoDecoder(device: device), retoucher: retoucher), working = Task.detached {
     while !Task.isCancelled { _ = await beside.picture(heicURL, { var document = EditDocument(seed: 1); document.settings.light.exposure = 0.3; return document }()) }

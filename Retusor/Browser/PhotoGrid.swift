@@ -292,6 +292,17 @@ final class GridKeeper: NSObject, NSCollectionViewDataSource, NSCollectionViewDe
             entry.submenu = all
             menu.addItem(entry)
         }
+        if style == .grid, let edits {
+            let export = NSMenuItem(title: BatchWords.export(targets.count), action: edits.canBatch ? #selector(exportPhotos) : nil, keyEquivalent: "")
+            export.representedObject = targets
+            menu.addItem(.separator())
+            if edits.isInLibrary {
+                let save = NSMenuItem(title: BatchWords.save(targets.count), action: edits.canBatch ? #selector(saveEdits) : nil, keyEquivalent: "")
+                save.representedObject = targets
+                menu.addItem(save)
+            }
+            menu.addItem(export)
+        }
         // What's in Apple Photos isn't Finder's.
         if case .file(let clicked) = item.id {
             let selected = style == .grid ? collection.selectionIndexPaths.compactMap { path in if path.item < list.count, case .file(let url) = list[path.item].id { url } else { nil } } : [clicked]
@@ -308,6 +319,8 @@ final class GridKeeper: NSObject, NSCollectionViewDataSource, NSCollectionViewDe
     @objc private func copyEdits(_ sender: NSMenuItem) { if let item = sender.representedObject as? PhotoItem { edits?.copyEdits(of: item) } }
     @objc private func pasteEdits(_ sender: NSMenuItem) { if let items = sender.representedObject as? [PhotoItem] { edits?.pasteEdits(onto: items) } }
     @objc private func applyPreset(_ sender: NSMenuItem) { if let (preset, items) = sender.representedObject as? (Preset, [PhotoItem]) { edits?.apply(preset.edits, preset: preset.name, to: items) } }
+    @objc private func exportPhotos(_ sender: NSMenuItem) { if let items = sender.representedObject as? [PhotoItem] { edits?.askHowToExport(items) } }
+    @objc private func saveEdits(_ sender: NSMenuItem) { if let items = sender.representedObject as? [PhotoItem] { edits?.saveEdits(of: items) } }
     @objc private func showInFinder(_ sender: NSMenuItem) { if let urls = sender.representedObject as? [URL] { NSWorkspace.shared.activateFileViewerSelecting(urls) } }
 }
 

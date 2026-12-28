@@ -94,6 +94,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Saves, and asks what to do if that doesn't work.
     private func mayQuit() async -> Bool {
         let state = AppState.shared, model = state.model
+        guard await state.endBatch() else { return stay() }
         await state.transfer.finish()
         // They can be cancelled in the window. Closed, which is why the app quits, it comes back for that.
         if model.saveProgress != nil || model.exportProgress != nil { state.window?.makeKeyAndOrderFront(nil) }
