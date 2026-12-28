@@ -41,6 +41,25 @@ import UniformTypeIdentifiers
     private func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) }
     private var here: BrowserSource { .folder(trip) }
 
+    /// As on a disk that was full, and has room again later.
+    @Test func editsThatCouldNotBeWrittenAreChangedToo() async throws {
+        let item = try file("a.png"), other = try file("b.png"), app = folder.appending(path: "App")
+        func allow(_ isAllowed: Bool) { for place in [trip, app] { try? FileManager.default.setAttributes([.posixPermissions: isAllowed ? 0o700 : 0o500], ofItemAtPath: place.path(percentEncoded: false)) } }
+        defer { allow(true) }
+        try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
+        allow(false)
+        await model.open(url(item), as: item.id)
+        model.change { $0.geometry.angle = 3 }
+        await model.open(url(other), as: other.id)
+        #expect(await transfer.apply(film, title: "Paste Edits", to: [item], in: here).left[item.id] != nil)
+        #expect(model.unwrittenEdits(of: item.id)?.settings.geometry.angle == 3)
+        allow(true)
+        #expect(await transfer.apply(film, title: "Paste Edits", to: [item], in: here).changed == [item.id])
+        #expect(await model.saveEverything())
+        let settings = try #require(await store.peek(item.id)).settings
+        #expect(settings.geometry.angle == 3 && settings.film.isOn && settings.light.contrast == 20)
+    }
+
     @Test func manyAreChangedAndTakenBackInOneStep() async throws {
         let items = try (0..<5).map { try file("\($0).png") }
         var own = EditDocument(seed: 42)

@@ -228,6 +228,7 @@ import Subjects
                 try Task.checkCancellation()
                 $0.cutouts = cutouts
             }
+            try await $0.untilLifted()
             guard found.count == 1 else { return found.isEmpty ? .nothing(kind) : .choosing(found) }
             return try $0.take(found[0].mask)
         }
@@ -239,8 +240,17 @@ import Subjects
         stopSearching()
         let masks = found.filter { ids.contains($0.id) }.map(\.mask)
         guard canAdd, let first = masks.first else { return }
-        if masks.count == 1 { append(Mask(id: model.settings.masks.nextID, shape: .found(first))) } else { start { try $0.take(await Self.together(masks)) } }
+        if masks.count == 1 { append(Mask(id: model.settings.masks.nextID, shape: .found(first))) } else {
+            start {
+                let mask = await Self.together(masks)
+                try await $0.untilLifted()
+                return try $0.take(mask)
+            }
+        }
     }
+
+    /// Selecting a mask, or asking which, would end a stroke in the middle.
+    private func untilLifted() async throws { while isPainting { try await Task.sleep(for: .milliseconds(30)) } }
 
     private func take(_ mask: FoundMask?) throws -> Finding {
         // Another photo, another search or another tab: nobody waits for this one.

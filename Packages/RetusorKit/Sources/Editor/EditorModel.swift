@@ -274,7 +274,7 @@ import Retouch
             guard ticket == self.ticket else { return }
             take(edits)
             saveLocation = location
-            if let kept = unwritten.removeValue(forKey: id), !isReadOnly {
+            if let kept = unwritten[id], !isReadOnly {
                 take(.edits(kept))
                 isDirty = true
                 saveSoon()
@@ -299,6 +299,8 @@ import Retouch
             take(photo, version, decodedWith: options)
             if photo.isCutShort, notice == nil { notice = "This photo's file was cut short, so a part of it is missing. Copy it again if you can." }
             phase = .ready
+            // From here on they're on screen. A photo that can't be opened, or that nobody waited for, doesn't lose them.
+            if !isReadOnly, let id = self.id { unwritten[id] = nil }
             retouch()
         } catch {
             guard ticket == self.ticket else { return }
@@ -318,7 +320,7 @@ import Retouch
 
     func unwrittenEdits(of id: PhotoID) -> EditDocument? { unwritten[id] }
 
-    private func writeUnwritten() async {
+    func writeUnwritten() async {
         for (id, document) in unwritten {
             var isGone = false
             if case .file(let url) = id { isGone = Self.identity(of: url) == nil }
@@ -500,7 +502,7 @@ import Retouch
         for key in Array(histories.keys) where key.id != id {
             if case .file(let url) = key.id, let place = move.place(of: url) { histories[Kept(id: .file(place), base: key.base)] = histories.removeValue(forKey: key) }
         }
-        for key in Array(unwritten.keys) where key != id {
+        for key in Array(unwritten.keys) {
             if case .file(let url) = key, let place = move.place(of: url) { unwritten[.file(place)] = unwritten.removeValue(forKey: key) }
         }
         guard case .file(let url) = id, let place = move.place(of: url) else { return }

@@ -6,9 +6,9 @@ public enum BatchWords {
     /// Names listed for one reason, and reasons that concern only a photo or two.
     private static let names = 5, reasons = 2
 
-    /// The commands' names, for as many as are selected.
+    /// The commands' names, for as many as are selected. "Photos to Photos" would be too much of it.
     public static func export(_ count: Int) -> String { count > 1 ? "Export \(count.formatted()) Photos…" : "Export…" }
-    public static func save(_ count: Int) -> String { count > 1 ? "Save \(count.formatted()) Photos to Apple Photos" : "Save to Photos" }
+    public static func save(_ count: Int) -> String { count > 1 ? "Save \(count.formatted()) to Photos" : "Save to Photos" }
 
     public static func question(_ count: Int) -> String { "Save the edits of \(count == 1 ? "this photo" : "\(count.formatted()) photos") to Apple Photos?" }
 
@@ -16,7 +16,14 @@ public enum BatchWords {
 
     /// Asked before the app quits.
     public static func waiting(_ count: Int, isSaving: Bool) -> String {
-        "\(count.formatted()) \(count == 1 ? "photo is" : "photos are") still to be \(isSaving ? "saved to Apple Photos" : "exported")."
+        "\(count.formatted()) \(count == 1 ? "photo is" : "photos are") still to be \(isSaving ? "saved to Apple Photos" : "exported"). Quit anyway?"
+    }
+
+    /// Asked before the app quits, of photos that couldn't be done. Nil if there are none.
+    public static func quitting(_ outcome: Batch.Outcome) -> String? {
+        guard !outcome.left.isEmpty else { return nil }
+        let count = outcome.left.count + (outcome.left.values.contains(where: \.stopsAll) ? outcome.untouched : 0)
+        return "\(count.formatted()) \(count == 1 ? "photo wasn't" : "photos weren't") \(outcome.job == .photos ? "saved to Apple Photos" : "exported"). Quit anyway?"
     }
 
     public static func said(_ outcome: Batch.Outcome) -> String {

@@ -257,6 +257,82 @@ import UniformTypeIdentifiers
         #expect(try corner("a.png") > corner("b.png") + 20)
     }
 
+    /// Edits that are nowhere but in the app, of `item`, with `other` on screen.
+    private func leaveUnwritten(_ item: PhotoItem, _ other: PhotoItem) async throws {
+        let app = folder.appending(path: "App")
+        try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
+        for place in [trip, app] { try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: place.path(percentEncoded: false)) }
+        await model.open(url(item), as: item.id)
+        model.change { $0.light.exposure = 2 }
+        await model.open(url(other), as: other.id)
+        #expect(model.phase == .ready && model.unwrittenEdits(of: item.id)?.settings.light.exposure == 2)
+    }
+    private func makeWritable() { for place in [trip, folder.appending(path: "App")] { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: place.path(percentEncoded: false)) } }
+
+    @Test func theyAreKnownWhileThePhotoOpens() async throws {
+        let item = try file("a.heic"), other = try file("b.heic")
+        defer { makeWritable() }
+        try await leaveUnwritten(item, other)
+        let opening = Task { await model.open(url(item), as: item.id) }
+        while model.openID != item.id || model.settings.light.exposure != 2 { await Task.yield() }
+        #expect(model.phase == .loading)
+        #expect(try await model.edits(of: item).document?.settings.light.exposure == 2)
+        await opening.value
+        // From now on it's the open photo that has them.
+        #expect(model.phase == .ready && model.settings.light.exposure == 2 && model.unwrittenEdits(of: item.id) == nil)
+    }
+
+    @Test func theyGoAlongWithAFolderRenamedWhileThePhotoOpens() async throws {
+        let item = try file("a.heic"), other = try file("b.heic"), trip2 = folder.appending(path: "Trip 2", directoryHint: .isDirectory)
+        defer { makeWritable() }
+        try await leaveUnwritten(item, other)
+        let opening = Task { await model.open(url(item), as: item.id) }
+        while model.openID != item.id || model.settings.light.exposure != 2 { await Task.yield() }
+        try FileManager.default.moveItem(at: trip, to: trip2)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: trip2.path(percentEncoded: false)) }
+        await model.folderMoved(from: trip, to: trip2)
+        await opening.value
+        // Whether or not it could still be read.
+        let known = model.phase == .ready ? model.settings : model.unwrittenEdits(of: .file(trip2.appending(path: "a.heic")))?.settings
+        #expect(known?.light.exposure == 2 && model.unwrittenEdits(of: item.id) == nil)
+    }
+
+    @Test func theyStayWhenThePhotoIsLetGoOf() async throws {
+        let item = try file("a.heic"), other = try file("b.heic")
+        defer { makeWritable() }
+        try await leaveUnwritten(item, other)
+        let opening = Task { await model.open(url(item), as: item.id) }
+        while model.openID != item.id || model.settings.light.exposure != 2 { await Task.yield() }
+        model.letGo()
+        await opening.value
+        #expect(model.phase == .empty && model.unwrittenEdits(of: item.id)?.settings.light.exposure == 2)
+        #expect(await !model.saveEverything())
+        makeWritable()
+        #expect(await model.saveEverything())
+        #expect(await store.peek(item.id)?.settings.light.exposure == 2)
+    }
+
+    @Test func theyStayWhenThePhotoCannotBeOpened() async throws {
+        let item = try file("a.heic"), other = try file("b.heic")
+        defer { makeWritable() }
+        try await leaveUnwritten(item, other)
+        try Data("no photo".utf8).write(to: url(item))
+        await model.open(url(item), as: item.id)
+        guard case .failed = model.phase else { return #expect(Bool(false), "It was opened") }
+        #expect(model.unwrittenEdits(of: item.id)?.settings.light.exposure == 2)
+    }
+
+    @Test func theyStayWhenThePhotoCanOnlyBeViewed() async throws {
+        let item = try file("a.heic"), other = try file("b.heic")
+        defer { makeWritable() }
+        try await leaveUnwritten(item, other)
+        makeWritable()
+        // Something is where its edits belong, and can't be read.
+        try FileManager.default.createDirectory(at: URL(filePath: url(item).path(percentEncoded: false) + ".retusor"), withIntermediateDirectories: false)
+        await model.open(url(item), as: item.id)
+        #expect(model.phase == .ready && model.isReadOnly && model.unwrittenEdits(of: item.id)?.settings.light.exposure == 2)
+    }
+
     // MARK: Folders that move
 
     @Test func aRenamedFolderIsFollowed() async throws {

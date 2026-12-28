@@ -314,12 +314,18 @@ import Observation
                 outcome.left[item.id] = model.asksWhichEdits ? .unanswered : .viewOnly
             }
         }
+        // Edits that couldn't be written would later go over what's put there now.
+        await model.writeUnwritten()
         let store = model.store, library = model.library, decoder = model.decoder
         defer { progress = nil }
         for start in stride(from: 0, to: items.count, by: Self.batch) {
             if items.count > Self.batch { progress = Double(start) / Double(items.count) }
             await withTaskGroup(of: (PhotoItem, Change?, Result<Done, any Error>).self) { group in
                 for (item, again) in items[start..<min(items.count, start + Self.batch)] where item.id != open {
+                    if model.unwrittenEdits(of: item.id) != nil {
+                        outcome.left[item.id] = .failed("Its latest edits couldn't be saved.")
+                        continue
+                    }
                     group.addTask {
                         do { return (item, again, .success(try await Self.one(item, again, store, library, decoder, body))) } catch { return (item, again, .failure(error)) }
                     }

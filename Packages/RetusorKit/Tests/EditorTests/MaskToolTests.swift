@@ -420,6 +420,32 @@ import Testing
         #expect(tool.masks.isEmpty && tool.finding == .idle)
     }
 
+    /// It comes once the hand is lifted, as a step of its own.
+    @Test func whatIsFoundWaitsForTheStrokeToEnd() async throws {
+        let gate = Gate()
+        await gate.close()
+        tool.find = { kind, _ in await gate.pass(); return kind == .subject ? [Self.half(kind, id: 0)] : [Self.half(kind, id: 0), Self.half(kind, id: 1, isLeft: false)] }
+        tool.addBrush()
+        for (count, look) in [(1, tool.addSubject), (2, tool.addPeople)] {
+            look()
+            #expect(await waits { await gate.arrivals == count })
+            tool.selected = 1
+            #expect(tool.press(at: CGPoint(x: 100, y: 100), reach: 24))
+            tool.drag(to: CGPoint(x: 150, y: 100))
+            await gate.open()
+            try await Task.sleep(for: .milliseconds(150))
+            #expect(tool.isPainting && tool.finding == .searching && tool.masks.count == count)
+            for x in stride(from: 200.0, through: 500, by: 50) { tool.drag(to: CGPoint(x: x, y: 100)) }
+            tool.release()
+            #expect(try #require(tool.masks[0].strokes.last?.points.last).x > 470 * Self.unit)
+            #expect(await waits { tool.finding != .searching })
+            await gate.close()
+        }
+        #expect(tool.masks.count == 2 && tool.masks[0].strokes.count == 2 && tool.masks[1].strokes.isEmpty)
+        guard case .choosing(let found) = tool.finding else { return #expect(Bool(false), "Nobody to choose") }
+        #expect(found.count == 2)
+    }
+
     @Test func nothingFoundIsSaid() async throws {
         tool.find = { _, _ in [] }
         tool.addSubject()
