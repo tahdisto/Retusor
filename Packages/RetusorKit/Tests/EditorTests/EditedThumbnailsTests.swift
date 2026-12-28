@@ -87,6 +87,22 @@ import Testing
         #expect(max(abs(difference.x), abs(difference.y), abs(difference.z)) < 12, "The small one \(mean(small)), the draft \(mean(draft)), the real one \(mean(real))")
     }
 
+    /// The upper left corner is a stop brighter, in the quick one too.
+    @Test func aThumbnailHasTheMasks() async throws {
+        let url = folder.appending(path: "flat.png"), corner = CGRect(x: 0.02, y: 0.02, width: 0.15, height: 0.15), other = CGRect(x: 0.7, y: 0.7, width: 0.25, height: 0.25)
+        try FixtureFiles.flat(at: url, type: .png, size: PixelSize(width: 900, height: 600), color: CGColor(red: 0.4, green: 0.4, blue: 0.4, alpha: 1), space: CGColorSpace.sRGB)
+        let document = document {
+            var mask = Mask(id: 1, shape: .linear(MaskLine(full: CGPoint(x: 2500, y: 2500), none: CGPoint(x: 4000, y: 4000))))
+            mask.changes.exposure = 1
+            $0.masks.masks = [mask]
+        }
+        let small = try #require(ThumbnailReader.decoded(url)), draft = try #require(await thumbnails.draft(small, document)), real = try #require(await thumbnails.picture(url, document))
+        for picture in [draft, real] {
+            func light(_ part: CGRect) -> Double { pow((mean(picture, part).y / 255 + 0.055) / 1.055, 2.4) }
+            #expect(abs(log2(light(corner) / light(other)) - 1) < 0.1, "\(picture.isDraft) \(light(corner)) \(light(other))")
+        }
+    }
+
     @Test func proRawOnFilmIsReadForFilm() {
         var settings = EditSettings()
         #expect(DecodeOptions.needed(for: settings, decoder: "9", format: .proRAW) == DecodeOptions(decoderVersion: "9"))

@@ -315,6 +315,29 @@ import UniformTypeIdentifiers
         #expect(try await picture("kodak-portra-400") == before)
     }
 
+    @Test func filmTilesHaveTheMasks() async throws {
+        _ = try await open()
+        await model.settle()
+        let thumbnails = FilmThumbnails(delay: .milliseconds(1))
+        func corners() async throws -> (Int, Int) {
+            thumbnails.update(from: model)
+            await thumbnails.settle()
+            let picture = try #require(thumbnails["kodak-portra-400"]), width = picture.width, height = picture.height
+            var pixels = [UInt8](repeating: 0, count: width * height * 4)
+            CGContext(data: &pixels, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.displayP3)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+                .draw(picture, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return (Int(pixels[(3 * width + 3) * 4 + 1]), Int(pixels[((height - 4) * width + width - 4) * 4 + 1]))
+        }
+        let before = try await corners()
+        model.change {
+            var mask = Mask(id: 1, shape: .linear(MaskLine(full: CGPoint(x: 2000, y: 2000), none: CGPoint(x: 3500, y: 3500))))
+            mask.changes.exposure = -2
+            $0.masks.masks = [mask]
+        }
+        let after = try await corners()
+        #expect(after.0 < before.0 - 20 && abs(after.1 - before.1) <= 1, "\(before) \(after)")
+    }
+
     @Test func thumbnailsFollowTheSliders() async throws {
         _ = try await open()
         await model.settle()

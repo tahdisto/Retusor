@@ -416,6 +416,22 @@ import os
         #expect(isClose(try await shown("one"), 0.5))
     }
 
+    /// Found ones and strokes too, and what's put into the library is drawn with them.
+    @Test func masksGoToTheLibraryAndBack() async throws {
+        await openedAndChanged()
+        var found = Mask(id: 1, shape: .found(FoundMask(kind: .person(0), size: PixelSize(width: 30, height: 20), weights: (0..<600).map { $0 % 30 < 15 ? 255 : 0 })!)), painted = Mask(id: 2)
+        found.changes.exposure = -1
+        painted.strokes = [MaskStroke(points: [CGPoint(x: 9000, y: 5000), CGPoint(x: 9000, y: 6000)], diameter: 500, hardness: 80)]
+        painted.changes.contrast = 20
+        model.change { ($0.light.exposure, $0.masks.masks) = (0, [found, painted]) }
+        await model.saveToPhotos()
+        #expect(!model.hasUnsavedEdits && model.notice == nil && stored("one")?.document.settings.masks.masks == [found, painted])
+        #expect(try await shown("one") < 0.4)
+        let again = Self.make(folder, library)
+        await again.open(library: "one")
+        #expect(again.settings == model.settings && isClose(gray(again), 0.5) && !again.hasUnsavedEdits)
+    }
+
     @Test func whatIsUndoneIsNotUnsaved() async throws {
         await openedAndChanged()
         model.undo()
