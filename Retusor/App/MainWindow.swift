@@ -103,7 +103,7 @@ struct MainWindow: View {
         .toolbarVisibility(state.photoOnly ? .hidden : .visible, for: .windowToolbar)
         .inspector(isPresented: showsPanel) {
             SidePanel(state: state, model: model)
-                .inspectorColumnWidth(min: 290, ideal: 312, max: 420)
+                .inspectorColumnWidth(min: 340, ideal: 340, max: 420)
         }
         // A change that comes while the last one is still moving is lost, and then reported as the person's.
         .transaction(value: showsPanel.wrappedValue) { $0.disablesAnimations = true }
@@ -213,6 +213,7 @@ struct SidePanel: View {
         ScrollView {
             switch state.tab {
             case .edit: EditTab(state: state, model: model)
+            case .masks: MasksTab(tool: state.masks, model: model)
             case .film: FilmTab(model: model, thumbnails: state.thumbnails)
             case .crop: CropTab(state: state, model: model)
             case .retouch: RetouchTab(tool: state.retouch, model: model)

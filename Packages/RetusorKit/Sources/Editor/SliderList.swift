@@ -69,6 +69,48 @@ public enum SliderList {
         Row(\.saturation, "Saturation", "Strengthens or weakens every color by the same amount.", track: .chroma),
     ])
 
+    // MARK: Of a mask
+
+    /// What the panel has to know about one number of a mask.
+    // Key paths written in code hold nothing that changes.
+    public struct MaskItem: Identifiable, @unchecked Sendable {
+        public let title, help: String
+        public let path: WritableKeyPath<MaskChanges, Double>
+        public let range: ClosedRange<Double>
+        public let decimals: Int
+        public let track: SliderTrack
+        public let peek: Overlay?
+        public var id: WritableKeyPath<MaskChanges, Double> { path }
+    }
+
+    private static func maskRows(_ rows: [Row<MaskChanges>]) -> [MaskItem] {
+        rows.map { row in
+            guard let field = MaskChanges.fields.first(where: { $0.path == row.path }) else { preconditionFailure("A mask has no \(row.title)") }
+            return MaskItem(title: row.title, help: row.help, path: row.path, range: field.range, decimals: row.decimals, track: row.track, peek: row.peek)
+        }
+    }
+
+    public static let maskLight = maskRows([
+        Row(\.exposure, "Exposure", "Brightens or darkens what's in the mask, in stops of light. Hold Option to see clipped highlights.", decimals: 2, peek: highlights),
+        Row(\.contrast, "Contrast", "Makes light and dark tones in the mask more or less different."),
+        Row(\.highlights, "Highlights", "Adjusts the bright parts of the mask. Hold Option to see clipped highlights.", peek: highlights),
+        Row(\.shadows, "Shadows", "Adjusts the dark parts of the mask. Hold Option to see clipped shadows.", peek: shadows),
+        Row(\.whites, "Whites", "Moves the brightest tones in the mask. Hold Option to see clipped highlights.", peek: highlights),
+        Row(\.blacks, "Blacks", "Moves the darkest tones in the mask. Hold Option to see clipped shadows.", peek: shadows),
+    ])
+    public static let maskColor = maskRows([
+        Row(\.temperature, "Temperature", "Shifts what's in the mask from blue to yellow, starting from the white balance of the photo.", track: .temperature),
+        Row(\.tint, "Tint", "Shifts what's in the mask from green to magenta, starting from the white balance of the photo.", track: .tint),
+        Row(\.vibrance, "Vibrance", "Strengthens quiet colors in the mask more than strong ones, and protects skin tones.", track: .chroma),
+        Row(\.saturation, "Saturation", "Strengthens or weakens every color in the mask by the same amount.", track: .chroma),
+    ])
+    public static let maskEffects = maskRows([
+        Row(\.texture, "Texture", "Brings out or softens small detail in the mask."),
+        Row(\.clarity, "Clarity", "Adds or softens contrast along broader shapes in the mask."),
+        Row(\.dehaze, "Dehaze", "Clears haze in the mask when raised, and adds haze when lowered."),
+        Row(\.sharpness, "Sharpness", "Sharpens what's in the mask. Below zero it takes away from the sharpening of the photo."),
+    ])
+
     private static let curve = rows(.curve, \.curve, [
         Row(\.highlights, "Highlights", "Lifts or lowers the brightest tones."),
         Row(\.lights, "Lights", "Lifts or lowers the light tones."),

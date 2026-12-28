@@ -38,6 +38,17 @@ import Testing
         }
     }
 
+    /// The same names as on the tab Edit, where the numbers are of the same kind.
+    @Test func everyNumberOfAMaskHasASlider() {
+        let all = [SliderList.maskLight, SliderList.maskColor, SliderList.maskEffects].flatMap(\.self)
+        #expect(all.count == MaskChanges.fields.count && Set(all.map(\.path)) == Set(MaskChanges.fields.map(\.path)))
+        for item in all {
+            let field = MaskChanges.fields.first { $0.path == item.path }!
+            #expect(item.range == field.range && field.initial == 0 && !item.title.isEmpty && !item.help.isEmpty, "\(item.title)")
+        }
+        #expect(SliderList.maskLight.map(\.title) == ["Exposure", "Contrast", "Highlights", "Shadows", "Whites", "Blacks"] && SliderList.maskLight[0].decimals == 2)
+    }
+
     @Test func slidersAreFoundByTheirPath() {
         #expect(SliderList[\.light.exposure].title == "Exposure" && SliderList[\.light.exposure].decimals == 2)
         #expect(SliderList[\.mixer.hue[3]].title == "Greens" && SliderList[\.mixer.hue[3]].section == .mixer)

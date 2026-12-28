@@ -119,8 +119,14 @@ private struct ImageItems: View {
             Button("Retouch", systemImage: "bandage") { state.tab = .retouch }
                 .keyboardShortcut("q", modifiers: [])
                 .disabled(state.tab == .retouch)
-            RetouchItems(state: state, tool: state.retouch)
+            RetouchItems(tool: state.retouch)
                 .disabled(state.tab != .retouch)
+            Button("Masks", systemImage: "circle.dashed") { state.tab = .masks }
+                .keyboardShortcut("m", modifiers: [])
+                .disabled(state.tab == .masks)
+            MaskItems(state: state, tool: state.masks)
+            BrushItems(state: state, tool: state.masks)
+                .disabled(state.heldBrush == nil)
             Divider()
             Toggle("HDR", systemImage: "sun.max", isOn: Binding(get: { model.isHDR }, set: { model.setHDR($0) }))
                 .disabled(model.isOnFilm)
@@ -145,17 +151,47 @@ private struct ImageItems: View {
     }
 }
 
-private struct RetouchItems: View {
+/// Of the tab that has one in hand.
+private struct BrushItems: View {
     let state: AppState
-    @Bindable var tool: RetouchTool
+    @Bindable var tool: MaskTool
 
     var body: some View {
-        Menu("Retouching Brush", systemImage: "paintbrush.pointed") {
+        Menu("Brush", systemImage: "paintbrush.pointed") {
             Button("Smaller") { state.changeBrush(.smaller) }.keyboardShortcut("[", modifiers: [])
             Button("Larger") { state.changeBrush(.larger) }.keyboardShortcut("]", modifiers: [])
             Button("Softer") { state.changeBrush(.softer) }.keyboardShortcut("[", modifiers: .shift)
             Button("Harder") { state.changeBrush(.harder) }.keyboardShortcut("]", modifiers: .shift)
+            Divider()
+            Toggle("Eraser", isOn: $tool.brush.isErasing).keyboardShortcut("x", modifiers: []).disabled(state.tab != .masks)
         }
+    }
+}
+
+private struct MaskItems: View {
+    let state: AppState
+    @Bindable var tool: MaskTool
+
+    var body: some View {
+        // Also from another tab: the mask is then dragged and painted on this one.
+        Menu("Add Mask", systemImage: "plus") { AddMaskItems(tool: tool, before: { state.tab = .masks }) }
+            .disabled(!tool.canAdd)
+        Menu("Selected Mask", systemImage: "square.dashed") {
+            Button("Invert") { if let id = tool.selected { tool.invert(id) } }
+            Toggle("Show Mask", isOn: $tool.showsMask).keyboardShortcut("o", modifiers: [])
+            Divider()
+            Button("Duplicate") { if let id = tool.selected { tool.duplicate(id) } }.disabled(!tool.canAdd)
+            // Delete does it too. Told to a menu, it would be taken from text fields.
+            Button("Delete") { tool.deleteSelected() }
+        }
+        .disabled(state.tab != .masks || tool.selected == nil)
+    }
+}
+
+private struct RetouchItems: View {
+    @Bindable var tool: RetouchTool
+
+    var body: some View {
         Menu("Retouching Strokes", systemImage: "scribble") {
             // ⌥ with an arrow and Delete do it too. Told to a menu, they'd be taken from text fields.
             Group {

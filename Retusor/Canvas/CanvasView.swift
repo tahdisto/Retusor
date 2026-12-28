@@ -39,7 +39,7 @@ final class CanvasView: NSView, CALayerDelegate {
     private var headroomWatch: Timer?
     private var isToolPressed = false
     /// The brush in hand, shown under the pointer.
-    var brush: RetouchTool.Brush? { didSet { if (brush == nil) != (oldValue == nil) { window?.invalidateCursorRects(for: self) } } }
+    var brush: HeldBrush? { didSet { if (brush == nil) != (oldValue == nil) { window?.invalidateCursorRects(for: self) } } }
     /// Dark under light, to be seen on any photo, and what the brush restores whole.
     private let ring = (dark: CAShapeLayer(), light: CAShapeLayer(), core: CAShapeLayer())
     private var pointer: CGPoint?
@@ -120,7 +120,7 @@ final class CanvasView: NSView, CALayerDelegate {
         let size = PixelSize(width: Int((bounds.width * pixels).rounded()), height: Int((bounds.height * pixels).rounded()))
         guard size.width > 0, size.height > 0 else { return }
         metal.drawableSize = size.cgSize
-        state.retouch.pixelsPerPoint = pixels
+        (state.retouch.pixelsPerPoint, state.masks.pixelsPerPoint) = (pixels, pixels)
         needsDisplay = true
         // Not in the middle of SwiftUI's own layout.
         let covered = CanvasInsets(top: covered.top * pixels, left: covered.leading * pixels, bottom: covered.bottom * pixels, right: covered.trailing * pixels)
@@ -231,13 +231,13 @@ final class CanvasView: NSView, CALayerDelegate {
         model.viewport.pan(by: CGSize(width: width * pixels, height: height * pixels), canvas: model.canvasSize, output: model.pictureSize)
     }
 
-    override func magnify(with event: NSEvent) { if !state.retouch.isPainting { magnify(by: 1 + event.magnification, at: place(event)) } }
+    override func magnify(with event: NSEvent) { if !state.isPainting { magnify(by: 1 + event.magnification, at: place(event)) } }
 
     override func smartMagnify(with event: NSEvent) { toggleZoom(at: place(event)) }
 
     override func scrollWheel(with event: NSEvent) {
         // The photo stays put under a stroke.
-        if state.retouch.isPainting { return }
+        if state.isPainting { return }
         if event.hasPreciseScrollingDeltas, event.modifierFlags.isDisjoint(with: [.command, .option]) {
             pan(by: event.scrollingDeltaX, event.scrollingDeltaY)
         } else {
@@ -256,7 +256,7 @@ final class CanvasView: NSView, CALayerDelegate {
 
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
-        isToolPressed = !isHandHeld && state.press(at: place(event), reach: (brush == nil ? Self.reach : Self.markReach) * pixels, shift: event.modifierFlags.contains(.shift))
+        isToolPressed = !isHandHeld && state.press(at: place(event), reach: reach * pixels, shift: event.modifierFlags.contains(.shift), option: event.modifierFlags.contains(.option))
         if isToolPressed { return }
         if event.clickCount == 2 { toggleZoom(at: place(event)) }
     }
@@ -289,7 +289,7 @@ final class CanvasView: NSView, CALayerDelegate {
     override func mouseExited(with event: NSEvent) {
         guard !isToolPressed else { return }
         pointer = nil
-        state.retouch.hover(at: nil, reach: 0)
+        state.hover(at: nil, reach: 0)
         followPointer()
     }
 
@@ -298,7 +298,7 @@ final class CanvasView: NSView, CALayerDelegate {
         // The panel and the zoom control lie over the canvas, and the pointer is theirs there.
         let isHere = isToolPressed || window?.contentView?.superview?.hitTest(event.locationInWindow) === self
         pointer = isHere ? place(event) : nil
-        if !isToolPressed { state.retouch.hover(at: pointer, reach: Self.markReach * pixels) }
+        if !isToolPressed { state.hover(at: pointer, reach: reach * pixels) }
         followPointer()
     }
 
@@ -307,7 +307,7 @@ final class CanvasView: NSView, CALayerDelegate {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        let outline = brush == nil || isHandHeld || state.retouch.hovered != nil ? nil : pointer.flatMap { state.retouch.outline(at: $0) }
+        let outline = brush == nil || isHandHeld ? nil : pointer.flatMap { state.brushOutline(at: $0) }
         for layer in [ring.dark, ring.light, ring.core] { layer.isHidden = outline == nil }
         guard let outline else { return }
         func path(_ points: [CGPoint]) -> CGPath {
@@ -319,6 +319,14 @@ final class CanvasView: NSView, CALayerDelegate {
         ring.dark.path = path(outline.edge)
         ring.light.path = ring.dark.path
         ring.core.path = path(outline.core)
+        // Dashed for the eraser, also for the one that's in hand only as long as Option is.
+        let isErasing = if case .mask = brush { state.masks.erases(swapsBrush: NSEvent.modifierFlags.contains(.option)) } else { false }
+        ring.light.lineDashPattern = isErasing ? [4, 3] : nil
+    }
+
+    override func flagsChanged(with event: NSEvent) {
+        super.flagsChanged(with: event)
+        followPointer()
     }
 
     /// The middle of the brush, for the system to draw: never late, and never lost.
@@ -348,6 +356,7 @@ final class CanvasView: NSView, CALayerDelegate {
     private static let reach = 12.0
     /// The same for a stroke's mark. Small, as beside it one paints.
     private static let markReach = 8.0
+    private var reach: Double { if case .retouch = brush { Self.markReach } else { Self.reach } }
 
     private func addCropCursors(_ frame: CGRect) {
         let across = min(Self.reach, frame.width / 4), down = min(Self.reach, frame.height / 4)

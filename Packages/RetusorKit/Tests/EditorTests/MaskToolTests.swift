@@ -59,17 +59,25 @@ import Testing
         return Found(id: id, mask: FoundMask(kind: kind, size: PixelSize(width: 60, height: 40), weights: weights)!, bounds: CGRect(x: isLeft ? 0 : 5000, y: 0, width: 5000, height: 6667))
     }
 
+    /// In the middle of a picture's height.
+    private func alpha(_ picture: CGImage, _ across: Double) -> UInt8 {
+        var pixel = [UInt8](repeating: 0, count: 4)
+        let context = CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        context.draw(picture.cropping(to: CGRect(x: Int(Double(picture.width) * across), y: picture.height / 2, width: 1, height: 1))!, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        return pixel[3]
+    }
+
     // MARK: Adding
 
     @Test func eachKindIsAdded() throws {
         #expect(tool.masks.isEmpty && tool.canAdd && tool.selected == nil && tool.handles == nil)
         tool.addBrush()
-        #expect(tool.masks.count == 1 && tool.masks[0].shape == .none && tool.selected == 1 && tool.handles == nil && tool.name(tool.masks[0]) == "Brush 1")
+        #expect(tool.masks.count == 1 && tool.masks[0].shape == .none && tool.selected == 1 && tool.handles == nil && tool.rows[0].name == "Brush 1")
         tool.addLinear()
-        #expect(tool.selected == 2 && tool.name(tool.masks[1]) == "Linear 2")
+        #expect(tool.selected == 2 && tool.rows[1].name == "Linear 2")
         #expect(try isNear(place(.full), CGPoint(x: 320, y: 400.0 / 6)) && isNear(place(.empty), CGPoint(x: 320, y: 200)) && isNear(place(.middle), CGPoint(x: 320, y: 400.0 / 3)))
         tool.addRadial()
-        #expect(tool.selected == 3 && tool.name(tool.masks[2]) == "Radial 3")
+        #expect(tool.selected == 3 && tool.rows[2].name == "Radial 3")
         #expect(try isNear(place(.center), CGPoint(x: 320, y: 200)) && isNear(place(.right), CGPoint(x: 470, y: 200)) && isNear(place(.bottom), CGPoint(x: 320, y: 300)))
         model.undo()
         #expect(tool.masks.count == 2 && tool.selected == nil)
@@ -108,7 +116,81 @@ import Testing
         }
     }
 
+    /// A view of the list isn't drawn again at every step of a stroke or a slider.
+    @Test func theListIsToldOnlyOfItself() throws {
+        final class Told: @unchecked Sendable { var isTrue = false }
+        func told(_ body: () -> Void) -> Bool {
+            let told = Told()
+            withObservationTracking { _ = (tool.rows, tool.selected, tool.canAdd, tool.feather) } onChange: { told.isTrue = true }
+            body()
+            return told.isTrue
+        }
+        tool.addRadial()
+        #expect(tool.rows == [MaskTool.Row(id: 1, name: "Radial 1", kind: .radial, isOn: true, isInverted: false)] && tool.feather == 50)
+        _ = tool.press(at: CGPoint(x: 60, y: 60), reach: 24)
+        #expect(!told { tool.drag(to: CGPoint(x: 100, y: 60)); tool.drag(to: CGPoint(x: 150, y: 60)) })
+        tool.release()
+        #expect(!told { tool.change { $0.exposure = 1 } })
+        #expect(told { tool.setFeather(80) } && tool.feather == 80)
+        #expect(told { tool.invert(1) } && tool.rows[0].isInverted)
+        #expect(told { tool.setOn(1, false) } && !tool.rows[0].isOn)
+        #expect(told { tool.addBrush() } && tool.rows.map(\.kind) == [.radial, .brush] && tool.feather == nil)
+        #expect(told { tool.selected = 1 } && tool.value(\.exposure) == 1)
+        tool.selected = nil
+        #expect(tool.value(\.exposure) == 0)
+    }
+
+    /// By VoiceOver, for one.
+    @Test func handlesCanBeMovedWithoutTheMouse() throws {
+        tool.addRadial()
+        tool.move(.center, by: CGSize(width: 40, height: -20))
+        #expect(try isNear(place(.center), CGPoint(x: 360, y: 180)) && isNear(place(.right), CGPoint(x: 510, y: 180)))
+        tool.adjust(.right, up: true)
+        #expect(try isNear(place(.right), CGPoint(x: 530, y: 180)) && isNear(place(.left), CGPoint(x: 190, y: 180)))
+        tool.adjust(.top, up: false)
+        #expect(try isNear(place(.top), CGPoint(x: 360, y: 100)))
+        tool.adjust(.angle, up: true)
+        guard case .radial(let ellipse) = tool.masks[0].shape else { Issue.record("Not an ellipse"); return }
+        #expect(abs(ellipse.angle - 5) < 0.01)
+        for _ in 0..<4 { model.undo() }
+        #expect(try isNear(place(.center), CGPoint(x: 320, y: 200)))
+        tool.addLinear()
+        tool.adjust(.empty, up: true)
+        #expect(try isNear(place(.empty), CGPoint(x: 320, y: 220)) && isNear(place(.full), CGPoint(x: 320, y: 400.0 / 6)))
+        tool.adjust(.middle, up: false)
+        #expect(try isNear(place(.empty), CGPoint(x: 320, y: 200)) && isNear(place(.full), CGPoint(x: 320, y: 400.0 / 6 - 20)))
+    }
+
+    @Test func theHandleUnderThePointerIsKnown() throws {
+        tool.addRadial()
+        tool.hover(at: CGPoint(x: 330, y: 205), reach: 24)
+        #expect(tool.hovered == .center)
+        tool.hover(at: CGPoint(x: 100, y: 50), reach: 24)
+        #expect(tool.hovered == nil && tool.outline(at: CGPoint(x: 100, y: 50)) != nil)
+        tool.hover(at: CGPoint(x: 330, y: 205), reach: 24)
+        tool.hover(at: nil, reach: 24)
+        #expect(tool.hovered == nil)
+        // The one that's dragged is it wherever the pointer is.
+        _ = tool.press(at: try place(.right), reach: 24)
+        tool.drag(to: CGPoint(x: 500, y: 300))
+        #expect(tool.hovered == .right)
+        tool.release()
+        tool.selected = nil
+        #expect(tool.hovered == nil && tool.outline(at: CGPoint(x: 100, y: 50)) == nil)
+    }
+
     // MARK: Painting
+
+    @Test func theEraserIsKnownBeforeItsPressedAndStaysTheSameUntilItsLetGoOf() {
+        tool.addBrush()
+        #expect(!tool.erases(swapsBrush: false) && tool.erases(swapsBrush: true))
+        tool.brush.isErasing = true
+        #expect(tool.erases(swapsBrush: false) && !tool.erases(swapsBrush: true))
+        _ = tool.press(at: CGPoint(x: 300, y: 200), reach: 24, swapsBrush: true)
+        #expect(!tool.erases(swapsBrush: false) && !tool.erases(swapsBrush: true))
+        tool.release()
+        #expect(tool.erases(swapsBrush: false))
+    }
 
     @Test func aStrokeIsOneStep() throws {
         #expect(!paint([(120, 100)]))
@@ -214,7 +296,8 @@ import Testing
         tool.close()
         #expect(strokes.count == 1 && !tool.isPainting)
         tool.open()
-        tool.selected = 1
+        // As one left it, after cropping for one.
+        #expect(tool.selected == 1)
         _ = tool.press(at: CGPoint(x: 100, y: 200), reach: 24)
         tool.drag(to: CGPoint(x: 200, y: 200))
         #expect(model.changedPicture()?.document.settings.masks.masks.first?.strokes.count == 2)
@@ -358,14 +441,17 @@ import Testing
         tool.find = { _, _ in [Self.half(.person(0), id: 0)] }
         tool.addPeople()
         #expect(await waits { !tool.masks.isEmpty })
-        #expect(tool.finding == .idle && tool.selected == 1 && tool.name(tool.masks[0]) == "Person 1")
+        #expect(tool.finding == .idle && tool.selected == 1 && tool.rows[0].name == "Person 1")
         model.undo()
         #expect(tool.masks.isEmpty && !model.canUndo)
-        let three = [Self.half(.person(0), id: 0), Self.half(.person(1), id: 1, isLeft: false), Self.half(.people, id: 2)]
+        let three = [Self.half(.person(0), id: 0), Self.half(.person(1), id: 1, isLeft: false), Found(id: 2, mask: Self.half(.people, id: 2).mask, bounds: CGRect(x: 0, y: 0, width: 10_000, height: 6667))]
         tool.find = { _, _ in three }
         tool.addPeople()
         #expect(await waits { tool.finding == .choosing(three) })
         #expect(tool.masks.isEmpty)
+        // Each to be recognized by: the photo where it is, and nothing around it.
+        #expect(Set(tool.cutouts.keys) == [0, 1, 2] && tool.cutouts.values.allSatisfy { max($0.width, $0.height) <= 256 })
+        #expect(try #require(tool.cutouts[2]).width > 0 && alpha(tool.cutouts[2]!, 0.25) == 255 && alpha(tool.cutouts[2]!, 0.95) == 0)
         tool.choose([])
         #expect(tool.finding == .idle && tool.masks.isEmpty)
         tool.addPeople()
@@ -373,7 +459,7 @@ import Testing
         tool.choose([0, 1])
         #expect(await waits { !tool.masks.isEmpty })
         guard case .found(let mask) = tool.masks[0].shape else { Issue.record("Not a found one"); return }
-        #expect(mask.kind == .people && mask.weights()?.allSatisfy { $0 == 255 } == true && tool.finding == .idle && tool.name(tool.masks[0]) == "People 1" && tool.masks.count == 1)
+        #expect(mask.kind == .people && mask.weights()?.allSatisfy { $0 == 255 } == true && tool.finding == .idle && tool.rows[0].name == "People 1" && tool.masks.count == 1)
         tool.addPeople()
         #expect(await waits { tool.finding == .choosing(three) })
         tool.choose([1])
@@ -475,5 +561,15 @@ import Testing
         #expect(most > 4)
         while model.canUndo { model.undo() }
         #expect(model.settings == first)
+    }
+
+    /// The eraser is for the mask at hand. A new one, or a new day, begins with painting.
+    @Test func theEraserIsPutDown() throws {
+        tool.brush.size = 80
+        tool.brush.isErasing = true
+        #expect(try JSONDecoder().decode(MaskTool.Brush.self, from: JSONEncoder().encode(tool.brush)).isErasing == false)
+        #expect(try JSONDecoder().decode(MaskTool.Brush.self, from: JSONEncoder().encode(tool.brush)).size == 80)
+        tool.addBrush()
+        #expect(!tool.brush.isErasing && tool.brush.size == 80)
     }
 }

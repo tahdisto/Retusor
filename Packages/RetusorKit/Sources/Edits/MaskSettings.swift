@@ -62,7 +62,8 @@ public struct MaskEllipse: Codable, Hashable, Sendable {
     public var angle: Double
     /// The part of the way from the edge to the middle over which it fades in: 0…100.
     public var feather: Double
-    public init(center: CGPoint, radii: CGSize, angle: Double = 0, feather: Double = 50) { (self.center, self.radii, self.angle, self.feather) = (center, radii, angle, feather) }
+    public static let usualFeather = 50.0
+    public init(center: CGPoint, radii: CGSize, angle: Double = 0, feather: Double = usualFeather) { (self.center, self.radii, self.angle, self.feather) = (center, radii, angle, feather) }
 
     var isUsable: Bool {
         [center.x, center.y, radii.width, radii.height, angle].allSatisfy { $0.isFinite && abs($0) < 1e6 } && radii.width >= 1 && radii.height >= 1 && (0...100).contains(feather)

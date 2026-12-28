@@ -5,13 +5,17 @@ import Engine
 import Export
 import Library
 import Retouch
+import Subjects
 import SwiftUI
 import UniformTypeIdentifiers
 
 enum PanelTab: String, CaseIterable, Identifiable {
-    case edit = "Edit", film = "Film", crop = "Crop", retouch = "Retouch"
+    case edit = "Edit", masks = "Masks", film = "Film", crop = "Crop", retouch = "Retouch"
     var id: Self { self }
 }
+
+/// What's painted with on the photo.
+enum HeldBrush: Equatable { case retouch(RetouchTool.Brush), mask(MaskTool.Brush) }
 
 /// What the middle of the window shows.
 enum CenterMode { case grid, photo }
@@ -23,6 +27,7 @@ enum CenterMode { case grid, photo }
     let model: EditorModel
     let crop: CropTool
     let retouch: RetouchTool
+    let masks: MaskTool
     /// Edits on their way from photo to photo.
     let transfer: EditTransfer
     let presets: PresetShelf
@@ -45,14 +50,18 @@ enum CenterMode { case grid, photo }
         didSet {
             guard tab != oldValue else { return }
             picksWhite = false
-            if oldValue == .edit || oldValue == .film { beforeTool = oldValue }
+            if oldValue == .edit || oldValue == .film { beforeMasks = oldValue }
+            if oldValue != .crop, oldValue != .retouch { beforeTool = oldValue }
             if tab == .crop { crop.open() } else { crop.close() }
             if tab == .retouch { retouch.open() } else { retouch.close() }
-            if tab == .crop || tab == .retouch { showsPanel = true }
+            if tab == .masks { masks.open() } else { masks.close() }
+            if tab != .edit, tab != .film { showsPanel = true }
         }
     }
     /// Where Crop or Retouch was opened from, to go back to.
     @ObservationIgnored private var beforeTool = PanelTab.edit
+    /// The same for Masks, which Crop and Retouch go back to as well.
+    @ObservationIgnored private var beforeMasks = PanelTab.edit
     let thumbnails = FilmThumbnails()
     /// The next click on the photo picks what should be gray.
     var picksWhite = false
@@ -142,10 +151,13 @@ enum CenterMode { case grid, photo }
                                 library: library, copies: copies)
             crop = CropTool(model: model)
             retouch = RetouchTool(model: model)
+            masks = MaskTool(model: model, finder: SubjectFinder())
             transfer = EditTransfer(model: model)
             presets = PresetShelf(store: PresetStore(folder: support.appending(path: "Presets", directoryHint: .isDirectory)))
-            retouch.brush = Self.savedBrush
+            if let brush = Self.saved(RetouchTool.Brush.self, Self.brushKey) { retouch.brush = brush }
             retouch.keep = { UserDefaults.standard.set(try? JSONEncoder().encode($0), forKey: Self.brushKey) }
+            if let brush = Self.saved(MaskTool.Brush.self, Self.maskBrushKey) { masks.brush = brush }
+            masks.keep = { UserDefaults.standard.set(try? JSONEncoder().encode($0), forKey: Self.maskBrushKey) }
             browser = PhotoBrowser(folders: folders, lister: FolderLister(cache: URL.cachesDirectory.appending(path: "Headers", directoryHint: .isDirectory)), store: store,
                                    storage: support.appending(path: "Browser.json"), library: library)
             loader = ThumbnailLoader(cache: thumbnails, store: store, library: library)
@@ -224,7 +236,7 @@ enum CenterMode { case grid, photo }
         finishTyping()
         leaveTools()
         // The brush is put down. From photo to photo it stays in hand.
-        if tab == .retouch { leaveTool() }
+        if tab == .retouch || tab == .masks { leaveTool() }
         photoOnly = false
         isHandHeld = false
         mode = .grid
@@ -586,15 +598,23 @@ enum CenterMode { case grid, photo }
             if isDown { if tab == .crop { leaveTool() } else { tab = .crop } }
         case .retouch:
             if isDown { if tab == .retouch { leaveTool() } else { tab = .retouch } }
+        case .masks:
+            if isDown { if tab == .masks { leaveTool() } else { tab = .masks } }
         case .smaller, .larger, .softer, .harder:
-            guard tab == .retouch, !model.isReadOnly else { return false }
-            if isDown, !retouch.isPainting { changeBrush(key) }
+            guard heldBrush != nil else { return false }
+            if isDown, !isPainting { changeBrush(key) }
+        case .eraser:
+            guard tab == .masks, heldBrush != nil else { return false }
+            if isDown, !isPainting { masks.brush.isErasing.toggle() }
+        case .wash:
+            guard tab == .masks, masks.selected != nil else { return false }
+            if isDown { masks.showsMask.toggle() }
         case .marks:
             guard tab == .retouch else { return false }
             if isDown { retouch.showsMarks.toggle() }
         case .delete:
-            guard tab == .retouch, retouch.selected != nil else { return false }
-            if isDown { retouch.deleteSelected() }
+            guard tab == .retouch ? retouch.selected != nil : tab == .masks && masks.selected != nil else { return false }
+            if isDown { if tab == .masks { masks.deleteSelected() } else { retouch.deleteSelected() } }
         case .previousStroke, .nextStroke:
             guard tab == .retouch else { return false }
             if isDown { retouch.step(by: key == .nextStroke ? 1 : -1) }
@@ -610,6 +630,8 @@ enum CenterMode { case grid, photo }
                 } else if tab == .retouch {
                     // One thing at a time: the stroke under the pointer, the selection, the tool.
                     if retouch.cancelStroke() {} else if retouch.selected != nil { retouch.deselect() } else { leaveTool() }
+                } else if tab == .masks {
+                    if masks.cancel() {} else if masks.selected != nil { masks.selected = nil } else { leaveTool() }
                 } else if photoOnly {
                     photoOnly = false
                 } else {
@@ -618,7 +640,7 @@ enum CenterMode { case grid, photo }
             }
         case .hand:
             isHandHeld = isDown
-        case .previous, .next, .masks, .wash, .eraser:
+        case .previous, .next:
             return false
         }
         return true
@@ -630,39 +652,73 @@ enum CenterMode { case grid, photo }
         leaveTool()
     }
 
-    func leaveTool() { tab = beforeTool }
+    func leaveTool() { tab = tab == .masks ? beforeMasks : beforeTool }
 
     func changeBrush(_ key: CanvasKey) {
+        func size(_ now: Double) -> Double { SliderScale.logarithmic.stepped(now, up: key == .larger, in: RetouchTool.Brush.sizes, step: 1) }
+        func hardness(_ now: Double) -> Double { SliderScale.linear.stepped(now, up: key == .harder, in: 0...100, step: 5) }
         switch key {
-        case .smaller, .larger: retouch.brush.size = SliderScale.logarithmic.stepped(retouch.brush.size, up: key == .larger, in: RetouchTool.Brush.sizes, step: 1)
-        case .softer, .harder: retouch.brush.hardness = SliderScale.linear.stepped(retouch.brush.hardness, up: key == .harder, in: 0...100, step: 5)
+        case .smaller, .larger: if tab == .masks { masks.brush.size = size(masks.brush.size) } else { retouch.brush.size = size(retouch.brush.size) }
+        case .softer, .harder: if tab == .masks { masks.brush.hardness = hardness(masks.brush.hardness) } else { retouch.brush.hardness = hardness(retouch.brush.hardness) }
         default: break
         }
     }
 
     /// The mouse button went down on the photo at a place of the canvas, in the screen's own pixels. Whether it was for
     /// a tool.
-    func press(at place: CGPoint, reach: Double, shift: Bool) -> Bool {
+    func press(at place: CGPoint, reach: Double, shift: Bool, option: Bool) -> Bool {
         switch tab {
         case .crop: crop.press(at: place, reach: reach)
         case .retouch: retouch.press(at: place, reach: reach, isStraight: shift)
+        case .masks: masks.press(at: place, reach: reach, isStraight: shift, swapsBrush: option)
         case .edit, .film: pickWhite(at: place)
         }
     }
 
     func drag(to place: CGPoint, shift: Bool, option: Bool) {
-        if tab == .crop { crop.drag(to: place, symmetric: option, keepsShape: shift) } else if tab == .retouch { retouch.drag(to: place, isStraight: shift) }
+        switch tab {
+        case .crop: crop.drag(to: place, symmetric: option, keepsShape: shift)
+        case .retouch: retouch.drag(to: place, isStraight: shift)
+        case .masks: masks.drag(to: place, isStraight: shift)
+        case .edit, .film: break
+        }
     }
 
     func release() {
-        if tab == .crop { crop.release() } else if tab == .retouch { retouch.release() }
+        switch tab {
+        case .crop: crop.release()
+        case .retouch: retouch.release()
+        case .masks: masks.release()
+        case .edit, .film: break
+        }
     }
 
     // MARK: The brush
 
-    private static let brushKey = "brush"
+    private static let brushKey = "brush", maskBrushKey = "maskBrush"
     /// As it was left, also after the app was closed.
-    private static var savedBrush: RetouchTool.Brush { UserDefaults.standard.data(forKey: brushKey).flatMap { try? JSONDecoder().decode(RetouchTool.Brush.self, from: $0) } ?? .init() }
+    private static func saved<Brush: Decodable>(_ type: Brush.Type, _ key: String) -> Brush? { UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode(type, from: $0) } }
+
+    /// Nil while there's nothing to paint with.
+    var heldBrush: HeldBrush? {
+        guard mode == .photo, model.phase == .ready, !model.isReadOnly else { return nil }
+        return tab == .retouch ? .retouch(retouch.brush) : tab == .masks && masks.selected != nil ? .mask(masks.brush) : nil
+    }
+
+    /// A stroke is being painted, or a handle dragged.
+    var isPainting: Bool { tab == .retouch ? retouch.isPainting : tab == .masks && masks.isPainting }
+
+    /// The pointer moved over the photo without a press. Nil when it left.
+    func hover(at place: CGPoint?, reach: Double) { if tab == .masks { masks.hover(at: place, reach: reach) } else { retouch.hover(at: place, reach: reach) } }
+
+    /// What the brush would cover there. Nil over something that a click would take instead.
+    func brushOutline(at place: CGPoint) -> (edge: [CGPoint], core: [CGPoint])? {
+        switch heldBrush {
+        case .retouch: retouch.hovered == nil ? retouch.outline(at: place) : nil
+        case .mask: masks.hovered == nil ? masks.outline(at: place) : nil
+        case nil: nil
+        }
+    }
 
     private func pickWhite(at place: CGPoint) -> Bool {
         guard picksWhite, model.phase == .ready else { return false }

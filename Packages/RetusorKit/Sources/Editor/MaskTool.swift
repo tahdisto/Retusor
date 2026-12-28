@@ -1,6 +1,7 @@
 import CoreGraphics
 import Edits
 import Engine
+import Foundation
 import Observation
 import Subjects
 
@@ -12,9 +13,21 @@ import Subjects
         public var size = 60.0 { didSet { size = size.isFinite ? min(RetouchTool.Brush.sizes.upperBound, max(RetouchTool.Brush.sizes.lowerBound, size)) : oldValue } }
         /// 0…100.
         public var hardness = 30.0 { didSet { hardness = hardness.isFinite ? min(100, max(0, hardness)) : oldValue } }
+        /// Until the next mask is added.
         public var isErasing = false
 
         public init() {}
+
+        private enum CodingKeys: CodingKey { case size, hardness }
+    }
+
+    /// What the list says of a mask.
+    public struct Row: Identifiable, Equatable, Sendable {
+        public enum Kind: Equatable, Sendable { case brush, linear, radial, subject, person, people }
+        public let id: Int
+        public let name: String
+        public let kind: Kind
+        public let isOn, isInverted: Bool
     }
 
     /// How looking for a subject or people goes.
@@ -32,10 +45,12 @@ import Subjects
     public var pixelsPerPoint = 2.0
     /// The wash stays, also while nothing is painted.
     public var showsMask = false { didSet { if showsMask != oldValue { model.refresh() } } }
+    /// With all that's painted: a view that reads this is drawn again at every step of a stroke. `rows` is for views.
     public var masks: [Mask] { model.value(\.masks).masks }
+    public var rows: [Row] { model.value(\.masks.rows) }
     /// The one that's painted on and whose sliders are shown.
     public var selected: Int? {
-        get { selectedMask?.id }
+        get { hand.selection.flatMap { id in rows.contains { $0.id == id } ? id : nil } }
         set {
             guard newValue != hand.selection else { return }
             endPress()
@@ -43,9 +58,17 @@ import Subjects
             model.refresh()
         }
     }
-    public var selectedMask: Mask? { hand.selection.flatMap { id in masks.first { $0.id == id } } }
-    public var isPainting: Bool { hand.press != nil }
-    public var canAdd: Bool { masks.count < MaskSettings.most && model.phase == .ready && !model.isReadOnly }
+    /// The handle under the pointer, or the one that's dragged.
+    public var hovered: MaskHandles.Part? { draggedPart ?? (selected == nil ? nil : hand.hovered) }
+    /// A number of the selected mask. Without one there's nothing changed.
+    public func value(_ path: KeyPath<MaskChanges, Double>) -> Double { model.value((\EditSettings.masks[changesOf: selected]).appending(path: path)) }
+    /// Of the selected ellipse.
+    public var feather: Double? { model.value(\.masks[featherOf: selected]) }
+    private var selectedMask: Mask? { hand.selection.flatMap { id in masks.first { $0.id == id } } }
+    public var isPainting: Bool { press != nil }
+    public var canAdd: Bool { rows.count < MaskSettings.most && model.phase == .ready && !model.isReadOnly }
+    /// Those to choose among, cut out of the photo.
+    public private(set) var cutouts: [Int: CGImage] = [:]
     /// About the photo it began on.
     public var finding: Finding { search.visit == model.visit ? search.finding : .idle }
 
@@ -60,7 +83,7 @@ import Subjects
     private struct Hand {
         var visit = 0
         var selection: Int?
-        var press: Press?
+        var hovered: MaskHandles.Part?
         /// Where the last stroke ended, in the photo's pixels, for one that goes on from there.
         var end: (id: Int, point: CGPoint)?
     }
@@ -70,6 +93,13 @@ import Subjects
         set { lastHand = newValue }
     }
 
+    /// On its own, as it's another one at every step.
+    private var press: Press? {
+        get { lastPress?.visit == model.visit ? lastPress : nil }
+        set { lastPress = newValue }
+    }
+    private var lastPress: Press?
+
     /// Goes into the edits at every step, and is there once it's let go of.
     private struct Press {
         enum Kind {
@@ -78,6 +108,7 @@ import Subjects
             case handle(MaskHandles.Part, offset: CGSize, start: CGPoint)
         }
 
+        let visit: Int
         /// As it was before.
         let mask: Mask
         /// As this press has left it. If it's another one by now, there was a step back.
@@ -98,11 +129,11 @@ import Subjects
         model.refresh()
     }
 
-    /// What was painted so far stays.
+    /// What was painted so far stays, and the mask is still selected when one comes back, from cropping for one.
     public func close() {
         endPress()
         stopSearching()
-        hand = Hand(visit: model.visit)
+        hand = Hand(visit: model.visit, selection: hand.selection)
         isOpen = false
         model.refresh()
     }
@@ -138,6 +169,7 @@ import Subjects
         model.hiddenSections.remove(.masks)
         model.change { $0.masks.masks.append(mask) }
         selected = mask.id
+        brush.isErasing = false
     }
 
     public func duplicate(_ id: Int) {
@@ -180,21 +212,6 @@ import Subjects
         }
     }
 
-    /// Numbered as they were made, so that a name stays when others go.
-    public func name(_ mask: Mask) -> String {
-        switch mask.shape {
-        case .none: "Brush \(mask.id)"
-        case .linear: "Linear \(mask.id)"
-        case .radial: "Radial \(mask.id)"
-        case .found(let found):
-            switch found.kind {
-            case .subject: "Subject \(mask.id)"
-            case .person(let index): "Person \(index + 1)"
-            case .people: "People \(mask.id)"
-            }
-        }
-    }
-
     // MARK: Finding
 
     public func addSubject() { look(for: .subject) }
@@ -206,6 +223,11 @@ import Subjects
         start {
             guard let picture = try await $0.model.pictureToSearch() else { return .idle }
             let found = try await $0.find(kind, picture)
+            if found.count > 1 {
+                let cutouts = await Self.cutouts(found, picture)
+                try Task.checkCancellation()
+                $0.cutouts = cutouts
+            }
             guard found.count == 1 else { return found.isEmpty ? .nothing(kind) : .choosing(found) }
             return try $0.take(found[0].mask)
         }
@@ -245,6 +267,7 @@ import Subjects
         searching?.cancel()
         searching = nil
         if search.finding != .idle { search.finding = .idle }
+        if !cutouts.isEmpty { cutouts = [:] }
     }
 
     /// Each place as much as in the one that has the most of it. Compressing that takes too long for a click.
@@ -258,6 +281,26 @@ import Subjects
         return FoundMask(kind: .people, size: size, weights: all)
     }
 
+    private nonisolated static func cutouts(_ found: [Found], _ picture: CGImage) async -> [Int: CGImage] {
+        Dictionary(uniqueKeysWithValues: found.compactMap { one in cutout(one, picture).map { (one.id, $0) } })
+    }
+
+    private nonisolated static func cutout(_ found: Found, _ picture: CGImage) -> CGImage? {
+        // The whole of it is as large as makes the part that's seen 256 pixels long.
+        let long = Double(max(picture.width, picture.height)), unit = long / MaskSettings.longSide, side = max(found.bounds.width, found.bounds.height) * unit
+        guard side > 0, let weights = found.mask.weights(), let data = CGDataProvider(data: Data(weights) as CFData) else { return nil }
+        let scale = min(1, 256 / side), size = found.mask.size
+        let whole = CGSize(width: Double(picture.width) * scale, height: Double(picture.height) * scale), part = CGRect(x: found.bounds.minX * unit * scale, y: found.bounds.minY * unit * scale, width: found.bounds.width * unit * scale, height: found.bounds.height * unit * scale)
+        guard let mask = CGImage(width: size.width, height: size.height, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: size.width, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: [], provider: data, decode: nil, shouldInterpolate: true, intent: .defaultIntent),
+              let context = CGContext(data: nil, width: max(1, Int(part.width.rounded(.down))), height: max(1, Int(part.height.rounded(.down))), bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        // Counted from the bottom.
+        let place = CGRect(x: -part.minX, y: part.maxY - whole.height, width: whole.width, height: whole.height)
+        context.interpolationQuality = .high
+        context.clip(to: place, mask: mask)
+        context.draw(picture, in: place)
+        return context.makeImage()
+    }
+
     // MARK: On the canvas
 
     /// Of the selected gradient.
@@ -267,12 +310,17 @@ import Subjects
     }
 
     /// The brush is down, and handles would only be in its way.
-    private var isDrawing: Bool { if case .stroke = hand.press?.kind { true } else { false } }
+    private var isDrawing: Bool { if case .stroke = press?.kind { true } else { false } }
+    /// Whether a stroke takes away: the one that's painted, or the next one.
+    public func erases(swapsBrush: Bool) -> Bool { if case .stroke(_, let isErasing, _) = press?.kind { isErasing } else { brush.isErasing != swapsBrush } }
     /// While it's dragged.
-    public var draggedPart: MaskHandles.Part? { if case .handle(let part, _, _) = hand.press?.kind { part } else { nil } }
+    public var draggedPart: MaskHandles.Part? { if case .handle(let part, _, _) = press?.kind { part } else { nil } }
 
-    /// The part under the pointer that a press would drag.
-    public func part(at point: CGPoint, reach: Double) -> MaskHandles.Part? { model.isReadOnly ? nil : handles?.handle(at: point, reach: reach)?.part }
+    /// The pointer moved without a press. Nil when it left.
+    public func hover(at point: CGPoint?, reach: Double) {
+        let new = model.isReadOnly ? nil : point.flatMap { handles?.handle(at: $0, reach: reach)?.part }
+        if new != hand.hovered { hand.hovered = new }
+    }
 
     /// Where the mask is shown in red: painted or dragged, as long as it changes nothing, or for as long as one wants.
     private var wash: Int? {
@@ -286,31 +334,31 @@ import Subjects
         guard isOpen, !model.isReadOnly, !model.showsOriginal, let mask = selectedMask, let places = model.places else { return false }
         if let handle = handles?.handle(at: point, reach: reach) {
             let offset = CGSize(width: handle.place.x - point.x, height: handle.place.y - point.y)
-            begin(Press(mask: mask, last: mask, kind: .handle(handle.part, offset: offset, start: point)))
+            begin(Press(visit: model.visit, mask: mask, last: mask, kind: .handle(handle.part, offset: offset, start: point)))
             return true
         }
         let radius = brush.size * pixelsPerPoint / 2
         guard places.picture.insetBy(dx: -radius, dy: -radius).contains(point),
               let path = BrushPath(at: point, size: brush.size, pixelsPerPoint: pixelsPerPoint, diameters: diameters(places), places) else { return false }
-        begin(Press(mask: mask, last: mask, kind: .stroke(path, isErasing: brush.isErasing != swapsBrush, isStraight: isStraight)))
+        begin(Press(visit: model.visit, mask: mask, last: mask, kind: .stroke(path, isErasing: brush.isErasing != swapsBrush, isStraight: isStraight)))
         paint(isDone: false)
         return true
     }
 
-    private func begin(_ press: Press) {
+    private func begin(_ new: Press) {
         // What it does has to be seen.
         model.hiddenSections.remove(.masks)
         model.beginDrag()
-        hand.press = press
+        press = new
         model.refresh()
     }
 
     public func drag(to point: CGPoint, isStraight: Bool = false) {
-        guard goesOn, let places = model.places, let press = hand.press else { return }
+        guard goesOn, let places = model.places, let press else { return }
         switch press.kind {
         case .stroke(var path, let isErasing, let began):
             guard path.drag(to: point, isStraight: isStraight, places) else { return }
-            hand.press?.kind = .stroke(path, isErasing: isErasing, isStraight: began)
+            self.press?.kind = .stroke(path, isErasing: isErasing, isStraight: began)
             paint(isDone: false)
         case .handle(let part, let offset, let start):
             var mask = press.last
@@ -330,7 +378,7 @@ import Subjects
 
     /// Takes back a stroke or a drag that isn't finished. False when there's none.
     @discardableResult public func cancel() -> Bool {
-        guard goesOn, let press = hand.press else { return false }
+        guard goesOn, let press else { return false }
         put(press.mask)
         endPress()
         return true
@@ -345,24 +393,39 @@ import Subjects
         edit(selected) { $0.shape = new }
     }
 
+    /// One step of 10 points outward or back, away from the other end, or by 5° for the angle. What moves all of it goes along
+    /// the gradient, or across.
+    public func adjust(_ part: MaskHandles.Part, up: Bool) {
+        guard let all = handles?.all, let place = all.first(where: { $0.part == part })?.place else { return }
+        let from: MaskHandles.Part? = switch part { case .full: .empty; case .empty, .middle: .full; case .center: nil; case .left, .top, .right, .bottom, .angle: .center }
+        let start = from.flatMap { from in all.first { $0.part == from }?.place } ?? CGPoint(x: place.x - 1, y: place.y)
+        let away = CGVector(dx: place.x - start.x, dy: place.y - start.y), length = max(1e-6, hypot(away.dx, away.dy)), sign = up ? 1.0 : -1
+        if part == .angle {
+            let turn = sign * 5 * .pi / 180, to = CGVector(dx: away.dx * cos(turn) - away.dy * sin(turn), dy: away.dx * sin(turn) + away.dy * cos(turn))
+            return move(part, by: CGSize(width: to.dx - away.dx, height: to.dy - away.dy))
+        }
+        let step = sign * 10 * pixelsPerPoint / length
+        move(part, by: CGSize(width: away.dx * step, height: away.dy * step))
+    }
+
     /// False if nothing is pressed, also when a step back came in between: then it's over.
     private var goesOn: Bool {
-        guard let press = hand.press else { return false }
+        guard let press else { return false }
         if selectedMask == press.last { return true }
         endPress()
         return false
     }
 
     private func endPress() {
-        guard hand.press != nil else { return }
-        hand.press = nil
+        guard press != nil else { return }
+        press = nil
         model.endDrag()
         model.refresh()
     }
 
     /// Puts the stroke as it is by now into the mask.
     private func paint(isDone: Bool) {
-        guard let press = hand.press, case .stroke(let path, let isErasing, let isStraight) = press.kind, let places = model.places else { return }
+        guard let press, case .stroke(let path, let isErasing, let isStraight) = press.kind, let places = model.places else { return }
         var points = path.points
         if isStraight, !path.hasMoved, let end = hand.end, end.id == press.mask.id, !press.mask.strokes.isEmpty { points = path.line(from: end.point, places) }
         if isDone { points = path.simplified(points) }
@@ -377,16 +440,41 @@ import Subjects
             if let index = settings.masks.masks.firstIndex(where: { $0.id == mask.id }) { settings.masks.masks[index] = mask }
         }
         // As it is there now: a photo that's about to be left takes nothing any more.
-        if let now = selectedMask { hand.press?.last = now }
+        if let now = selectedMask { self.press?.last = now }
     }
 
     /// The brush at a point of the canvas: its edge, and what's inside of it that has all of its strength. Nil when nothing would
     /// be painted.
     public func outline(at point: CGPoint) -> (edge: [CGPoint], core: [CGPoint])? {
-        guard isOpen, !model.isReadOnly, selectedMask != nil, let places = model.places else { return nil }
-        let now: Double? = if case .stroke(let path, _, _) = hand.press?.kind { path.diameter } else { nil }
+        guard isOpen, !model.isReadOnly, selected != nil, let places = model.places else { return nil }
+        let now: Double? = if case .stroke(let path, _, _) = press?.kind { path.diameter } else { nil }
         return places.outline(at: point, diameter: now ?? places.diameter(brush.size * pixelsPerPoint, at: point, diameters(places)), hardness: brush.hardness)
     }
 
     private func diameters(_ places: PhotoPlaces) -> ClosedRange<Double> { MaskStroke.diameters.lowerBound / places.unit...MaskStroke.diameters.upperBound / places.unit }
+}
+
+extension MaskSettings {
+    var rows: [MaskTool.Row] { masks.map { MaskTool.Row(id: $0.id, name: $0.name, kind: $0.kind, isOn: $0.isOn, isInverted: $0.isInverted) } }
+    subscript(changesOf id: Int?) -> MaskChanges { masks.first { $0.id == id }?.changes ?? MaskChanges() }
+    /// Nil for what isn't an ellipse.
+    subscript(featherOf id: Int?) -> Double? { if case .radial(let ellipse) = masks.first(where: { $0.id == id })?.shape { ellipse.feather } else { nil } }
+}
+
+extension Mask {
+    var kind: MaskTool.Row.Kind {
+        switch shape {
+        case .none: .brush
+        case .linear: .linear
+        case .radial: .radial
+        case .found(let found):
+            switch found.kind { case .subject: .subject; case .person: .person; case .people: .people }
+        }
+    }
+
+    /// Numbered as they were made, so that a name stays when others go. People have the number they were found with.
+    var name: String {
+        if case .found(let found) = shape, case .person(let index) = found.kind { return "Person \(index + 1)" }
+        return switch kind { case .brush: "Brush \(id)"; case .linear: "Linear \(id)"; case .radial: "Radial \(id)"; case .subject: "Subject \(id)"; case .person: "Person \(id)"; case .people: "People \(id)" }
+    }
 }
