@@ -273,7 +273,7 @@ public enum BrowserSource: Hashable, Sendable {
         guard let list = list as? ItemList else { return }
         var photos = items, changed = IndexSet()
         for id in ids {
-            guard let index = list.index(of: id), photos.indices.contains(index), photos[index].marks.contains(.edited) != edited.contains(id) else { continue }
+            guard let index = list.index(of: id), photos.indices.contains(index), photos[index].id == id, photos[index].marks.contains(.edited) != edited.contains(id) else { continue }
             photos[index].marks.formSymmetricDifference(.edited)
             changed.insert(index)
         }
@@ -411,14 +411,15 @@ public enum BrowserSource: Hashable, Sendable {
         await say(url)
     }
 
-    /// With those whose edits are in the app's own folder.
+    /// With what the store knows and the folder doesn't say.
     private nonisolated static func marked(_ photos: [PhotoItem], _ store: EditStore) async -> [PhotoItem] {
-        let edited = await store.edited(among: photos.map(\.id))
-        guard !edited.isEmpty else { return photos }
+        let ids = photos.map(\.id), (edited, reset) = await store.edited(among: ids), tokens = await store.tokens(of: ids)
+        guard !edited.isEmpty || !reset.isEmpty || !tokens.isEmpty else { return photos }
         return photos.map { item in
-            guard edited.contains(item.id) else { return item }
             var item = item
-            item.marks.insert(.edited)
+            if edited.contains(item.id) { item.marks.insert(.edited) }
+            if reset.contains(item.id) { item.marks.remove(.edited) }
+            if !item.edits.isEmpty, let token = tokens[item.id] { item.edits = token }
             return item
         }
     }

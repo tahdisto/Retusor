@@ -33,7 +33,7 @@ public actor FolderLister {
     public func list(_ folder: URL, sort: PhotoSort) throws -> FolderListing {
         let keys: Set<URLResourceKey> = [.isDirectoryKey, .isRegularFileKey, .isPackageKey, .contentModificationDateKey, .fileSizeKey, .fileIdentifierKey]
         let headers = headers(for: folder)
-        var photos: [PhotoItem] = [], folders: [URL] = [], edited: Set<String> = []
+        var photos: [PhotoItem] = [], folders: [URL] = [], edited: [String: String] = [:]
         for url in try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(keys), options: .skipsHiddenFiles) {
             // Gone since.
             guard let values = try? url.resourceValues(forKeys: keys) else { continue }
@@ -43,7 +43,7 @@ public actor FolderLister {
                 continue
             }
             guard values.isRegularFile == true else { continue }
-            if name.hasSuffix(".retusor") { edited.insert(String(name.dropLast(8))) }
+            if name.hasSuffix(".retusor") { edited[String(name.dropLast(8))] = EditStore.version(size: values.fileSize ?? 0, date: values.contentModificationDate) }
             guard let kind = PhotoTypes.kind(name) else { continue }
             let changed = values.contentModificationDate ?? .distantPast
             let version = "\(values.fileIdentifier ?? 0)-\(values.fileSize ?? 0)-\(changed.timeIntervalSince1970)", header = headers[version]
@@ -54,7 +54,11 @@ public actor FolderLister {
             photos.append(item)
         }
         photos = Self.paired(photos)
-        for index in photos.indices where edited.contains(photos[index].name!) { photos[index].marks.insert(.edited) }
+        for index in photos.indices {
+            guard let edits = edited[photos[index].name!] else { continue }
+            photos[index].marks.insert(.edited)
+            photos[index].edits = edits
+        }
         folders.sort { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
         return FolderListing(photos: Self.sorted(photos, by: sort), folders: folders, sort: sort)
     }

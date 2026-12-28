@@ -53,6 +53,8 @@ import Retouch
     public internal(set) var saveProgress: Double?
     /// Which one that is.
     @ObservationIgnored var beingSaved: PhotoID?
+    /// What to say if the last save to the library failed.
+    @ObservationIgnored var saveProblem: String?
     @ObservationIgnored var saveToLibrary: Task<Void, Never>?
     /// Goes up with every photo that's opened.
     public private(set) var visit = 0
@@ -120,7 +122,17 @@ import Retouch
     @ObservationIgnored private var original: (any NSObjectProtocol)?
     /// Waits until edits that are being pasted onto many photos are written. They may be for the one that's being opened.
     @ObservationIgnored var untilPasted: (() async -> Void)?
+    /// The size and the date of that file. Some programs write new contents into the old one.
+    @ObservationIgnored private var contents: String?
     @ObservationIgnored private var stamp: PhotoStamp?
+    /// Edits of photos that were left before they could be written, as on a full disk. They're tried again, and taken up when
+    /// their photo is opened.
+    @ObservationIgnored private var unwritten: [PhotoID: EditDocument] = [:]
+    /// What was said of edits that couldn't be written, and of a photo that couldn't be read another way, to be taken back.
+    @ObservationIgnored private var saveNotice: String?
+    @ObservationIgnored private var decodeNotice: String?
+    /// Copies of the library's photos that a save or an export has still to read.
+    @ObservationIgnored var beingRead: [URL: Int] = [:]
     @ObservationIgnored var document = EditDocument()
     /// Of every photo opened since launch.
     @ObservationIgnored private var histories: [Kept: EditHistory] = [:]
@@ -204,10 +216,8 @@ import Retouch
         let ticket = ticket
         // Or a slider that's still moving would hold the next photo up.
         isLeaving = true
-        await flush()
+        let unsaved = await leave()
         guard ticket == self.ticket else { return }
-        // Edits that couldn't be saved are worth more than what there is to say about the next photo.
-        let unsaved = isDirty ? notice : nil
         close()
         phase = .loading
         self.url = url
@@ -219,7 +229,7 @@ import Retouch
         }
         await untilPasted?()
         guard ticket == self.ticket else { return }
-        original = Self.identity(of: url)
+        (original, contents) = (Self.identity(of: url), Self.contents(of: url))
         var stamp: PhotoStamp?
         if case .file = id {
             _ = await folders.open(url.deletingLastPathComponent())
@@ -255,6 +265,13 @@ import Retouch
             guard ticket == self.ticket else { return }
             take(edits)
             saveLocation = location
+            if let kept = unwritten.removeValue(forKey: id), !isReadOnly {
+                take(.edits(kept))
+                isDirty = true
+                saveSoon()
+            }
+            await tellWhatWasInTheWay()
+            guard ticket == self.ticket else { return }
             // One after the other: side by side the photo would be there a little sooner, and something to look at later.
             // With a thumbnail on screen it's only worth it for a RAW, which takes longer.
             if thumbnail == nil || PhotoTypes.isRaw(url.lastPathComponent) {
@@ -271,7 +288,7 @@ import Retouch
             guard ticket == self.ticket else { return }
             watchFile()
             take(photo, version, decodedWith: options)
-            if photo.isCutShort, notice == nil { notice = "This photo's file was cut short, so a part of the picture is missing. Copy the file again if you can." }
+            if photo.isCutShort, notice == nil { notice = "This photo's file was cut short, so a part of it is missing. Copy it again if you can." }
             phase = .ready
             retouch()
         } catch {
@@ -281,6 +298,45 @@ import Retouch
         }
         if let unsaved { notice = unsaved }
         refresh()
+    }
+
+    /// Writes what's left to write of the open photo. Gives what to say if that can't be done: edits that couldn't be saved are
+    /// worth more than what there is to say about the next photo. They're kept, and tried again.
+    func leave() async -> String? {
+        if await flush() { await writeUnwritten() } else if isDirty, let id { unwritten[id] = document }
+        return unwritten.isEmpty ? nil : saveNotice
+    }
+
+    private func writeUnwritten() async {
+        for (id, document) in unwritten {
+            var isGone = false
+            if case .file(let url) = id { isGone = Self.identity(of: url) == nil }
+            if (try? await store.save(document, for: id, isGone: isGone)) != nil { unwritten[id] = nil }
+        }
+        if unwritten.isEmpty, !saveFailed { takeBack(&saveNotice) }
+    }
+
+    /// For quitting: also what was left behind of other photos. False when something couldn't be written.
+    public func saveEverything() async -> Bool {
+        let isSaved = await flush()
+        await writeUnwritten()
+        return isSaved && unwritten.isEmpty
+    }
+
+    private func takeBack(_ said: inout String?) {
+        if let said, notice == said { notice = nil }
+        said = nil
+    }
+
+    private func tellWhatWasInTheWay() async {
+        guard let id, let backup = await store.whatWasInTheWay(of: id), id == self.id else { return }
+        notice = "There were other edits of this photo, maybe from another Mac. \(whereIs(backup))"
+    }
+
+    /// Where edits are that were set aside: beside the photo, or in the app, where their name says nothing.
+    private func whereIs(_ backup: URL) -> String {
+        guard case .file(let url) = id, backup.deletingLastPathComponent().standardizedFileURL == url.deletingLastPathComponent().standardizedFileURL else { return "They're kept in Retușor." }
+        return backup.pathExtension == "bak" ? "They're kept beside it as \(backup.lastPathComponent)." : "They're still beside it, as \(backup.lastPathComponent)."
     }
 
     /// Forgets a photo that's still being opened.
@@ -306,6 +362,7 @@ import Retouch
         isLeaving = false
         visit += 1
         (isReadOnly, isDirty, isDragging, drafts, isPictureChanged) = (false, false, false, false, false)
+        saveFailed = false
         (original, stamp) = (nil, nil)
         otherReading = nil
         stopRetouching()
@@ -344,20 +401,24 @@ import Retouch
             }
         case .newerFormat:
             isReadOnly = true
-            notice = "This photo was edited with a newer version of Retușor, so it's shown without those edits and can't be changed."
+            notice = Self.newerNotice
         case .damaged(let backup):
-            notice = Self.damaged(backup)
+            notice = damaged(backup)
         case .unreadable:
             isReadOnly = true
             notice = "The saved edits of this photo can't be read at the moment, so it's shown without them and can't be changed. Open it again when its folder can be reached."
         case .anotherPhoto(let backup):
-            notice = "The saved edits belong to another photo that had this name, so this one is shown without them. \(backup.pathExtension == "bak" ? "They're kept as \(backup.lastPathComponent)." : "They're kept in Retușor.")"
+            notice = "The saved edits belong to another photo that had this name, so this one is shown without them. \(whereIs(backup))"
         }
         settingsVersion += 1
         publish()
     }
 
-    static func damaged(_ backup: URL) -> String { "The saved edits of this photo were damaged, so it's shown without them. The damaged file is kept as \(backup.lastPathComponent)." }
+    func damaged(_ backup: URL) -> String { "The saved edits of this photo were damaged, so it's shown without them. \(whereIs(backup))" }
+
+    static let newerNotice = "This photo was edited with a newer version of Retușor, so it's shown without those edits and can't be changed."
+    /// The library's picture has them in it.
+    static let newerInLibraryNotice = "This photo was edited with a newer version of Retușor, so it can be viewed but not changed."
 
     /// Unless the edits were changed by someone else since, and the steps lead somewhere else.
     private func bringBackHistory(of settings: EditSettings) {
@@ -402,6 +463,7 @@ import Retouch
             let location = try await store.moveBesidePhoto(id)
             guard id == self.id else { return }
             saveLocation = location
+            await tellWhatWasInTheWay()
             // Edits made earlier may have been out of reach until now.
             guard !history.canUndo, !history.canRedo else { return }
             let edits = try await store.load(id, stamp: stamp)
@@ -420,7 +482,15 @@ import Retouch
 
     /// A folder is somewhere else now. If the open photo is in it, it goes along.
     public func folderMoved(from old: URL, to new: URL) async {
-        guard case .file(let url) = id, let place = FolderMove(from: old, to: new).place(of: url) else { return }
+        let move = FolderMove(from: old, to: new)
+        // Each photo has its own steps back, also those that aren't open.
+        for key in Array(histories.keys) where key.id != id {
+            if case .file(let url) = key.id, let place = move.place(of: url) { histories[Kept(id: .file(place), base: key.base)] = histories.removeValue(forKey: key) }
+        }
+        for key in Array(unwritten.keys) where key != id {
+            if case .file(let url) = key, let place = move.place(of: url) { unwritten[.file(place)] = unwritten.removeValue(forKey: key) }
+        }
+        guard case .file(let url) = id, let place = move.place(of: url) else { return }
         await moved(to: place)
     }
 
@@ -432,6 +502,7 @@ import Retouch
             guard isFileGone, let stamp, await decoder.stamp(new) == stamp, id == self.id else { return }
             self.original = there
         }
+        contents = Self.contents(of: new)
         // A save on its way still goes by the old path.
         await saving?.value
         guard id == self.id else { return }
@@ -444,15 +515,25 @@ import Retouch
 
     /// What was edited meanwhile goes beside it.
     private func fileIsBack() async {
+        let wasLeftAsItWas = failedOptions != nil
         (isFileGone, failedOptions) = (false, nil)
-        if notice == Self.goneNotice { notice = nil }
+        if let url { contents = Self.contents(of: url) }
+        if isNoticeAboutMissingPhoto { notice = nil }
+        // A switch that took the file couldn't be followed.
+        if wasLeftAsItWas {
+            takeBack(&decodeNotice)
+            settingsChanged()
+        }
         watchFile()
         await flush()
         guard let id, let location = try? await store.moveBesidePhoto(id), id == self.id else { return }
         saveLocation = location
+        await tellWhatWasInTheWay()
     }
 
-    private static let goneNotice = "The photo isn't at its place anymore. You can still export it, and its edits are kept in Retușor."
+    /// Only of use while the photo is on screen.
+    public var isNoticeAboutMissingPhoto: Bool { notice.map { $0.contains(Self.stillExports) } ?? false }
+    static let stillExports = "You can still export it"
 
     private func watchFile() {
         guard case .file(let url) = id else { return }
@@ -468,19 +549,30 @@ import Retouch
     /// Whether the photo's file is still there, or there again. Also to be called when a disk was connected or the app
     /// becomes active.
     public func lookForFile() async {
-        guard phase == .ready, let id, case .file(let url) = id else { return }
+        guard phase == .ready, !isLeaving, let id, case .file(let url) = id else { return }
         guard let there = Self.identity(of: url) else {
             guard !isFileGone else { return }
             isFileGone = true
             saveLocation = .appData
-            notice = Self.goneNotice
+            notice = "\(url.lastPathComponent) isn't at its place anymore. \(Self.stillExports), and its edits are kept in Retușor."
             return
         }
         guard original?.isEqual(there) == false else {
             // The same one, back with its disk.
-            return isFileGone ? await fileIsBack() : ()
+            if isFileGone { return await fileIsBack() }
+            // Written over in place, or edited on another Mac. What's changed here and not written yet stays, and is told of then.
+            var isOther = Self.contents(of: url) != contents
+            if !isOther, !isDirty, autosave == nil { isOther = await store.isChangedElsewhere(id) }
+            guard isOther, !isDirty || Self.contents(of: url) != contents else { return }
+            guard id == self.id, phase == .ready, !isLeaving else { return }
+            return await open(url, as: id)
         }
         await open(url, as: id)
+    }
+
+    private static func contents(of url: URL) -> String? {
+        guard let values = try? URL(filePath: url.path(percentEncoded: false)).resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]) else { return nil }
+        return "\(values.fileSize ?? 0) \(values.contentModificationDate?.timeIntervalSince1970 ?? 0)"
     }
 
     // MARK: For the views
@@ -610,7 +702,11 @@ import Retouch
     }
 
     public func autoWhiteBalance() async {
-        guard let photo, let source = finishedSource, let balance = try? await WhiteBalanceMath.auto(source), photo.source.id == self.photo?.source.id else { return }
+        guard let photo, let source = finishedSource else { return }
+        let found: WhiteBalance?
+        do { found = try await WhiteBalanceMath.auto(source) } catch { return }
+        guard photo.source.id == self.photo?.source.id else { return }
+        guard let balance = found else { return notice = "There's nothing nearly gray in this photo to tell its light by. Pick a gray spot, or set the temperature yourself." }
         change { $0.color.whiteBalance = balance }
     }
 
@@ -619,7 +715,8 @@ import Retouch
         guard let photo, let source = shownSource else { return }
         let point = transform(photo.source, shownSettings).sourcePoint(output)
         guard let color = source.average(around: point, radius: 2) else { return }
-        change { $0.color.whiteBalance = WhiteBalanceMath.neutralizing(color, source: photo.source) }
+        guard let balance = WhiteBalanceMath.neutralizing(color, source: photo.source) else { return notice = "This spot is too dark to tell the light by. Pick a brighter gray." }
+        change { $0.color.whiteBalance = balance }
     }
 
     /// What a thumbnail has to be made of, if edits have changed since the last time.
@@ -709,7 +806,8 @@ import Retouch
             } catch {
                 guard ticket == self.ticket else { return }
                 failedOptions = options
-                notice = Self.words(error)
+                decodeNotice = Self.words(error)
+                notice = decodeNotice
             }
         }
     }
@@ -720,6 +818,13 @@ import Retouch
         (isPictureChanged, hasNewDecoder) = (true, true)
         noteUnsaved()
         saveSoon()
+    }
+
+    /// Keeps a copy of a library photo until what's returned is called: it may have to be read again after another was opened.
+    func reads(_ url: URL?) -> () -> Void {
+        guard let url else { return {} }
+        beingRead[url, default: 0] += 1
+        return { self.beingRead[url] = self.beingRead[url].flatMap { $0 > 1 ? $0 - 1 : nil } }
     }
 
     /// The photo to write a file from: what's on screen may be without the film. What that takes is noted now, as by the time
@@ -889,22 +994,30 @@ import Retouch
         isDirty = false
         document.settings = settings
         document.engine = EditDocument(seed: 0).engine
+        document.photo = stamp ?? (libraryPhoto == nil ? nil : photo.map { PhotoStamp(width: $0.source.size.width, height: $0.source.size.height, date: nil) }) ?? document.photo
+        // Another decoder may have been chosen that the photo isn't read with yet. The file says what it was seen with.
+        if !choseDecoder { document.decoder = photo?.decoderVersion ?? document.decoder }
+        var document = document
         document.decoder = photo?.decoderVersion ?? document.decoder
-        document.photo = stamp
-        let document = document, previous = saving, isGone = isFileGone
+        let previous = saving, isGone = isFileGone
         // Undone back to what the library has, there's nothing to keep here. While a save is under way, that's about to change.
         let isInLibrary = libraryPhoto != nil && isAsInLibrary && beingSaved != id
-        let task = Task {
+        let task = Task { [document] in
             await previous?.value
             do {
                 if isInLibrary { return _ = try await store.remove(id) }
                 let location = try await store.save(document, for: id, isGone: isGone)
-                if id == self.id { saveLocation = location }
+                guard id == self.id else { return }
+                saveLocation = location
+                takeBack(&saveNotice)
+                await tellWhatWasInTheWay()
             } catch {
                 guard id == self.id else { return }
                 isDirty = true
                 saveFailed = true
-                notice = "The edits of \(url?.lastPathComponent ?? "this photo") couldn't be saved. \(Self.words(error))"
+                let name = libraryName ?? (isFromFile ? url?.lastPathComponent : nil) ?? "this photo"
+                saveNotice = "The edits of \(name) couldn't be saved. \(Self.words(error))"
+                notice = saveNotice
             }
         }
         saving = task
@@ -920,6 +1033,8 @@ import Retouch
         guard !isOriginal(destination) else { throw ExportError.isOriginal }
         exportProgress = 0
         defer { exportProgress = nil }
+        let done = reads(url)
+        defer { done() }
         let settings = settings, seed = document.seed
         try await exporter.export(read(), settings: settings, options: options, to: destination, replacing: replacing, seed: seed) { progress in
             Task { @MainActor in
@@ -956,7 +1071,7 @@ import Retouch
         case DecodeError.missing: "The photo isn't there anymore. It may have been moved or deleted."
         case DecodeError.tooLarge(let size):
             "This photo is \(size.width.formatted()) × \(size.height.formatted()) pixels. Retușor opens photos of up to \(SourceImage.largestSide.formatted()) pixels on a side."
-        case PhotoLibraryError.gone: "This photo isn't in Apple Photos anymore."
+        case PhotoLibraryError.gone: "This photo isn't in Apple Photos anymore, or isn't among those that Retușor may see."
         case PhotoLibraryError.offline: "This photo is in iCloud and can't be downloaded now. Try again when you're online."
         case PhotoLibraryError.noAccess: "Retușor may not see your photos. Allow it in System Settings, under Privacy & Security."
         case PhotoLibraryError.readOnly: "Apple Photos doesn't let this photo be changed. You can export it instead."

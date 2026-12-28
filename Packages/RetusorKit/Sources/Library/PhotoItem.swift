@@ -26,6 +26,8 @@ public struct PhotoItem: Identifiable, Hashable, Sendable {
     public var others: [URL]
     /// Another one whenever the picture may be another.
     public var version: String
+    /// Another one whenever its edits were changed by someone else.
+    public var edits = ""
 
     public init(id: PhotoID, name: String? = nil, size: PixelSize? = nil, taken: Date? = nil, marks: PhotoMarks = [], others: [URL] = [], version: String = "") {
         (self.id, self.name, self.size, self.taken, self.marks, self.others, self.version) = (id, name, size, taken, marks, others, version)

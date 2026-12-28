@@ -94,6 +94,26 @@ func halation(_ change: (inout EditSettings) -> Void = { _ in }) -> EditSettings
         #expect(clipped.1 > 4 * clipped.0 && abs(under.1 - under.0) < 0.0002, "\(clipped) \(under)")
     }
 
+    /// On a film too, whose light is worked out from the picture's.
+    @Test(arguments: [0.5, 0.25, 0.125]) func aHaloOnFilmIsAsStrongAtEveryZoom(scale: Double) async throws {
+        let photo = TestImages.source(PixelSize(width: 3200, height: 2400)) { x, y in TestImages.gray(abs(x - 1600) < 40 && abs(y - 1200) < 40 ? 1 : 0.02) }
+        for recovery in [0.0, 3] {
+            let edits = film { $0.halation.isOn = true; $0.halation.antiHalation = 0; $0.halation.highlightRecovery = recovery }
+            var without = edits
+            without.halation.isOn = false
+            func added(_ scale: Double) async throws -> Double {
+                let region = CGRect(x: 1440, y: 1040, width: 320, height: 320), with = try await render(photo, edits, region, scale: scale), plain = try await render(photo, without, region, scale: scale)
+                var sum = 0.0
+                for y in 0..<with.size.height {
+                    for x in 0..<with.size.width where max(abs((Double(x) + 0.5) / scale - 160), abs((Double(y) + 0.5) / scale - 160)) > 64 { sum += Double(with[x, y].x - plain[x, y].x) }
+                }
+                return sum / scale / scale
+            }
+            let ratio = try await added(scale) / added(1)
+            #expect(abs(ratio - 1) < (scale < 0.2 ? 0.15 : 0.12), "\(recovery): \(ratio)")
+        }
+    }
+
     /// What was clipped is found on the photo's own pixels: at the edge of a lamp a smaller picture mixes it with the dark.
     @Test(arguments: [(0.5, 40), (0.25, 40), (0.125, 40), (0.3, 40), (0.25, 3)] as [(Double, Int)]) func aHaloIsAsStrongAtEveryZoom(scale: Double, half: Int) async throws {
         let size = PixelSize(width: 3200, height: 2400), edits = halation { $0.halation.antiHalation = 30 }

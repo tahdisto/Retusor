@@ -106,21 +106,21 @@ public enum WhiteBalanceMath {
         return simd_float3x3(columns[0], columns[1], columns[2])
     }
 
-    /// The balance that makes `rgb` gray: linear Rec.2020, as it was before any white balance.
-    public static func neutralizing(_ rgb: SIMD3<Float>, source: SourceImage) -> WhiteBalance {
-        guard rgb.x.isFinite, rgb.y.isFinite, rgb.z.isFinite, rgb.min() > 1e-5 else { return .original }
+    /// The balance that makes `rgb` gray: linear Rec.2020, as it was before any white balance. Nil when it's too dark to tell.
+    public static func neutralizing(_ rgb: SIMD3<Float>, source: SourceImage) -> WhiteBalance? {
+        guard rgb.x.isFinite, rgb.y.isFinite, rgb.z.isFinite, rgb.min() > 1e-5 else { return nil }
         let from = original(source)
         let light = conesFromRec2020 * SIMD3<Double>(rgb) * cones(from) / whiteCones
         let xyz = cat16.inverse * light
-        guard light.min() > 0, xyz.min() > 0 else { return .original }
+        guard light.min() > 0, xyz.min() > 0 else { return nil }
         let white = whitePoint(SIMD2(xyz.x, xyz.y) / (xyz.x + xyz.y + xyz.z))
         guard source.asShot != nil else { return shift(.kelvin(temperature: white.temperature, tint: white.tint), asShot: from) }
         func clamp(_ value: Double, _ range: ClosedRange<Double>) -> Double { min(range.upperBound, max(range.lowerBound, value)) }
         return .kelvin(temperature: clamp(white.temperature, WhiteBalance.kelvinRange), tint: clamp(white.tint, WhiteBalance.kelvinTintRange))
     }
 
-    /// The balance that makes the nearly gray things in the photo gray. `.original` when there are none to go by.
-    public static func auto(_ source: SourceImage) async throws -> WhiteBalance {
+    /// The balance that makes the nearly gray things in the photo gray. None when there are none to go by.
+    public static func auto(_ source: SourceImage) async throws -> WhiteBalance? {
         let pixels = source.thumbnail(side: 128)
         // How far red and blue are from green, in stops.
         let casts = pixels.compactMap { pixel -> SIMD2<Float>? in
@@ -138,7 +138,7 @@ public enum WhiteBalanceMath {
                 sum += cast * near
                 weight += near
             }
-            guard weight > Float(pixels.count) * 0.02 else { return .original }
+            guard weight > Float(pixels.count) * 0.02 else { return nil }
             center = sum / weight
         }
         return neutralizing(SIMD3(exp2(center.x), 1, exp2(center.y)) * 0.5, source: source)

@@ -30,8 +30,9 @@ import os
     }
 
     private final class Kept {
-        let picture: ThumbnailPicture, version: String, isEdited: Bool
-        init(_ picture: ThumbnailPicture, _ item: PhotoItem) { (self.picture, version, isEdited) = (picture, item.version, item.marks.contains(.edited)) }
+        let picture: ThumbnailPicture, version: String, edits: String, isEdited: Bool
+        init(_ picture: ThumbnailPicture, _ item: PhotoItem) { (self.picture, version, edits, isEdited) = (picture, item.version, item.edits, item.marks.contains(.edited)) }
+        func isOf(_ item: PhotoItem) -> Bool { version == item.version && edits == item.edits && isEdited == item.marks.contains(.edited) }
     }
 
     private final class Key: NSObject {
@@ -81,7 +82,7 @@ import os
     /// What's in memory. A draft if the photo or its edits have changed since.
     public func picture(_ item: PhotoItem) -> ThumbnailPicture? {
         guard let kept = memory.object(forKey: Key(item.id)) else { return nil }
-        return kept.picture.with(isDraft: kept.picture.isDraft || kept.version != item.version || kept.isEdited != item.marks.contains(.edited))
+        return kept.picture.with(isDraft: kept.picture.isDraft || !kept.isOf(item))
     }
 
     /// Shows drafts first, if there are any, and then the good one. `failed` is called if there's none at all.

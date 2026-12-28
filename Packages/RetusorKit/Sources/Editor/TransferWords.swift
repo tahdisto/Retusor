@@ -26,10 +26,11 @@ public enum TransferWords {
         }
     }
 
-    public static func pasted(_ outcome: EditTransfer.Outcome, preset: String? = nil) -> String {
+    public static func pasted(_ outcome: EditTransfer.Outcome, preset: String? = nil, isAgain: Bool = false) -> String {
         var words: [String] = []
         if !outcome.changed.isEmpty {
-            words.append(preset.map { "“\($0)” applied to \(photos(outcome.changed.count))." } ?? "Edits pasted onto \(photos(outcome.changed.count)).")
+            let count = photos(outcome.changed.count)
+            words.append(isAgain ? "Edits applied again to \(count)." : preset.map { "“\($0)” applied to \(count)." } ?? "Edits pasted onto \(count).")
         } else {
             words.append(outcome.left.isEmpty ? "The edits are the same there already." : "Nothing was changed.")
         }
@@ -42,8 +43,8 @@ public enum TransferWords {
 
     /// `isAgain`: done once more after it was taken back.
     public static func takenBack(_ outcome: EditTransfer.Outcome, isAgain: Bool = false) -> String {
-        if isAgain { return pasted(outcome) }
-        guard !outcome.changed.isEmpty else { return (["There was nothing left to take back."] + left(outcome)).joined(separator: " ") }
+        if isAgain { return pasted(outcome, isAgain: true) }
+        guard !outcome.changed.isEmpty else { return ([outcome.left.isEmpty ? "There was nothing left to take back." : "Nothing was taken back."] + left(outcome)).joined(separator: " ") }
         var words = ["Edits taken back on \(photos(outcome.changed.count))."] + left(outcome)
         if !outcome.keptSome.isEmpty { words.append("What was changed since on \(outcome.keptSome.count.formatted()) of them stays.") }
         return words.joined(separator: " ")

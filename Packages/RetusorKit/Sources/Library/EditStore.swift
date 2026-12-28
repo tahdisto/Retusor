@@ -38,16 +38,30 @@ public enum EditStoreError: Error, Equatable {
 public actor EditStore {
     private let appData: URL
     private let files = FileManager.default
+    /// What the file beside a photo was like when it was last read or written here, by the photo. Another Mac may put its own in
+    /// its place, through a synced folder.
+    private var known: [PhotoID: String] = [:]
+    /// The same for every file written here, with what the list of the folder knew it as before that.
+    private var written: [URL: (version: String, before: String)] = [:]
+    /// Files that were in the way of a photo's edits, until somebody tells of them.
+    private var inTheWay: [PhotoID: URL] = [:]
 
     public init(appData: URL) { self.appData = appData }
 
     /// `stamp` is of the photo that's there now.
     public func load(_ photo: PhotoID, stamp: PhotoStamp? = nil) throws -> LoadedEdits {
         var result = LoadedEdits.none
-        if let stamp { bringBack(photo, stamp) }
+        if let stamp {
+            bringBack(photo, stamp)
+            // Whatever its date: it waits for its own photo.
+            let own = ownCopy(of: photo)
+            if case .edits(let document) = read(own), let made = document.photo, !made.isSamePhoto(as: stamp), let place = try? leave(own, for: made, of: photo) { result = .anotherPhoto(backup: place) }
+        }
+        defer { note(photo) }
         for copy in copies(of: photo) {
             switch read(copy) {
-            case .damaged: return .damaged(backup: (try? setAside(copy)) ?? copy)
+            // The other one may be sound.
+            case .damaged: result = .damaged(backup: (try? setAside(copy)) ?? copy)
             case .edits(let document):
                 guard let stamp, let made = document.photo, !made.isSamePhoto(as: stamp) else { return .edits(document) }
                 // The other copy may be the right one.
@@ -68,6 +82,11 @@ public actor EditStore {
             default: break
             }
         }
+        defer { note(photo) }
+        if !isGone, let beside = besideCopy(of: photo), exists(beside), let last = known[photo], last != version(of: beside) {
+            // Someone else's by now. Theirs aren't lost, and the person is told.
+            inTheWay[photo] = try? setAside(beside)
+        }
         // Read from an older file or not, it's written the way this version writes.
         var document = document
         document.format = EditDocument.currentFormat
@@ -76,14 +95,18 @@ public actor EditStore {
         let coversLibrary = document.origin?.mark.format == StoredEdits.format
         if document.settings.isIdentity, !coversLibrary {
             for copy in copies(of: photo) where copy != beside { try files.removeItem(at: copy) }
-            guard let beside else { return .appData }
-            guard exists(beside) else { return .besidePhoto(beside) }
-            if (try? files.removeItem(at: beside)) != nil { return .besidePhoto(beside) }
-            // It can't be removed, so a newer copy has to say that there's nothing in it.
+            if case .photos = photo { return .appData }
+            if let beside, exists(beside.deletingLastPathComponent()) {
+                guard exists(beside) else { return location(of: photo) }
+                if (try? files.removeItem(at: beside)) != nil { return .besidePhoto(beside) }
+            }
+            // One that's there can't be removed, or comes back with its disk. So a newer copy has to say that there's nothing in it.
         }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        let before = beside.map(token(of:))
         if let beside, isReadable(beside) || !exists(beside), (try? encoder.encode(document).write(to: beside, options: .atomic)) != nil {
+            written[beside] = (version(of: beside), before ?? "")
             if exists(own) { try? files.removeItem(at: own) }
             return .besidePhoto(beside)
         }
@@ -140,18 +163,66 @@ public actor EditStore {
         guard let beside = besideCopy(of: photo) else { return .appData }
         let own = ownCopy(of: photo)
         guard exists(own) else { return .besidePhoto(beside) }
+        defer { note(photo) }
+        let backup = backup(for: beside)
         if copies(of: photo).first == beside {
-            guard (try? files.moveItem(at: own, to: backup(for: beside))) != nil else { return .appData }
+            guard (try? files.moveItem(at: own, to: backup)) != nil else { return .appData }
+            inTheWay[photo] = backup
             return .besidePhoto(beside)
         }
         guard case .edits(let document) = read(own), files.isWritableFile(atPath: beside.deletingLastPathComponent().path(percentEncoded: false)) else { return .appData }
-        if exists(beside), (try? files.moveItem(at: beside, to: backup(for: beside))) == nil { return .appData }
+        if exists(beside) {
+            let isOwn = version(of: beside) == known[photo]
+            guard (try? files.moveItem(at: beside, to: backup)) != nil else { return .appData }
+            // An earlier state of the same edits, from before the disk was away, is nothing to tell of.
+            if !isOwn, !document.settings.isIdentity { inTheWay[photo] = backup }
+        }
         return try save(document, for: photo)
+    }
+
+    /// Other edits of this photo that had to make way since this was last asked, and where they are now.
+    public func whatWasInTheWay(of photo: PhotoID) -> URL? { inTheWay.removeValue(forKey: photo) }
+
+    /// Whether the file beside a photo isn't the one that was last read or written here.
+    public func isChangedElsewhere(_ photo: PhotoID) -> Bool {
+        guard let last = known[photo], let beside = besideCopy(of: photo), exists(beside) else { return false }
+        return version(of: beside) != last
+    }
+
+    private func note(_ photo: PhotoID) {
+        // While its disk is away, the last one is still the one to go by.
+        guard let beside = besideCopy(of: photo), exists(beside.deletingLastPathComponent()) else { return }
+        known[photo] = exists(beside) && !isReadable(beside) ? nil : version(of: beside)
+    }
+
+    /// Empty for one that isn't there.
+    private func version(of file: URL) -> String {
+        guard let values = try? files.attributesOfItem(atPath: file.path(percentEncoded: false)) else { return "" }
+        return Self.version(size: values[.size] as? Int ?? 0, date: values[.modificationDate] as? Date)
+    }
+
+    /// To a thousandth of a second: the ways to ask for a date differ in what's beyond that.
+    nonisolated static func version(size: Int, date: Date?) -> String { "\(size)-\(Int64(((date?.timeIntervalSince1970 ?? 0) * 1000).rounded()))" }
+
+    private func token(of file: URL) -> String {
+        let now = version(of: file)
+        if let own = written[file], own.version == now { return own.before }
+        return now
+    }
+
+    /// The same for every version of a file that was written here, one after the other: the grid has to look again only at
+    /// those that came from elsewhere.
+    public func tokens(of photos: [PhotoID]) -> [PhotoID: String] {
+        guard !written.isEmpty else { return [:] }
+        return photos.reduce(into: [:]) { result, photo in
+            if let beside = besideCopy(of: photo), written[beside] != nil { result[photo] = token(of: beside) }
+        }
     }
 
     /// Takes edits kept in the app's folder along when the photo's folder is somewhere else now. Those beside the photo have
     /// moved with it.
     public func move(_ photo: PhotoID, to new: PhotoID) {
+        known[new] = known.removeValue(forKey: photo)
         move(ownCopy(of: photo), to: ownCopy(of: new), new)
     }
 
@@ -218,18 +289,26 @@ public actor EditStore {
 
     /// The same, and why there are none.
     public func look(at photo: PhotoID, stamp: PhotoStamp? = nil) -> LoadedEdits {
+        var result = LoadedEdits.none
         for copy in copies(of: photo) {
             let found = read(copy)
             if case .edits(let document) = found, let stamp, let made = document.photo, !made.isSamePhoto(as: stamp) { continue }
-            return found
+            guard case .damaged = found else { return found }
+            result = found
         }
-        return .none
+        return result
     }
 
     /// Another one whenever the edits may be others. Nil without any.
     public func version(_ photo: PhotoID) -> String? {
-        guard let copy = copies(of: photo).first, let values = try? files.attributesOfItem(atPath: copy.path(percentEncoded: false)) else { return nil }
-        return "\(values[.size] as? Int ?? 0)-\((values[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)"
+        guard let copy = copies(of: photo).first, !isReset(photo) else { return nil }
+        return version(of: copy)
+    }
+
+    /// Whether all that's kept for a photo from a file is that its edits were taken back, as where nothing can be written beside it.
+    private func isReset(_ photo: PhotoID) -> Bool {
+        guard case .file = photo, copies(of: photo).first == ownCopy(of: photo), case .edits(let document) = read(ownCopy(of: photo)) else { return false }
+        return document.settings.isIdentity
     }
 
     /// What's in the app's own folder now, to be asked about one photo after another without waiting.
@@ -256,10 +335,16 @@ public actor EditStore {
         ((try? JSONDecoder().decode([String].self, from: Data(contentsOf: savedList))) ?? []).contains(Self.ownName(of: photo))
     }
 
-    /// Those with edits in the app's own folder. The folder is read once for all of them, and nobody else waits meanwhile.
-    public nonisolated func edited(among photos: [PhotoID]) async -> Set<PhotoID> {
+    /// Those with edits in the app's own folder, and those whose edits were taken back there. The folder is read once for all of
+    /// them, and nobody else waits meanwhile.
+    public nonisolated func edited(among photos: [PhotoID]) async -> (edited: Set<PhotoID>, reset: Set<PhotoID>) {
         let there = await names()
-        return there.names.isEmpty ? [] : Set(photos.filter(there.contains))
+        guard !there.names.isEmpty else { return ([], []) }
+        var result = (edited: Set<PhotoID>(), reset: Set<PhotoID>())
+        for photo in photos where there.contains(photo) {
+            if await isReset(photo) { result.reset.insert(photo) } else { result.edited.insert(photo) }
+        }
+        return result
     }
 
     // MARK: Files

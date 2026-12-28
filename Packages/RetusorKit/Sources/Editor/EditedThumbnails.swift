@@ -32,7 +32,8 @@ public actor EditedThumbnails {
 
     /// Of a photo in a folder, with the edits kept for it. Nil without any.
     public func picture(of url: URL, from store: EditStore) async -> ThumbnailPicture? {
-        guard let document = await store.peek(.file(url), stamp: await decoder.stamp(url)) else { return nil }
+        // Reading a file that iCloud has to bring back would hold up all other edits.
+        guard !store.isInCloud(.file(url)), let document = await store.peek(.file(url), stamp: await decoder.stamp(url)) else { return nil }
         return await picture(url, document)
     }
 
@@ -52,10 +53,19 @@ public actor EditedThumbnails {
         return await draw(source, document)?.with(isDraft: true)
     }
 
-    /// The same with the edits kept for a photo. Nil when the library has edits of ours: its picture has those in it already.
+    /// The same with the edits kept for a photo. Nil when the library's picture has edits in it that these aren't made on: ours, or
+    /// someone's that the person started from the original of.
     public func draft(_ small: ThumbnailPicture, of item: PhotoItem, from store: EditStore) async -> ThumbnailPicture? {
-        guard let document = await store.peek(item.id), document.origin?.mark.format != StoredEdits.format else { return nil }
+        guard !store.isInCloud(item.id) else { return nil }
+        var stamp: PhotoStamp?
+        if case .file(let url) = item.id, !item.marks.contains(.inCloud) { stamp = await decoder.stamp(url) }
+        guard let document = await store.peek(item.id, stamp: stamp), Self.areMadeOnWhatIsShown(document) else { return nil }
         return await draft(small, document)
+    }
+
+    static func areMadeOnWhatIsShown(_ document: EditDocument) -> Bool {
+        guard let origin = document.origin, let format = origin.mark.format else { return true }
+        return format != StoredEdits.format && origin.base != .taken
     }
 
     /// Of a photo that's decoded already.

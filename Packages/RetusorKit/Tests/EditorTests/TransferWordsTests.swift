@@ -30,7 +30,7 @@ import Testing
         #expect(TransferWords.takenBack(.init(changed: ids(0..<120), keptSome: ids(0..<2))) == "Edits taken back on 120 photos. What was changed since on 2 of them stays.")
         #expect(TransferWords.takenBack(.init(keptSome: ids(0..<1))) == "There was nothing left to take back.")
         #expect(TransferWords.takenBack(.init()) == "There was nothing left to take back.")
-        #expect(TransferWords.takenBack(.init(changed: ids(0..<3)), isAgain: true) == "Edits pasted onto 3 photos.")
+        #expect(TransferWords.takenBack(.init(changed: ids(0..<3)), isAgain: true) == "Edits applied again to 3 photos.")
     }
 
     @Test func whatWasCopied() {

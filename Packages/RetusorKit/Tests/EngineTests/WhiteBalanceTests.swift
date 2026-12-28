@@ -30,22 +30,22 @@ import simd
 
     @Test func theEyedropperMakesGray() async throws {
         let cast = SIMD3<Float>(0.4, 0.3, 0.2)
-        let balance = WhiteBalanceMath.neutralizing(cast, source: raw(cast))
+        let balance = try #require(WhiteBalanceMath.neutralizing(cast, source: raw(cast)))
         guard case .kelvin = balance else { Issue.record("a RAW is balanced in Kelvin"); return }
         let result = try await developed(cast, settings { $0.color.whiteBalance = balance }, encoding: .sceneNeutral, asShot: daylight)
         #expect(result.max() - result.min() < 0.003)
 
         let slight = SIMD3<Float>(0.33, 0.3, 0.28)
         let photo = TestImages.source(PixelSize(width: 8, height: 8)) { _, _ in SIMD4(slight, 1) }
-        let relative = WhiteBalanceMath.neutralizing(slight, source: photo)
+        let relative = try #require(WhiteBalanceMath.neutralizing(slight, source: photo))
         guard case .relative = relative else { Issue.record("a finished picture is balanced relative to itself"); return }
         let gray = try await developed(slight, settings { $0.color.whiteBalance = relative })
         #expect(gray.max() - gray.min() < 0.003)
     }
 
     @Test func theEyedropperIgnoresBlack() {
-        #expect(WhiteBalanceMath.neutralizing(.zero, source: raw(.zero)) == .original)
-        #expect(WhiteBalanceMath.neutralizing(SIMD3(.nan, 1, 1), source: raw(.zero)) == .original)
+        #expect(WhiteBalanceMath.neutralizing(.zero, source: raw(.zero)) == nil)
+        #expect(WhiteBalanceMath.neutralizing(SIMD3(.nan, 1, 1), source: raw(.zero)) == nil)
     }
 
     @Test func locusIsWhereItShouldBe() {
@@ -67,11 +67,11 @@ import simd
             let gray = 0.1 + 0.6 * TestImages.noise(x / 32, y / 32)
             return SIMD4(x > 200 && y > 200 ? SIMD3(0.05, 0.1, 0.7) : cast * gray, 1)
         }
-        let balance = try await WhiteBalanceMath.auto(photo)
+        let balance = try #require(try await WhiteBalanceMath.auto(photo))
         let result = try await developed(cast * 0.4, settings { $0.color.whiteBalance = balance })
         #expect((result.max() - result.min()) / result.max() < 0.05)
         let blue = TestImages.source(PixelSize(width: 64, height: 64)) { _, _ in SIMD4(0.05, 0.1, 0.7, 1) }
-        #expect(try await WhiteBalanceMath.auto(blue) == .original)
+        #expect(try await WhiteBalanceMath.auto(blue) == nil)
     }
 }
 

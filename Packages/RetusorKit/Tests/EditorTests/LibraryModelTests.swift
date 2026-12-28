@@ -141,7 +141,7 @@ import os
 
     @Test func whatCannotBeOpenedSaysWhy() async throws {
         await model.open(library: "none")
-        #expect(model.phase == .failed("This photo isn't in Apple Photos anymore."))
+        #expect(model.phase == .failed("This photo isn't in Apple Photos anymore, or isn't among those that Retușor may see."))
         library.hooks.onOpen = { _ in throw PhotoLibraryError.offline }
         await model.open(library: "one")
         guard case .failed(let words) = model.phase else { Issue.record("opened"); return }

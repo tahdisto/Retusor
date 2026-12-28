@@ -117,10 +117,12 @@ import Observation
     /// picked these groups, so ones with nothing in them are meant too.
     public func copy(from item: PhotoItem, _ groups: Set<EditGroup>, isChosen: Bool = false) async -> Copying {
         if model.openID == item.id, model.phase == .ready { return take(model.copy(groups), of: model.settings, isChosen) }
-        let found: EditSettings?
-        do { found = try await settings(of: item) } catch { return .unreadable(error.reason) }
-        guard let settings = found else { return .nothing }
+        let found: EditDocument?
+        do { found = try await document(of: item) } catch { return .unreadable(error.reason) }
+        guard let document = found else { return .nothing }
+        let settings = document.settings
         var size = item.size, light: WhitePoint?
+        if case .photos = item.id { size = Self.size(of: item, under: document) }
         if case .file(let url) = item.id, !item.marks.contains(.inCloud) {
             if size == nil { size = await model.decoder.size(of: url) }
             if item.marks.contains(.raw), case .kelvin = settings.color.whiteBalance { light = await model.decoder.asShot(of: url) }
@@ -139,28 +141,45 @@ import Observation
         return .copied
     }
 
+    /// The size of what the edits are made on. The library tells that of the finished picture, with whatever edits it has.
+    private nonisolated static func size(of item: PhotoItem, under document: EditDocument, isOurs: Bool = false) -> PixelSize? {
+        if let photo = document.photo { return PixelSize(width: photo.width, height: photo.height) }
+        return isOurs || document.origin?.mark.format != nil ? nil : item.size
+    }
+
     /// The edits of a photo, open or not. Nil without any.
-    public func settings(of item: PhotoItem) async throws(Left) -> EditSettings? {
-        if model.openID == item.id, model.phase == .ready { return model.settings }
+    public func settings(of item: PhotoItem) async throws(Left) -> EditSettings? { try await document(of: item)?.settings }
+
+    private func document(of item: PhotoItem) async throws(Left) -> EditDocument? {
+        if model.openID == item.id, model.phase == .ready {
+            var document = model.document
+            document.settings = model.settings
+            return document
+        }
         guard !model.store.isInCloud(item.id) else { throw Left(reason: .offline) }
-        let here = await model.store.look(at: item.id)
+        var stamp: PhotoStamp?
+        if case .file(let url) = item.id, !item.marks.contains(.inCloud) { stamp = await model.decoder.stamp(url) }
+        let here = await model.store.look(at: item.id, stamp: stamp)
         if case .newerFormat = here { throw Left(reason: .viewOnly) }
         if case .unreadable = here { throw Left(reason: .failed(EditorModel.words(EditStoreError.unreadable))) }
         guard case .photos(let id) = item.id, let library = model.library else {
             switch here {
-            case .edits(let document): return document.settings
+            case .edits(let document): return document
             case .damaged: throw Left(reason: .failed("The file with them is damaged."))
             default: return nil
             }
         }
         let there: (photo: LibraryPhoto, edits: OpenedPhoto.Edits)
         do { there = try await library.edits(of: id) } catch {
-            if case .edits(let document) = here { return document.settings }
+            if case .edits(let document) = here { return document }
             throw Left(error)
         }
         switch LibraryEdits.choose(unsaved: here, library: there.edits, mark: there.photo.mark) {
-        case .unsaved(let document): return document.settings
-        case .saved(let stored): return stored.document.settings
+        case .unsaved(let document): return document
+        case .saved(let stored):
+            var document = stored.document
+            document.origin = LibraryOrigin(base: stored.base, mark: there.photo.mark)
+            return document
         case .none: return nil
         case .viewOnly: throw Left(reason: .viewOnly)
         case .ask: throw Left(reason: .unanswered)
@@ -201,19 +220,40 @@ import Observation
     public func undo(in source: BrowserSource?) async -> Outcome? {
         await inTurn { [self] in
             guard let index = steps.past.lastIndex(where: { $0.source == source }) else { return nil }
-            let step = steps.past.remove(at: index)
-            steps.future.append(step)
-            return await go(step.changes, isBack: true)
+            steps.future.append(steps.past.remove(at: index))
+            let outcome = await go(steps.future.last!.changes, isBack: true), (done, later) = Self.split(steps.future.removeLast(), by: outcome)
+            if let done { steps.future.append(done) }
+            if let later { steps.past.insert(later, at: index) }
+            return outcome
         }
     }
 
     public func redo(in source: BrowserSource?) async -> Outcome? {
         await inTurn { [self] in
             guard let index = steps.future.lastIndex(where: { $0.source == source }) else { return nil }
-            let step = steps.future.remove(at: index)
-            steps.past.append(step)
-            return await go(step.changes, isBack: false)
+            steps.past.append(steps.future.remove(at: index))
+            let outcome = await go(steps.past.last!.changes, isBack: false), (done, later) = Self.split(steps.past.removeLast(), by: outcome)
+            if let done { steps.past.append(done) }
+            if let later { steps.future.insert(later, at: index) }
+            return outcome
         }
+    }
+
+    /// What was out of reach for now can be tried again. A photo that's deleted would only come up each time.
+    private static func split(_ step: Step, by outcome: Outcome) -> (done: Step?, later: Step?) {
+        func comesLater(_ change: Change) -> Bool {
+            switch outcome.left[change.item.id] {
+            case .offline, .failed: return true
+            case .gone:
+                guard case .file(let url) = change.item.id else { return false }
+                return !FileManager.default.fileExists(atPath: url.deletingLastPathComponent().path(percentEncoded: false))
+            default: return false
+            }
+        }
+        var done = step, later = step
+        done.changes.removeAll(where: comesLater)
+        later.changes = step.changes.filter(comesLater)
+        return (done.changes.isEmpty ? nil : done, later.changes.isEmpty ? nil : later)
     }
 
     private func go(_ changes: [Change], isBack: Bool) async -> Outcome {
@@ -371,8 +411,8 @@ import Observation
                 case .viewOnly: throw Left(reason: .viewOnly)
                 case .ask: throw Left(reason: .unanswered)
                 }
-                // The library tells the size of the finished picture, not of what's under our edits.
-                if library.edits != .none, library.photo.mark.format == StoredEdits.format { (done.size, done.isShownLater) = (nil, true) }
+                done.size = Self.size(of: item, under: document, isOurs: library.photo.mark.format == StoredEdits.format)
+                done.isShownLater = !EditedThumbnails.areMadeOnWhatIsShown(document)
             } else {
                 switch found {
                 case .none, .anotherPhoto: document = EditDocument()

@@ -214,10 +214,10 @@ import Testing
         try files.createDirectory(at: locked, withIntermediateDirectories: true)
         try files.setAttributes([.posixPermissions: 0o555], ofItemAtPath: locked.path)
         defer { try? files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked.path) }
-        #expect(await store.edited(among: [.file(inside)]).isEmpty)
+        #expect(await store.edited(among: [.file(inside)]).edited.isEmpty)
         #expect(try await store.save(document(exposure: 1), for: .file(inside)) == .appData)
         #expect(try await store.save(document(exposure: 1), for: .photos("one")) == .appData)
-        #expect(await store.edited(among: [.file(inside), .file(other), .photos("one"), .photos("two")]) == [.file(inside), .photos("one")])
+        #expect(await store.edited(among: [.file(inside), .file(other), .photos("one"), .photos("two")]).edited == [.file(inside), .photos("one")])
     }
 
     // MARK: Photos of the library

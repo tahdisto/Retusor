@@ -73,6 +73,8 @@ extension EditorModel {
     /// to find come later. Nil if that fails, to be tried again and told of once it's there.
     func laid(over source: SourceImage) async -> Version? {
         let strokes = settings.retouch.strokes
+        // One without strokes doesn't ask the retoucher for anything, and what it has of the last photo can be large.
+        await exporter.retoucher.forgetReleased()
         guard !strokes.isEmpty, let result = try? await exporter.retoucher.retouched(source, strokes, within: Self.retouchPause, waitsForOne: false) else { return nil }
         return Version(strokes: result.strokes, source: result.source)
     }

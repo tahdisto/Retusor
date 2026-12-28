@@ -47,7 +47,7 @@ static float4 bicubic(texture2d<float> source, float2 point) {
             float4 value = source.read(uint2(clamp(int2(corner) + int2(x, y) - 1, int2(0), last)));
             sum += value * across[x] * down[y];
             // Not one that hardly counts, which rounding could put on either side.
-            if (across[x] > 0.03 && down[y] > 0.03) { low = min(low, value); high = max(high, value); }
+            if (across[x] > 0.001 && down[y] > 0.001) { low = min(low, value); high = max(high, value); }
         }
     }
     return clamp(sum, low, high);
@@ -83,7 +83,7 @@ static float4 shrunk(texture2d<float> source, float2 point, float level) {
             total += weight;
             // Only those in the middle say how bright it may be, so a lamp gets no dark ring. Not the ones at the very end of
             // it, which rounding could put on either side.
-            if (across[x] > 0.03 && down[y] > 0.03) {
+            if (across[x] > 0.001 && down[y] > 0.001) {
                 low = min(low, value);
                 high = max(high, value);
             }

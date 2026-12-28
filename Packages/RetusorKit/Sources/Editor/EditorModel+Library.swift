@@ -18,9 +18,8 @@ extension EditorModel {
         download?.cancel()
         let ticket = ticket, photo = PhotoID.photos(id)
         isLeaving = true
-        await flush()
+        let unsaved = await leave()
         guard ticket == self.ticket else { return }
-        let unsaved = isDirty ? notice : nil
         close()
         phase = .loading
         self.id = photo
@@ -83,7 +82,10 @@ extension EditorModel {
             if document.origin == nil { document.origin = LibraryOrigin(base: .current, mark: mark) }
             if case .ours(let stored) = opened.edits { inLibrary = stored }
             if case .unsaved = choice { noteUnsaved() }
-            if case .damaged(let backup) = here, notice == nil { notice = Self.damaged(backup) }
+            if case .damaged(let backup) = here, notice == nil { notice = damaged(backup) }
+            if case .viewOnly = choice, notice == Self.newerNotice {
+                if case .newerFormat = here {} else { notice = Self.newerInLibraryNotice }
+            }
             // Not before: without a network there would be neither.
             if startsFromOriginal {
                 try await store.remove(photo)
@@ -113,7 +115,8 @@ extension EditorModel {
     /// Only the open photo's is of use, and any that a save still reads.
     func removeCopies(but url: URL?) {
         guard let all = try? FileManager.default.contentsOfDirectory(at: copies, includingPropertiesForKeys: nil) else { return }
-        for copy in all where copy.lastPathComponent != url?.lastPathComponent && !copy.lastPathComponent.hasPrefix("New-") { try? FileManager.default.removeItem(at: copy) }
+        let needed = Set((Array(beingRead.keys) + [url].compactMap(\.self)).map(\.lastPathComponent))
+        for copy in all where !needed.contains(copy.lastPathComponent) && !copy.lastPathComponent.hasPrefix("New-") { try? FileManager.default.removeItem(at: copy) }
     }
 
     // MARK: Changes made elsewhere
@@ -135,7 +138,9 @@ extension EditorModel {
         guard self.id == .photos(id), phase == .ready, !isLeaving, beingSaved != self.id else { return }
         guard let photo else {
             libraryPhoto?.canSave = false
-            notice = "This photo was deleted from Apple Photos. You can still export it."
+            let name = libraryName ?? "This photo"
+            notice = library?.access == .limited ? "Retușor can't see \(name) anymore. It was deleted, or isn't among the photos you allow. \(Self.stillExports)."
+                : "\(name) was deleted from Apple Photos. \(Self.stillExports)."
             return
         }
         let mark = document.origin?.mark ?? EditMark()
@@ -179,6 +184,8 @@ extension EditorModel {
         // By the time it's needed another photo may be open.
         var kept = document
         kept.settings = settings
+        let done = reads(url)
+        defer { done() }
         let work = Task {
             do {
                 let photo = try await read()
@@ -188,9 +195,11 @@ extension EditorModel {
                 // Known here before the library changes: if the app is closed in between, this tells that the save went through.
                 let revision = UUID()
                 origin.revision = revision
-                if self.id == id { document.origin?.revision = revision }
+                // Being opened again, it has nothing of its own yet to write.
+                let isOpen = self.id == id && phase == .ready
+                if isOpen { document.origin?.revision = revision }
                 kept.origin = origin
-                if self.id == id {
+                if isOpen {
                     // By the usual way, so that no write that's still waiting comes after this one.
                     isDirty = true
                     guard await flush() else { throw CancellationError() }
@@ -255,7 +264,8 @@ extension EditorModel {
         case is CancellationError, PhotoLibraryError.declined, PhotoLibraryError.failed("CancellationError()"): break
         case PhotoLibraryError.changedElsewhere where self.id == id: break
         default:
-            notice = "\(title) wasn't saved to Apple Photos. \(Self.words(error)) Its edits are kept in Retușor."
+            saveProblem = "\(title) wasn't saved to Apple Photos. \(Self.words(error)) Its edits are kept in Retușor."
+            notice = saveProblem
             // Another try would end the same way.
             switch error {
             case PhotoLibraryError.failed where self.id == id, PhotoLibraryError.refused where self.id == id: noticeAction = .saveAsNewPhoto
@@ -270,6 +280,8 @@ extension EditorModel {
         (saveProgress, beingSaved) = (0, id)
         let settings = settings, seed = document.seed, base = document.origin?.base ?? .current, isLive = libraryPhoto?.isLive == true, title = libraryName ?? "Photo"
         let folder = copies.appending(path: "New-\(UUID().uuidString)", directoryHint: .isDirectory)
+        let done = reads(url)
+        defer { done() }
         let work = Task {
             do {
                 let photo = try await read()
@@ -289,19 +301,27 @@ extension EditorModel {
             } catch is CancellationError {
             } catch PhotoLibraryError.declined {
             } catch {
-                notice = "The new photo couldn't be saved. \(Self.words(error))"
+                saveProblem = "The new photo couldn't be saved. \(Self.words(error))"
+                notice = saveProblem
             }
         }
         saveToLibrary = work
         await work.value
         try? FileManager.default.removeItem(at: folder)
         (saveProgress, beingSaved, saveToLibrary) = (nil, nil, nil)
+        // Whatever was told meanwhile.
+        if self.id == id { changedElsewhere(name, await library.photo(name)) }
     }
 
     public func cancelSave() { saveToLibrary?.cancel() }
 
-    /// Before quitting.
-    public func finishSaving() async { await saveToLibrary?.value }
+    /// Before quitting. Gives what to say if a save that was still under way failed.
+    public func finishSaving() async -> String? {
+        guard let saveToLibrary else { return nil }
+        saveProblem = nil
+        await saveToLibrary.value
+        return saveProblem
+    }
 
     // MARK: Which edits
 

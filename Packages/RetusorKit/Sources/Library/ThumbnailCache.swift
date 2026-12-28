@@ -10,7 +10,7 @@ import os
 /// ever has to be thrown away for being wrong.
 public final class ThumbnailCache: Sendable {
     /// Goes up when the same photo with the same edits gives another picture than before.
-    private static let version = 1
+    private static let version = 2
 
     let folder: URL
     private let limit: Int
