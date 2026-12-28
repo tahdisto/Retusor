@@ -94,11 +94,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Saves, and asks what to do if that doesn't work.
     private func mayQuit() async -> Bool {
         let state = AppState.shared, model = state.model
+        // It may fail while the batch is waited for.
+        let exporting = state.exportUnderWay
         guard await state.endBatch() else { return stay() }
         await state.transfer.finish()
         // They can be cancelled in the window. Closed, which is why the app quits, it comes back for that.
         if model.saveProgress != nil || model.exportProgress != nil { state.window?.makeKeyAndOrderFront(nil) }
-        if let problem = await state.finishExporting(), !state.wantsToQuit("The photo wasn't exported. Quit anyway?", problem) { return stay() }
+        var exportProblem = await exporting?.value
+        if exportProblem == nil { exportProblem = await state.exportUnderWay?.value }
+        if let exportProblem, !state.wantsToQuit("The photo wasn't exported. Quit anyway?", exportProblem) { return stay() }
         if let problem = await model.finishSaving(), !state.wantsToQuit("The photo wasn't saved to Apple Photos. Quit anyway?", problem) { return stay() }
         while await !model.saveEverything() {
             let alert = NSAlert()

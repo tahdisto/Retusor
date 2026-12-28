@@ -166,6 +166,29 @@ import Testing
         #expect(try contents(folder) == ["IMG_0001.HEIC", "IMG_0001.HEIC.retusor"])
     }
 
+    /// As one that iCloud hasn't brought back yet. Once it's here it has the size and the date it had before.
+    @Test func editsThatCouldNotBeReadAreSetAsideOnceTheyAreHere() async throws {
+        #expect(try await store.load(.file(photo)) == .none)
+        let theirs = document(exposure: 2), date = Date(timeIntervalSince1970: 1_790_000_000), path = sidecar.path(percentEncoded: false)
+        var data = try JSONEncoder().encode(theirs)
+        func size() -> Int { (try? files.attributesOfItem(atPath: path))?[.size] as? Int ?? 0 }
+        // A folder by that name can't be read either, and it grows with what's in it.
+        try files.createDirectory(at: sidecar, withIntermediateDirectories: false)
+        for index in 0..<1000 where size() < data.count { try Data().write(to: sidecar.appending(path: "\(index)")) }
+        data += Data(repeating: 32, count: size() - data.count)
+        try files.setAttributes([.modificationDate: date], ofItemAtPath: path)
+        #expect(try await store.load(.file(photo)) == .unreadable)
+        try files.removeItem(at: sidecar)
+        try data.write(to: sidecar)
+        try files.setAttributes([.modificationDate: date], ofItemAtPath: path)
+        try await store.save(document(exposure: 1), for: .file(photo))
+        #expect(try JSONDecoder().decode(EditDocument.self, from: Data(contentsOf: backup)) == theirs)
+        #expect(await store.whatWasInTheWay(of: .file(photo)) == backup)
+        // Only that once.
+        try await store.save(document(exposure: 3), for: .file(photo))
+        #expect(await store.whatWasInTheWay(of: .file(photo)) == nil)
+    }
+
     @Test func editsOfAnotherPhotoByTheSameNameAreSetAside() async throws {
         var saved = document(exposure: 1)
         saved.photo = PhotoStamp(width: 4032, height: 3024, date: "2026:05:01 10:00:00")

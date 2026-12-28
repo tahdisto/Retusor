@@ -297,6 +297,56 @@ import UniformTypeIdentifiers
         #expect(known?.light.exposure == 2 && model.unwrittenEdits(of: item.id) == nil)
     }
 
+    /// The photo is there before the save that the move waits for has ended.
+    @Test func newerEditsWinOverThemAfterARename() async throws {
+        let item = PhotoItem(id: .file(trip.appending(path: "large.png", directoryHint: .notDirectory))), other = try file("b.heic"), trip2 = folder.appending(path: "Trip 2", directoryHint: .isDirectory)
+        try FixtureFiles.flat(at: url(item), type: .png, size: PixelSize(width: 12000, height: 9000), color: CGColor(srgbRed: 0.5, green: 0.5, blue: 0.5, alpha: 1), space: CGColorSpace.sRGB)
+        defer { makeWritable() }
+        try await leaveUnwritten(item, other)
+        let opening = Task { await model.open(url(item), as: item.id) }
+        while model.openID != item.id || model.settings.light.exposure != 2 { await Task.yield() }
+        makeWritable()
+        // Under both names, so that it can be read whenever that begins.
+        try FileManager.default.createDirectory(at: trip2, withIntermediateDirectories: false)
+        try FileManager.default.linkItem(at: url(item), to: trip2.appending(path: "large.png"))
+        try await Task.sleep(for: .milliseconds(50))
+        // A slow disk.
+        let store = store, busy = Task { try await store.change(other.id) { _ in Thread.sleep(forTimeInterval: 2); return (nil, 0) } }
+        try await Task.sleep(for: .milliseconds(50))
+        let saving = Task { await model.flush() }
+        try await Task.sleep(for: .milliseconds(50))
+        try #require(model.phase == .loading)
+        let moving = Task { await model.folderMoved(from: trip, to: trip2) }
+        await opening.value
+        #expect(model.phase == .ready && model.openID == item.id)
+        _ = try await busy.value
+        _ = await saving.value
+        await moving.value
+        let place = PhotoID.file(trip2.appending(path: "large.png", directoryHint: .notDirectory))
+        #expect(model.phase == .ready && model.openID == place && model.unwrittenEdits(of: place) == nil && model.unwrittenEdits(of: item.id) == nil)
+        model.change { $0.light.exposure = 3 }
+        #expect(await model.saveEverything())
+        #expect(await store.peek(place)?.settings.light.exposure == 3)
+    }
+
+    @Test func theyAreNotKeptOnceTheLibraryHasThem() async throws {
+        let app = folder.appending(path: "App"), x = PhotoItem(id: .photos("x")), y = PhotoItem(id: .photos("y"))
+        for item in ["x", "y"] { library.put(item, url(try file("\(item).heic")), name: "\(item).HEIC") }
+        try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: app.path(percentEncoded: false))
+        defer { makeWritable() }
+        await model.open(library: "x")
+        model.change { $0.light.exposure = 2 }
+        await model.open(library: "y")
+        #expect(model.unwrittenEdits(of: x.id) != nil && model.openID == y.id)
+        makeWritable()
+        #expect(await batch.run(.photos, [x]).done == [x.id])
+        #expect(model.unwrittenEdits(of: x.id) == nil)
+        #expect(await batch.unsaved(among: [x]).isEmpty)
+        await model.open(library: "x")
+        #expect(!model.asksWhichEdits && !model.isReadOnly && model.settings.light.exposure == 2)
+    }
+
     @Test func theyStayWhenThePhotoIsLetGoOf() async throws {
         let item = try file("a.heic"), other = try file("b.heic")
         defer { makeWritable() }

@@ -320,6 +320,9 @@ import Retouch
 
     func unwrittenEdits(of id: PhotoID) -> EditDocument? { unwritten[id] }
 
+    /// These are in the store by now. Newer ones still aren't.
+    func isWritten(_ document: EditDocument, of id: PhotoID) { if unwritten[id]?.settings == document.settings { unwritten[id] = nil } }
+
     func writeUnwritten() async {
         for (id, document) in unwritten {
             var isGone = false
@@ -502,11 +505,15 @@ import Retouch
         for key in Array(histories.keys) where key.id != id {
             if case .file(let url) = key.id, let place = move.place(of: url) { histories[Kept(id: .file(place), base: key.base)] = histories.removeValue(forKey: key) }
         }
-        for key in Array(unwritten.keys) {
-            if case .file(let url) = key, let place = move.place(of: url) { unwritten[.file(place)] = unwritten.removeValue(forKey: key) }
-        }
-        guard case .file(let url) = id, let place = move.place(of: url) else { return }
+        for key in Array(unwritten.keys) where key != id { takeUnwritten(key, along: move) }
+        guard let id, case .file(let url) = id, let place = move.place(of: url) else { return }
         await moved(to: place)
+        // Gone on from meanwhile, it's like the others.
+        if self.id != id { takeUnwritten(id, along: move) }
+    }
+
+    private func takeUnwritten(_ id: PhotoID, along move: FolderMove) {
+        if case .file(let url) = id, let place = move.place(of: url), let document = unwritten.removeValue(forKey: id) { unwritten[.file(place)] = document }
     }
 
     /// Its folder was renamed or moved, and the photo is there under another path.
@@ -523,6 +530,8 @@ import Retouch
         guard id == self.id else { return }
         let place = PhotoID.file(new)
         (self.id, url) = (place, new)
+        // Only now: the photo may have become ready while this waited, and has them since then.
+        if let document = unwritten.removeValue(forKey: id) { unwritten[place] = document }
         histories[kept(place)] = histories.removeValue(forKey: kept(id))
         await store.move(id, to: place)
         await fileIsBack()

@@ -420,6 +420,35 @@ import Testing
         #expect(tool.masks.isEmpty && tool.finding == .idle)
     }
 
+    @Test func whatIsFoundInOnePhotoStaysOutOfTheNext() async throws {
+        let gate = Gate()
+        await gate.close()
+        tool.find = { kind, _ in await gate.pass(); return [Self.half(kind, id: 0)] }
+        tool.addSubject()
+        #expect(await waits { await gate.arrivals == 1 })
+        let other = try other()
+        await model.open(other, as: .file(other))
+        await gate.open()
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(tool.masks.isEmpty && tool.finding == .idle && !model.canUndo)
+    }
+
+    /// By the arrow keys, with the button still down.
+    @Test func aPressLeftOverFromTheLastPhotoHoldsUpNothing() async throws {
+        tool.addBrush()
+        #expect(tool.press(at: CGPoint(x: 100, y: 100), reach: 24))
+        tool.drag(to: CGPoint(x: 150, y: 100))
+        let other = try other()
+        await model.open(other, as: .file(other))
+        tool.drag(to: CGPoint(x: 200, y: 100))
+        tool.release()
+        #expect(tool.masks.isEmpty)
+        model.change { $0.light.exposure = 1 }
+        #expect(model.settings.light.exposure == 1)
+        tool.addBrush()
+        #expect(tool.masks.count == 1)
+    }
+
     /// It comes once the hand is lifted, as a step of its own.
     @Test func whatIsFoundWaitsForTheStrokeToEnd() async throws {
         let gate = Gate()

@@ -241,6 +241,8 @@ extension EditorModel {
             guard await flush() else { throw CancellationError() }
         } else {
             try await store.keep(kept, for: id)
+            // As they were before their strokes got their sources.
+            isWritten(document, of: id)
         }
         var stored = kept
         stored.origin = nil

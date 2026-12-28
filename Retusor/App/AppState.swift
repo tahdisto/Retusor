@@ -576,8 +576,8 @@ enum CenterMode { case grid, photo }
     }
 
     func cancelExport() { writing?.cancel() }
-    /// Gives what went wrong.
-    func finishExporting() async -> String? { model.exportProgress != nil ? await writing?.value : nil }
+    /// The one that's being written. Its value is what went wrong. While its place is being chosen, there's none.
+    var exportUnderWay: Task<String?, Never>? { model.exportProgress != nil ? writing : nil }
 
     private static let exportOptionsKey = "exportOptions"
     private static var savedExportOptions: ExportOptions {

@@ -41,6 +41,8 @@ public actor EditStore {
     /// What the file beside a photo was like when it was last read or written here, by the photo. Another Mac may put its own in
     /// its place, through a synced folder.
     private var known: [PhotoID: String] = [:]
+    /// Those whose edits were there and couldn't be read: nobody here knows what's in them.
+    private var unread: Set<PhotoID> = []
     /// The same for every file written here, with what the list of the folder knew it as before that.
     private var written: [URL: (version: String, before: String)] = [:]
     /// Files that were in the way of a photo's edits, until somebody tells of them.
@@ -58,8 +60,12 @@ public actor EditStore {
             if case .edits(let document) = read(own), let made = document.photo, !made.isSamePhoto(as: stamp), let place = try? leave(own, for: made, of: photo) { result = .anotherPhoto(backup: place) }
         }
         defer { note(photo) }
+        unread.remove(photo)
         for copy in copies(of: photo) {
             switch read(copy) {
+            case .unreadable:
+                unread.insert(photo)
+                return .unreadable
             // The other one may be sound.
             case .damaged: result = .damaged(backup: (try? setAside(copy)) ?? copy)
             case .edits(let document):
@@ -83,10 +89,11 @@ public actor EditStore {
             }
         }
         defer { note(photo) }
-        if !isGone, let beside = besideCopy(of: photo), exists(beside), let last = known[photo], last != version(of: beside) {
+        if !isGone, let beside = besideCopy(of: photo), exists(beside), let last = known[photo], unread.contains(photo) || last != version(of: beside) {
             // Someone else's by now. Theirs aren't lost, and the person is told.
             inTheWay[photo] = try? setAside(beside)
         }
+        unread.remove(photo)
         // Read from an older file or not, it's written the way this version writes.
         var document = document
         document.format = EditDocument.currentFormat
@@ -178,7 +185,7 @@ public actor EditStore {
         }
         guard case .edits(let document) = read(own), files.isWritableFile(atPath: beside.deletingLastPathComponent().path(percentEncoded: false)) else { return .appData }
         if exists(beside) {
-            let isOwn = version(of: beside) == known[photo]
+            let isOwn = version(of: beside) == known[photo] && !unread.contains(photo)
             guard (try? files.moveItem(at: beside, to: backup)) != nil else { return .appData }
             // An earlier state of the same edits, from before the disk was away, is nothing to tell of.
             if !isOwn, !document.settings.isIdentity { inTheWay[photo] = backup }
@@ -229,6 +236,7 @@ public actor EditStore {
     /// moved with it.
     public func move(_ photo: PhotoID, to new: PhotoID) {
         known[new] = known.removeValue(forKey: photo)
+        if unread.remove(photo) != nil { unread.insert(new) }
         move(ownCopy(of: photo), to: ownCopy(of: new), new)
     }
 

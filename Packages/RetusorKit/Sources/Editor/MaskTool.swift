@@ -255,6 +255,7 @@ import Subjects
     private func take(_ mask: FoundMask?) throws -> Finding {
         // Another photo, another search or another tab: nobody waits for this one.
         try Task.checkCancellation()
+        guard search.visit == model.visit else { throw CancellationError() }
         if let mask, canAdd { append(Mask(id: model.settings.masks.nextID, shape: .found(mask))) }
         return .idle
     }
@@ -420,14 +421,14 @@ import Subjects
 
     /// False if nothing is pressed, also when a step back came in between: then it's over.
     private var goesOn: Bool {
-        guard let press else { return false }
-        if selectedMask == press.last { return true }
+        if let press, selectedMask == press.last { return true }
         endPress()
         return false
     }
 
+    /// Also one that began on the photo before this one: until then nothing else could be changed here.
     private func endPress() {
-        guard press != nil else { return }
+        guard lastPress != nil else { return }
         press = nil
         model.endDrag()
         model.refresh()
