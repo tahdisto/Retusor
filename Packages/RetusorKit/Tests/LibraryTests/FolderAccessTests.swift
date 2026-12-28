@@ -124,6 +124,27 @@ import Testing
         #expect(await access.savedFolders().map(\.state) == [.missing])
     }
 
+    /// A folder that needs permission again gets it when it's added once more, and one that's located where another is becomes that.
+    @Test func aFolderIsInTheSidebarOnce() async throws {
+        let photos = root.appending(path: "Photos", directoryHint: .isDirectory), other = root.appending(path: "Photos2", directoryHint: .isDirectory)
+        let id = try await FolderAccess(storage: storage).add(photos)
+        // As when the system doesn't accept the bookmark anymore.
+        var list = try #require(try PropertyListSerialization.propertyList(from: Data(contentsOf: storage), format: nil) as? [String: Any]), folders = try #require(list["folders"] as? [[String: Any]])
+        folders[0]["bookmark"] = Data("broken".utf8)
+        list["folders"] = folders
+        try PropertyListSerialization.data(fromPropertyList: list, format: .binary, options: 0).write(to: storage)
+        let access = FolderAccess(storage: storage)
+        #expect(await access.savedFolders().map(\.state) == [.needsAccess])
+        #expect(try await access.add(photos) == id)
+        #expect(await access.savedFolders().map(\.state) == [.ready])
+        let second = try await access.add(other)
+        try FileManager.default.removeItem(at: other)
+        #expect(try await access.locate(second, at: photos) == id)
+        #expect(await access.savedFolders().map(\.id) == [id])
+        // What went by the old path goes along.
+        #expect(await access.takeMoves().map { [$0.from.lastPathComponent, $0.to.lastPathComponent] } == [["Photos2", "Photos"]])
+    }
+
     @Test func addingTwiceKeepsOne() async throws {
         let access = FolderAccess(storage: storage), id = try await access.add(folder("Photos"))
         #expect(try await access.add(folder("Photos")) == id)

@@ -15,7 +15,7 @@ extension EditorModel {
 
     /// Stops a film can be pushed or pulled. Color films don't stand as much.
     public var pushRange: ClosedRange<Double> { Self.pushRange(film) }
-    private static func pushRange(_ film: FilmProfile?) -> ClosedRange<Double> { -1...(film?.group == .bw ? 3 : 2) }
+    static func pushRange(_ film: FilmProfile?) -> ClosedRange<Double> { -1...(film?.group == .bw ? 3 : 2) }
 
     /// Something to know about how the film is worked out.
     public var filmNote: String? {

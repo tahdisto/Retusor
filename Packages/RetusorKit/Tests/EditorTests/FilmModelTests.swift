@@ -297,6 +297,24 @@ import UniformTypeIdentifiers
         #expect(abs(Int(pixels[((height - 1) * width + width / 2) * 4 + 3]) - 128) < 4 && abs(Int(solid) - 2 * Int(clear)) < 12, "\(solid) \(clear)")
     }
 
+    /// Tri-X can be pushed further than color films, which are shown as they'd be once chosen.
+    @Test func thumbnailsArePushedAsFarAsTheFilmGoes() async throws {
+        _ = try await open()
+        await model.settle()
+        func picture(_ id: String) async throws -> Data {
+            let thumbnails = FilmThumbnails(delay: .milliseconds(1))
+            thumbnails.update(from: model)
+            await thumbnails.settle()
+            return try #require(thumbnails[id]?.dataProvider?.data) as Data
+        }
+        model.choose(film: try #require(FilmCatalog.shared.films.first { $0.group == .bw }).id)
+        model.change { $0.film.push = 3 }
+        let before = try await picture("kodak-portra-400")
+        model.choose(film: "kodak-portra-400")
+        #expect(model.settings.film.push == 2)
+        #expect(try await picture("kodak-portra-400") == before)
+    }
+
     @Test func thumbnailsFollowTheSliders() async throws {
         _ = try await open()
         await model.settle()

@@ -1,4 +1,5 @@
 import CryptoKit
+import Editor
 import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
@@ -17,8 +18,10 @@ nonisolated struct PickedPhoto: @unchecked Sendable {
         // The RAW of a RAW and JPEG pair, then what the camera saved.
         guard let type = types.first(where: { $0.conforms(to: .rawImage) }) ?? [.heic, .heif, .jpeg, .png, .tiff, .webP].first(where: types.contains) ?? types.first(where: { $0.conforms(to: .image) }) else { return nil }
         self.type = type
-        name = provider.suggestedName ?? "Photo"
-        identifier = result.assetIdentifier ?? "unnamed \(name)"
+        // It comes without the file's ending. What follows a dot in it may be anything.
+        let given = provider.suggestedName ?? "Photo", ending = URL(filePath: given).pathExtension
+        name = ending.isEmpty || UTType(filenameExtension: ending)?.conforms(to: .image) != true ? given + "." + (type.preferredFilenameExtension ?? "jpg") : given
+        identifier = result.assetIdentifier ?? EditorModel.unnamed + name
     }
 }
 

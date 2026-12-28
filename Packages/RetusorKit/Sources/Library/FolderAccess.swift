@@ -85,7 +85,14 @@ public actor FolderAccess {
     /// Call with a folder the person has just chosen. One that's there already stays as it is.
     @discardableResult public func add(_ folder: URL) throws -> UUID {
         let place = path(folder)
-        if let known = savedFolders().first(where: { $0.state == .ready && path($0.url) == place }) { return known.id }
+        if let known = savedFolders().first(where: { path($0.url) == place }) {
+            // Chosen anew, one that needed permission has it.
+            if known.state != .ready, let index = saved.folders?.firstIndex(where: { $0.id == known.id }) {
+                saved.folders?[index] = try entry(known.id, folder)
+                try write()
+            }
+            return known.id
+        }
         let entry = try entry(UUID(), folder)
         saved.folders = (saved.folders ?? []) + [entry]
         try write()
@@ -111,13 +118,16 @@ public actor FolderAccess {
         return all
     }
 
-    /// Call with the folder the person has chosen in place of one that couldn't be found.
-    public func locate(_ id: UUID, at folder: URL) throws {
-        guard let index = saved.folders?.firstIndex(where: { $0.id == id }) else { return }
-        let before = saved.folders![index].path
-        saved.folders?[index] = try entry(id, folder)
-        noteMove(before, path(folder))
+    /// Call with the folder the person has chosen in place of one that couldn't be found. If that's in the sidebar already, it
+    /// stays there once. Gives the one it is now.
+    @discardableResult public func locate(_ id: UUID, at folder: URL) throws -> UUID {
+        guard let index = saved.folders?.firstIndex(where: { $0.id == id }) else { return id }
+        let before = saved.folders![index].path, place = path(folder), other = savedFolders().first { $0.id != id && path($0.url) == place }?.id
+        let renewed = try entry(other ?? id, folder)
+        saved.folders = saved.folders?.compactMap { $0.id == renewed.id ? renewed : $0.id == id ? nil : $0 }
+        noteMove(before, place)
         try write()
+        return renewed.id
     }
 
     /// The sidebar's folders that turned up in another place, each told once. What goes by their paths has to go along.

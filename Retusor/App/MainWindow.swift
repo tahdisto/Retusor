@@ -34,9 +34,11 @@ struct MainWindow: View {
         .transaction(value: state.photoOnly) { $0.disablesAnimations = true }
         .overlay { if isTargeted { Rectangle().strokeBorder(Color.accentColor, lineWidth: 3).allowsHitTesting(false) } }
         .onDrop(of: [.fileURL], isTargeted: $isTargeted) { providers in
-            guard let provider = providers.first else { return false }
-            _ = provider.loadObject(ofClass: URL.self) { url, _ in
-                if let url { Task { @MainActor in state.open(url) } }
+            guard !providers.isEmpty, !state.hasSheet else { return false }
+            Task {
+                var urls: [URL] = []
+                for provider in providers { if let url = await Self.url(provider) { urls.append(url) } }
+                state.open(urls)
             }
             return true
         }
@@ -51,6 +53,10 @@ struct MainWindow: View {
             .frame(width: 900, height: 620)
         }
         .task { await state.browser.start() }
+    }
+
+    private static func url(_ provider: NSItemProvider) async -> URL? {
+        await withCheckedContinuation { done in _ = provider.loadObject(ofClass: URL.self) { url, _ in done.resume(returning: url) } }
     }
 
     private var detail: some View {
@@ -71,13 +77,12 @@ struct MainWindow: View {
         .overlay(alignment: .top) { NoticeBanner(state: state, model: model) }
         .overlay(alignment: .bottom) { MessageView(state: state) }
         .overlay(alignment: .bottomTrailing) {
-            if let progress = model.saveProgress {
-                HStack(spacing: 10) {
-                    ProgressView(value: progress) { Text("Saving to Photos").font(.callout) }.frame(width: 160)
-                    Button("Cancel") { model.cancelSave() }.buttonStyle(.glass).buttonBorderShape(.capsule).controlSize(.small)
-                }
-                .padding(12).glassEffect(in: .rect(cornerRadius: 16)).padding(EdgeInsets(top: 0, leading: 0, bottom: state.mode == .photo && state.hasNeighbors && state.showsFilmstrip ? 92 : 12, trailing: 12))
+            VStack(alignment: .trailing, spacing: 8) {
+                if let progress = model.saveProgress { work("Saving to Photos", progress) { model.cancelSave() } }
+                // Its sheet shows it, unless that was closed by another photo.
+                if let progress = model.exportProgress, !state.exports { work("Exporting", progress) { state.cancelExport() } }
             }
+            .padding(EdgeInsets(top: 0, leading: 0, bottom: state.mode == .photo && state.hasNeighbors && state.showsFilmstrip ? 92 : 12, trailing: 12))
         }
         .overlay {
             if isBusy {
@@ -107,12 +112,24 @@ struct MainWindow: View {
             try? await Task.sleep(for: .milliseconds(300))
             if !Task.isCancelled { isSlow = true }
         }
+        .onChange(of: NoticeBanner.words(state, model)) { _, words in if let words { AccessibilityNotification.Announcement(words).post() } }
         .onChange(of: state.isOpeningPhoto) { _, isOpening in state.loader.isOpeningPhoto = isOpening }
         .onChange(of: model.phase) { _, phase in
             if phase != .loading { state.staysOpen = phase == .ready }
             // There's no photo to show alone, and the toolbar is needed.
-            if case .failed = phase { state.photoOnly = false }
+            if case .failed(let reason) = phase {
+                state.photoOnly = false
+                AccessibilityNotification.Announcement("Can't open this photo. \(reason)").post()
+            }
         }
+    }
+
+    private func work(_ title: String, _ progress: Double, cancel: @escaping () -> Void) -> some View {
+        HStack(spacing: 10) {
+            ProgressView(value: progress) { Text(title).font(.callout) }.frame(width: 160)
+            Button("Cancel", action: cancel).buttonStyle(.glass).buttonBorderShape(.capsule).controlSize(.small)
+        }
+        .padding(12).glassEffect(in: .rect(cornerRadius: 16))
     }
 
     private var isBusy: Bool { state.isCopying || (state.mode == .photo && (model.downloadProgress != nil || (model.phase == .loading && isSlow))) }
@@ -131,7 +148,9 @@ struct MainWindow: View {
         }
         guard model.phase == .ready else { return "" }
         let size = model.pictureSize
-        return ["\(size.width) × \(size.height)", model.isReadOnly ? "View only" : model.isFromFile ? (model.saveLocation == .appData ? "Edits stored in Retușor" : nil) : model.hasUnsavedEdits ? "Not saved to Photos" : nil]
+        // Picked without access to the library, a photo has its edits here and nowhere else.
+        let isOnlyHere = model.isFromFile ? model.saveLocation == .appData : model.libraryPhoto == nil && model.canReset
+        return ["\(size.width) × \(size.height)", model.isReadOnly ? "View only" : isOnlyHere ? "Edits stored in Retușor" : model.hasUnsavedEdits ? "Not saved to Photos" : nil, model.showsOriginal ? "Original" : nil]
             .compactMap(\.self).joined(separator: " · ")
     }
 
@@ -155,10 +174,10 @@ struct MainWindow: View {
                     .disabled(model.phase != .ready).help("Show or hide the panel (⌥⌘I)")
             }
             ToolbarSpacer(.fixed, placement: .primaryAction)
-            if !model.isFromFile {
+            if state.isFromLibrary {
                 ToolbarItem(placement: .primaryAction) {
                     Button("Save to Photos", systemImage: "photo.badge.checkmark") { state.saveToPhotos() }
-                        .disabled(!model.canSaveToPhotos).help("Save the finished photo to Apple Photos (⌘S)")
+                        .disabled(!model.canSaveToPhotos && !model.needsAccessToSave).help("Save the finished photo to Apple Photos (⌘S)")
                 }
             }
             // The one that matters most, at the very end.
@@ -230,7 +249,7 @@ struct ZoomControl: View {
             }
             .labelStyle(.titleOnly).monospacedDigit().frame(minWidth: 48).help("Switch between the whole photo and 100%")
             Button("Zoom In", systemImage: "plus") { state.zoom(by: 1.5) }
-                .help("Zoom in (⌘+)")
+                .disabled(state.isLargest).help("Zoom in (⌘+)")
         }
         .buttonStyle(ZoomButtonStyle())
         .labelStyle(.iconOnly)
@@ -273,7 +292,7 @@ struct NoticeBanner: View {
             .buttonBorderShape(.capsule)
             .disabled(model.downloadProgress != nil)
             .modifier(Banner())
-        } else if let notice = model.notice {
+        } else if let notice = model.notice, state.mode == .photo || !model.isNoticeAboutMissingPhoto {
             HStack(alignment: .firstTextBaseline) {
                 Image(systemName: "exclamationmark.triangle")
                 Text(notice).fixedSize(horizontal: false, vertical: true)
@@ -285,6 +304,12 @@ struct NoticeBanner: View {
             }
             .modifier(Banner())
         }
+    }
+
+    /// What's shown here is read out, as it comes without the person having asked.
+    static func words(_ state: AppState, _ model: EditorModel) -> String? {
+        if model.asksWhichEdits, state.mode == .photo { return "This photo was also edited elsewhere. Choose which edits to keep." }
+        return state.mode == .photo || !model.isNoticeAboutMissingPhoto ? model.notice : nil
     }
 
     private static func title(_ action: EditorModel.NoticeAction) -> String {

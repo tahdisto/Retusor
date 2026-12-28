@@ -33,7 +33,8 @@ struct EmptyState: View {
                 ContentUnavailableView {
                     Label("No Photos in “\(browser.title ?? "")”", systemImage: "photo.on.rectangle.angled")
                 } description: {
-                    Text(browser.canSort ? "Photos put in this folder show up here." : browser.access == .limited ? "Retușor may see only the photos you picked. Allow all of them in System Settings." : "Photos added in Apple Photos show up here.")
+                    Text(browser.canSort ? "Photos put in this folder show up here." : browser.access == .limited ? "Retușor may see only the photos you picked. Allow all of them in System Settings." : browser.source == .favorites ? "Photos you mark as favorites in Apple Photos show up here."
+                         : browser.source == .recents ? "Photos added in Apple Photos show up here." : "Photos you add to this album in Apple Photos show up here.")
                 } actions: {
                     if case .folder(let url) = browser.source { Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) } }
                 }

@@ -10,8 +10,10 @@ extension AppState {
         let id = UUID()
         var text: String
         var undo: (() -> Void)?
-        /// That's for the photos in the grid, and in a photo there's its own undo.
+        /// That's for photos in the grid, and in a photo there's its own undo.
         var isOfGrid = false
+        /// Where that was done. Elsewhere, undo would take back something else.
+        var source: BrowserSource?
     }
 
     /// Which groups to copy is being asked.
@@ -23,8 +25,9 @@ extension AppState {
     }
 
     /// The photo that's open, as the browser has it if it does.
+    /// The JPEG of a RAW pair is one of its own, though the list finds the RAW by it.
     /// Right after an arrow key that's the next one, while the last one's edits are still being written.
-    private var openItem: PhotoItem? { (wanted ?? model.openID).map { id in browser.list.index(of: id).map { browser.list[$0] } ?? PhotoItem(id: id, name: title) } }
+    private var openItem: PhotoItem? { (wanted ?? model.openID).map { id in browser.list.index(of: id).map { browser.list[$0] }.flatMap { $0.id == id ? $0 : nil } ?? PhotoItem(id: id, name: title) } }
     private var selectedItems: [PhotoItem] { browser.selection.filter { $0 < browser.list.count }.map { browser.list[$0] } }
     /// The one that was selected last.
     private var currentItem: PhotoItem? {
@@ -38,7 +41,7 @@ extension AppState {
     var canPasteEdits: Bool { !hasSheet && (mode == .photo ? model.phase == .ready || model.phase == .loading : !browser.selection.isEmpty) }
 
     /// The grid keeps the keyboard: after ⌘C come ⌘A and ⌘V.
-    private func endTyping() { if NSApp.mainWindow?.firstResponder is NSText { finishTyping() } }
+    private func endTyping() { if window?.firstResponder is NSText { finishTyping() } }
 
     // MARK: Copying
 
@@ -94,23 +97,29 @@ extension AppState {
                 if copy.leavesStrokesOut(on: model.photo?.source.size) { say(TransferWords.otherShape) }
                 return
             }
-            Task { if let outcome = await transfer.apply(copy, title: title, toOpen: item, in: source) { await show(outcome, TransferWords.pasted(outcome, preset: preset)) } }
+            Task { if let outcome = await transfer.apply(copy, title: title, toOpen: item, in: source) { await show(outcome, TransferWords.pasted(outcome, preset: preset), of: source) } }
             return
         }
         guard !items.isEmpty else { return }
         Task {
             let outcome = await transfer.apply(copy, title: title, to: items, in: source)
-            await show(outcome, TransferWords.pasted(outcome, preset: preset))
+            await show(outcome, TransferWords.pasted(outcome, preset: preset), of: source)
         }
     }
 
-    func undoInGrid() { Task { if let outcome = await transfer.undo(in: browser.source) { await show(outcome, TransferWords.takenBack(outcome), canUndo: false) } } }
-    func redoInGrid() { Task { if let outcome = await transfer.redo(in: browser.source) { await show(outcome, TransferWords.takenBack(outcome, isAgain: true)) } } }
+    func undoInGrid() {
+        let source = browser.source
+        Task { if let outcome = await transfer.undo(in: source) { await show(outcome, TransferWords.takenBack(outcome), of: source, canUndo: false) } }
+    }
+    func redoInGrid() {
+        let source = browser.source
+        Task { if let outcome = await transfer.redo(in: source) { await show(outcome, TransferWords.takenBack(outcome, isAgain: true), of: source) } }
+    }
 
-    private func show(_ outcome: EditTransfer.Outcome, _ words: String, canUndo: Bool = true) async {
+    private func show(_ outcome: EditTransfer.Outcome, _ words: String, of source: BrowserSource?, canUndo: Bool = true) async {
         await browser.editsChanged(outcome.changed)
         for id in outcome.changed { loader.forget(id) }
-        message = Message(text: words, undo: canUndo && !outcome.changed.isEmpty ? { [self] in undoInGrid() } : nil, isOfGrid: true)
+        message = Message(text: words, undo: canUndo && !outcome.changed.isEmpty ? { [self] in undoInGrid() } : nil, isOfGrid: true, source: source)
     }
 
     func say(_ text: String, undo: (() -> Void)? = nil) { message = Message(text: text, undo: undo) }

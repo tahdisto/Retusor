@@ -30,8 +30,15 @@ enum CenterMode { case grid, photo }
     let loader: ThumbnailLoader
     private let edited: EditedThumbnails
     private(set) var mode = CenterMode.grid
-    var showsSidebar = true { didSet { if !showsSidebar { stopTrying() } } }
-    var showsFilmstrip = true
+    var showsSidebar = AppState.isShown("sidebar") {
+        didSet {
+            Self.keep(showsSidebar, "sidebar")
+            if !showsSidebar { stopTrying() }
+        }
+    }
+    var showsFilmstrip = AppState.isShown("filmstrip") { didSet { Self.keep(showsFilmstrip, "filmstrip") } }
+    /// The window with the photo. Settings can be the main one too, and the keys and questions about a photo aren't for that.
+    @ObservationIgnored weak var window: NSWindow?
     /// When the arrows were last used, to know whether photos are only being passed by.
     @ObservationIgnored private var lastStep = ContinuousClock.now - .seconds(10)
     var tab = PanelTab.edit {
@@ -50,7 +57,7 @@ enum CenterMode { case grid, photo }
     /// The next click on the photo picks what should be gray.
     var picksWhite = false
     /// What the person chose. Whether there's a place for it is `hasPanel`.
-    var showsPanel = true
+    var showsPanel = AppState.isShown("panel") { didSet { Self.keep(showsPanel, "panel") } }
     var photoOnly = false { didSet { if photoOnly { stopTrying() } } }
     /// From one photo to the next the panel stays. Before the first it waits: a photo that fails at once would leave it
     /// open.
@@ -75,14 +82,17 @@ enum CenterMode { case grid, photo }
     /// The one the center is about: open, on its way, or failed.
     var centered: PhotoID? { model.openID ?? asked }
     /// Whether there are other photos to go to from there.
-    var hasNeighbors: Bool { browser.list.count > 1 && centered.flatMap { browser.list.index(of: $0) } != nil }
+    var hasNeighbors: Bool { hasNeighbor(-1) || hasNeighbor(1) }
+    func hasNeighbor(_ offset: Int) -> Bool { centered.flatMap { browser.neighbor(of: $0, by: offset) } != nil }
+    /// Whether that's one from the library, also when it couldn't be opened.
+    var isFromLibrary: Bool { if case .photos = centered { true } else { false } }
     /// Whether commands may change the photo: it's on screen, and nothing is asked over it. In the grid the last one stays
     /// open, unseen.
     var canEdit: Bool { mode == .photo && model.phase == .ready && !hasSheet }
     /// The one a command about a photo is for.
-    var shownPhoto: PhotoID? { mode == .photo ? model.openID : browser.current }
+    var shownPhoto: PhotoID? { mode == .photo ? centered : browser.current }
     /// Something is asked over the window, which waits for it.
-    var hasSheet: Bool { exports || picksFromPhotos || copies != nil || presetSheet != nil || isAsking }
+    var hasSheet: Bool { exports || picksFromPhotos || copies != nil || presetSheet != nil || isAsking || panels > 0 }
     var copies: CopyRequest?
     var presetSheet: PresetSheet.Purpose?
     /// The preset under the pointer, and what's about to be shown because of it.
@@ -97,6 +107,14 @@ enum CenterMode { case grid, photo }
     }
     /// A question about the open photo waits for its answer.
     private var isAsking = false
+    /// The system's windows for files that are open. They have a process of their own, and keys told to a menu would be taken
+    /// from what's typed there.
+    private var panels = 0
+    private func whileAsking<Answer>(_ ask: () async -> Answer) async -> Answer {
+        panels += 1
+        defer { panels -= 1 }
+        return await ask()
+    }
     /// Thumbnails wait for that. Behind the grid it may take as long as it likes.
     var isOpeningPhoto: Bool { mode == .photo && model.phase == .loading }
     var exports = false { didSet { if exports, !oldValue { finishTyping() } } }
@@ -171,7 +189,9 @@ enum CenterMode { case grid, photo }
     /// From the grid or the filmstrip.
     func open(_ item: PhotoItem) {
         browser.select(item.id)
-        if model.openID == item.id, model.phase == .ready {
+        // Not if another one is on its way, or if this is what the system's picker gave and the library can give more by now.
+        let isPickedCopy = if case .photos = item.id { model.libraryPhoto == nil && mayAskLibrary } else { false }
+        if model.openID == item.id, model.phase == .ready, wanted == nil || wanted == item.id, !isPickedCopy {
             // Whatever else was on its way.
             request += 1
             (isCopying, wanted) = (false, nil)
@@ -191,7 +211,7 @@ enum CenterMode { case grid, photo }
     }
 
     func step(by offset: Int) {
-        guard mode == .photo, !hasSheet, tab != .crop, let item = browser.step(by: offset) else { return }
+        guard mode == .photo, !hasSheet, tab != .crop, let item = browser.step(by: offset, from: centered) else { return }
         let now = ContinuousClock.now, isPassing = now - lastStep < .milliseconds(300)
         lastStep = now
         openPhoto(item.id, first: thumbnail(of: item), after: isPassing ? .milliseconds(150) : .zero)
@@ -216,7 +236,8 @@ enum CenterMode { case grid, photo }
     /// In the grid and the filmstrip, of a photo that was just edited.
     private func showEdits(_ left: (id: PhotoID, photo: DecodedPhoto?, document: EditDocument)) async {
         await browser.editsChanged(left.id)
-        guard let item = browser.list.index(of: left.id).map({ browser.list[$0] }) else { return }
+        // The JPEG of a RAW pair is found as well, and the pair's thumbnail is the RAW's.
+        guard let item = browser.list.index(of: left.id).map({ browser.list[$0] }), item.id == left.id else { return }
         await loader.replace(item) {
             guard let photo = left.photo else { return nil }
             return await edited.picture(photo, left.document)
@@ -229,7 +250,20 @@ enum CenterMode { case grid, photo }
         loader.forget(id)
     }
 
-    func allowPhotos() { Task { await browser.allowAccess() } }
+    private var mayAskLibrary: Bool { browser.access == .allowed || browser.access == .limited }
+
+    /// The system asks. A photo that's open from its picker is then opened from the library.
+    func allowPhotos() {
+        Task {
+            await browser.allowAccess()
+            reopenPicked()
+        }
+    }
+
+    private func reopenPicked() {
+        guard mode == .photo, mayAskLibrary, model.libraryPhoto == nil, case .photos(let name) = model.openID, !name.hasPrefix(EditorModel.unnamed), let id = model.openID else { return }
+        openPhoto(id)
+    }
 
     func openPrivacySettings() { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Photos")!) }
 
@@ -238,11 +272,7 @@ enum CenterMode { case grid, photo }
         switch action {
         case .saveAsNewPhoto: Task { await model.saveAsNewPhoto() }
         case .allowAccess:
-            guard browser.access == .notAsked else { return openPrivacySettings() }
-            Task {
-                await browser.allowAccess()
-                if browser.access == .allowed || browser.access == .limited, let id = model.openID { openPhoto(id) }
-            }
+            if browser.access == .notAsked { allowPhotos() } else if mayAskLibrary { reopenPicked() } else { openPrivacySettings() }
         }
     }
 
@@ -250,7 +280,9 @@ enum CenterMode { case grid, photo }
 
     func saveToPhotos() {
         finishTyping()
-        guard canEdit, model.canSaveToPhotos else { return }
+        guard canEdit else { return }
+        if model.needsAccessToSave { return model.askForAccessToSave() }
+        guard model.canSaveToPhotos else { return }
         Task {
             switch model.saveWarning {
             case .joins:
@@ -269,7 +301,7 @@ enum CenterMode { case grid, photo }
         guard canEdit, model.canStartFromOriginal else { return }
         Task {
             if model.hasUnsavedEdits {
-                guard await confirm("Start over from the original?", "Your edits that aren't in Apple Photos yet are lost.", "Start Over") else { return }
+                guard await confirm("Start over from the original?", "Your edits that aren't in Apple Photos yet are lost.", "Start Over", isDestructive: true) else { return }
             }
             let id = model.openID
             await model.startFromOriginal()
@@ -287,7 +319,7 @@ enum CenterMode { case grid, photo }
         alert.informativeText = consequence
         alert.addButton(withTitle: yes).hasDestructiveAction = isDestructive
         alert.addButton(withTitle: "Cancel")
-        let answer = if let window = NSApp.mainWindow { await alert.beginSheetModal(for: window) } else { alert.runModal() }
+        let answer = if let window { await alert.beginSheetModal(for: window) } else { alert.runModal() }
         return answer == .alertFirstButtonReturn && model.openID == photo
     }
 
@@ -301,25 +333,28 @@ enum CenterMode { case grid, photo }
 
     private func tell(_ problem: String?) { if let problem { say(problem) } }
 
-    func addFolderPanel() { chooseFolder("Choose a folder with photos.", "Add") { [weak self] in self?.tell(await self?.browser.addFolder($0)) } }
+    func addFolderPanel() { chooseFolder("Choose folders with photos.", "Add", severalAtOnce: true) { [weak self] in await self?.add($0) } }
+
+    private func add(_ folders: [URL]) async { for folder in folders { tell(await browser.addFolder(folder)) } }
 
     func locatePanel(_ folder: SavedFolder) {
-        chooseFolder("Choose where “\(folder.name)” is now.", folder.state == .needsAccess ? "Allow" : "Choose", at: folder.url) { [weak self] in self?.tell(await self?.browser.locateFolder(folder.id, at: $0)) }
+        chooseFolder("Choose where “\(folder.name)” is now.", folder.state == .needsAccess ? "Allow" : "Choose", at: folder.url) { [weak self] in self?.tell(await self?.browser.locateFolder(folder.id, at: $0[0])) }
     }
 
     func remove(_ folder: SavedFolder) { Task { await browser.removeFolder(folder.id) } }
 
-    private func chooseFolder(_ message: String, _ prompt: String, at place: URL? = nil, _ then: @escaping (URL) async -> Void) {
+    private func chooseFolder(_ message: String, _ prompt: String, at place: URL? = nil, severalAtOnce: Bool = false, _ then: @escaping ([URL]) async -> Void) {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
+        panel.allowsMultipleSelection = severalAtOnce
         panel.directoryURL = place
         panel.message = message
         panel.prompt = prompt
         Task {
-            guard await panel.begin() == .OK, let url = panel.url else { return }
+            guard await whileAsking({ await panel.begin() }) == .OK, !panel.urls.isEmpty else { return }
             if mode == .photo { await leavePhoto() }
-            await then(url)
+            await then(panel.urls)
         }
     }
 
@@ -329,20 +364,22 @@ enum CenterMode { case grid, photo }
         let panel = NSOpenPanel()
         panel.allowedContentTypes = PhotoTypes.all
         Task {
-            guard await panel.begin() == .OK, let url = panel.url else { return }
-            open(url)
+            guard await whileAsking({ await panel.begin() }) == .OK, let url = panel.url else { return }
+            open([url])
         }
     }
 
-    /// A photo from Finder, a drop or the Open window, or a folder.
-    func open(_ url: URL) {
-        if (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true {
-            Task {
+    /// From Finder, a drop or the Open window: folders go into the sidebar, and of photos the first is opened.
+    func open(_ urls: [URL]) {
+        let folders = urls.filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true }, photos = urls.filter { !folders.contains($0) }
+        Task {
+            if !folders.isEmpty {
                 if mode == .photo { await leavePhoto() }
-                tell(await browser.addFolder(url))
+                await add(folders)
             }
-        } else {
-            openPhoto(.file(url))
+            guard let photo = photos.first else { return }
+            openPhoto(.file(photo))
+            if photos.count > 1 { say("Retușor opens one photo at a time. To see several, add their folder.") }
         }
     }
 
@@ -367,12 +404,14 @@ enum CenterMode { case grid, photo }
             }
             if request == self.request { wanted = nil }
             if let left { Task { await showEdits(left) } }
+            // It has no name that anyone would know.
+            if case .photos = id, case .failed = model.phase, request == self.request { title = "Photo" }
             // Passed by for another one.
             guard model.openID == id else { return }
             if case .photos = id { title = model.libraryName ?? "Photo" }
             guard case .file(let url) = id else { return }
             // Going through a folder would leave nothing else in that menu.
-            if first == nil { NSDocumentController.shared.noteNewRecentDocumentURL(url) }
+            if first == nil { noteRecent(url) }
             // Back in the grid, or on to another photo, while this one was opening: nothing may pull the person back.
             var isWanted: Bool { mode == .photo && request == self.request && model.openID == id }
             guard isWanted else { return }
@@ -386,14 +425,17 @@ enum CenterMode { case grid, photo }
 
     /// `item` is what the system's photo picker handed over.
     func open(_ item: PickedPhoto) {
-        // Asked for by its name, the library gives more than the picker does.
-        if browser.access == .allowed || browser.access == .limited, !item.identifier.hasPrefix("unnamed ") { return openPhoto(.photos(item.identifier)) }
         finishTyping()
         request += 1
         let request = request
         isCopying = true
         wanted = nil
         Task {
+            // Asked for by its name, the library gives more than the picker does. The picker also has those the app may not see.
+            if !item.identifier.hasPrefix(EditorModel.unnamed), await model.isInReach(item.identifier) {
+                if request == self.request { openPhoto(.photos(item.identifier)) }
+                return
+            }
             do {
                 let copy = try await photos.copy(item)
                 guard request == self.request else { return }
@@ -413,8 +455,24 @@ enum CenterMode { case grid, photo }
         }
     }
 
+    /// The files a command shows: of the photo on screen, or of those selected in the grid.
+    var shownFiles: [URL] {
+        let ids = mode == .photo ? [centered].compactMap(\.self) : browser.selection.filter { $0 < browser.list.count }.map { browser.list[$0].id }
+        return ids.compactMap { if case .file(let url) = $0 { url } else { nil } }
+    }
+
+    private(set) var recents = NSDocumentController.shared.recentDocumentURLs
+    private func noteRecent(_ url: URL) {
+        NSDocumentController.shared.noteNewRecentDocumentURL(url)
+        recents = NSDocumentController.shared.recentDocumentURLs
+    }
+    func clearRecents() {
+        NSDocumentController.shared.clearRecentDocuments(nil)
+        recents = []
+    }
+
     /// A number that's being typed is for the photo that's open now.
-    func finishTyping() { NSApp.mainWindow?.makeFirstResponder(nil) }
+    func finishTyping() { window?.makeFirstResponder(nil) }
 
     private func leaveTools() {
         // Film stays open from one photo to the next, as Edit does.
@@ -437,12 +495,45 @@ enum CenterMode { case grid, photo }
         panel.message = "Retușor keeps edits in a small file beside each photo. To allow that, choose “\(folder.lastPathComponent)” or a folder it's in.\nWithout it, edits are stored inside Retușor."
         panel.prompt = "Allow"
         // Not run modally: from here that would hold up everything else on the main actor, drawing included.
-        let answer = if let window = NSApp.mainWindow { await panel.beginSheetModal(for: window) } else { await panel.begin() }
+        let answer = await whileAsking { if let window { await panel.beginSheetModal(for: window) } else { await panel.begin() } }
         guard answer == .OK, let chosen = panel.url else { return }
         await model.folderWasOpened(chosen)
     }
 
     // MARK: Exporting
+
+    /// The file that's being written. It goes on when another photo is opened, and before quitting it's waited for.
+    @ObservationIgnored private var writing: Task<Void, Never>?
+    /// While it's written, and while its place is being chosen.
+    private(set) var isWriting = false
+    /// Why the last one wasn't, for the sheet.
+    var exportProblem: String?
+
+    func export() {
+        guard !isWriting else { return }
+        (exportProblem, isWriting) = (nil, true)
+        let visit = model.visit
+        writing = Task {
+            defer { (writing, isWriting) = (nil, false) }
+            guard let destination = await askWhereToExport() else { return }
+            // The name was for the photo that was open then.
+            guard visit == model.visit else { return exportProblem = "The photo was opened again in the meantime, as it was changed elsewhere. Look at it and try once more." }
+            do {
+                // The system has already asked about replacing a file.
+                try await model.export(exportOptions, to: destination, replacing: true)
+                // The sheet may be another photo's by now.
+                if visit == model.visit, exports { exports = false } else { say("“\(destination.lastPathComponent)” was exported.") }
+            } catch is CancellationError {
+                // Back to the choices, with nothing written.
+            } catch {
+                // Closed by another photo, the sheet can't say it.
+                if visit == model.visit, exports { exportProblem = EditorModel.words(error) } else { say("The photo couldn't be exported. \(EditorModel.words(error))") }
+            }
+        }
+    }
+
+    func cancelExport() { writing?.cancel() }
+    func finishExporting() async { if model.exportProgress != nil { await writing?.value } }
 
     private static let exportOptionsKey = "exportOptions"
     private static var savedExportOptions: ExportOptions {
@@ -459,6 +550,11 @@ enum CenterMode { case grid, photo }
         let answer = if let window = NSApp.keyWindow { await panel.beginSheetModal(for: window) } else { await panel.begin() }
         return answer == .OK ? panel.url : nil
     }
+
+    // MARK: What stays from launch to launch
+
+    private static func isShown(_ part: String) -> Bool { UserDefaults.standard.object(forKey: "shows.\(part)") as? Bool ?? true }
+    private static func keep(_ isShown: Bool, _ part: String) { UserDefaults.standard.set(isShown, forKey: "shows.\(part)") }
 
     // MARK: Keys
 
@@ -576,6 +672,8 @@ enum CenterMode { case grid, photo }
         Task { await model.pickWhite(at: point) }
         return true
     }
+
+    var isLargest: Bool { model.viewport.scale(canvas: model.canvasSize, output: model.pictureSize) >= Viewport.largest }
 
     func zoom(by factor: Double) {
         let canvas = model.canvasSize

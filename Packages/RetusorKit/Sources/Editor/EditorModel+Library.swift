@@ -168,6 +168,25 @@ extension EditorModel {
         phase == .ready && !isReadOnly && !asksWhichEdits && saveProgress == nil && hasUnsavedEdits && libraryPhoto?.canSave == true && (canReset || coversOurs)
     }
 
+    /// A photo from the system's picker, with edits that only Retușor has. They could go to the library if it was allowed to see it.
+    public var needsAccessToSave: Bool {
+        guard case .photos(let name) = id, libraryPhoto == nil, phase == .ready, !isReadOnly, canReset else { return false }
+        return !name.hasPrefix(Self.unnamed)
+    }
+    /// What the picker gives without saying which photo of the library it is.
+    public nonisolated static let unnamed = "unnamed "
+
+    public func askForAccessToSave() {
+        notice = "To save to Apple Photos, let Retușor see your photos. Until then the edits are kept in Retușor."
+        noticeAction = .allowAccess
+    }
+
+    /// Whether the library shows this photo to the app, which may be allowed only some of them.
+    public func isInReach(_ name: String) async -> Bool {
+        guard let library, library.access == .allowed || library.access == .limited else { return false }
+        return library.access == .allowed ? true : await library.photo(name) != nil
+    }
+
     /// What a save would do to someone else's edits.
     public enum SaveWarning: Sendable { case joins, replaces }
     public var saveWarning: SaveWarning? {

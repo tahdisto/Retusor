@@ -91,6 +91,9 @@ import Retouch
     /// All of them. A view that reads this is drawn again at every step of any slider: `value(_:)` is for views.
     public var settings: EditSettings { history.current }
     public private(set) var canUndo = false
+    /// What undo and redo would change: the one group that differs, or nothing more exact than edits.
+    public private(set) var undoStep: String?
+    public private(set) var redoStep: String?
     public private(set) var canRedo = false
     /// Whether there are any edits to take back.
     public private(set) var canReset = false
@@ -591,6 +594,12 @@ import Retouch
         for part in watched.values { part.update(from: settings) }
         set(\.canUndo, history.canUndo && !isReadOnly)
         set(\.canRedo, history.canRedo && !isReadOnly)
+        func name(_ other: EditSettings?) -> String? {
+            guard !isReadOnly, let changed = other?.differences(from: settings) else { return nil }
+            return changed.count == 1 ? changed.first?.title : "Edits"
+        }
+        set(\.undoStep, name(history.previous))
+        set(\.redoStep, name(history.next))
         set(\.canReset, !settings.isIdentity && !isReadOnly)
         set(\.changedSections, Set(EditSection.allCases.filter { $0.isChanged(in: settings) }))
     }
@@ -731,6 +740,8 @@ import Retouch
 
     private func edited() {
         tried = nil
+        // What was just done has to be seen.
+        if showsOriginal { showsOriginal = false }
         isPictureChanged = true
         noteUnsaved()
         saveSoon()

@@ -14,7 +14,7 @@ struct MessageView: View {
             } else if let message = state.message {
                 HStack(spacing: 12) {
                     Text(message.text).fixedSize(horizontal: false, vertical: true)
-                    if let undo = message.undo, !message.isOfGrid || (state.mode == .grid && state.transfer.undoTitle(in: state.browser.source) != nil) {
+                    if let undo = message.undo, !message.isOfGrid || (state.mode == .grid && state.browser.source == message.source && state.transfer.undoTitle(in: message.source) != nil) {
                         Button("Undo") {
                             state.message = nil
                             undo()

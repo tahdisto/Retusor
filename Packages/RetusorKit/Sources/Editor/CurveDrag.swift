@@ -68,6 +68,8 @@ public struct CurveDrag: Sendable {
     private let page: CurvePage
     private let start: CGPoint
     private let grip: Grip
+    /// With another number of points, by Undo for one, the grip's is another point.
+    private let count: Int
 
     private static let reach = 0.055
     private static let gap = 0.01
@@ -84,6 +86,7 @@ public struct CurveDrag: Sendable {
         self.page = page
         start = place
         guard let points = page.points else {
+            count = 0
             let splits = [curve.shadowSplit, curve.darkSplit, curve.lightSplit], tone = place.x * 100
             if place.y < 0.12 {
                 grip = .divider(splits.indices.min { abs(splits[$0] - tone) < abs(splits[$1] - tone) } ?? 0)
@@ -95,7 +98,7 @@ public struct CurveDrag: Sendable {
         }
         var all = curve[keyPath: points]
         if let index = Self.nearest(to: place, in: all) {
-            grip = .point(index)
+            (grip, count) = (.point(index), all.count)
             return
         }
         let new = CurvePoint(x: place.x, y: min(1, max(0, place.y)))
@@ -103,7 +106,7 @@ public struct CurveDrag: Sendable {
         let index = all.firstIndex { $0.x > new.x } ?? all.count
         all.insert(new, at: index)
         curve[keyPath: points] = all
-        grip = .point(index)
+        (grip, count) = (.point(index), all.count)
     }
 
     static func nearest(to place: CGPoint, in points: [CurvePoint]) -> Int? {
@@ -114,7 +117,7 @@ public struct CurveDrag: Sendable {
     public func move(to place: CGPoint, curve: inout CurveSettings) {
         switch grip {
         case .point(let index):
-            guard let points = page.points, curve[keyPath: points].indices.contains(index) else { return }
+            guard let points = page.points, curve[keyPath: points].count == count else { return }
             var all = curve[keyPath: points]
             all[index].y = min(1, max(0, place.y))
             if index > 0, index < all.count - 1 {

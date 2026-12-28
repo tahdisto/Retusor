@@ -34,14 +34,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 _ = AppState.shared.press(key, isDown: false)
                 return event
             }
-            guard let window = event.window, window.isMainWindow, window.attachedSheet == nil else { return event }
+            guard let window = event.window, window === AppState.shared.window, window.attachedSheet == nil else { return event }
             guard !(window.firstResponder is NSText), let key = CanvasKey(event) else { return event }
             // The grid has keys of its own.
             guard AppState.shared.mode == .photo else { return event }
             // Held since before the photo was opened with it, the space bar isn't the hand.
             if event.isARepeat, key != .hand || !AppState.shared.isHandHeld, key != .previous, key != .next, ![.smaller, .larger, .softer, .harder].contains(key) { return nil }
-            // The space bar also presses a button that has the keyboard.
-            if key == .hand, event.type == .keyDown, window.firstResponder !== window, !(window.firstResponder is CanvasView) { return event }
+            // The space bar also presses a button that has the keyboard. The filmstrip does nothing with it.
+            if key == .hand, event.type == .keyDown, window.firstResponder !== window, !(window.firstResponder is CanvasView), !(window.firstResponder is NSCollectionView) { return event }
             // A slider has a use of its own for the arrows.
             if [.previous, .next, .previousStroke, .nextStroke].contains(key), window.firstResponder !== window, !(window.firstResponder is CanvasView), !(window.firstResponder is NSCollectionView) { return event }
             return AppState.shared.press(key, isDown: event.type == .keyDown) ? nil : event
@@ -66,7 +66,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
-        if let url = urls.first { AppState.shared.open(url) }
+        AppState.shared.open(urls)
     }
 
     // MARK: Copy and Paste
@@ -93,11 +93,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Saves, and asks what to do if that doesn't work.
     private func mayQuit() async -> Bool {
-        let model = AppState.shared.model
-        await AppState.shared.transfer.finish()
-        // It can be cancelled in the window, which stays until then.
-        await model.finishSaving()
-        while await !model.flush() {
+        let state = AppState.shared, model = state.model
+        await state.transfer.finish()
+        // They can be cancelled in the window. Closed, which is why the app quits, it comes back for that.
+        if model.saveProgress != nil || model.exportProgress != nil { state.window?.makeKeyAndOrderFront(nil) }
+        await state.finishExporting()
+        if let problem = await model.finishSaving() {
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = "The photo wasn't saved to Apple Photos. Quit anyway?"
+            alert.informativeText = problem
+            alert.addButton(withTitle: "Quit")
+            alert.addButton(withTitle: "Cancel")
+            guard alert.runModal() == .alertFirstButtonReturn else { return stay() }
+        }
+        while await !model.saveEverything() {
             let alert = NSAlert()
             alert.alertStyle = .warning
             alert.messageText = "The latest edits couldn't be saved. Quit anyway?"
@@ -108,9 +118,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             switch alert.runModal() {
             case .alertFirstButtonReturn: continue
             case .alertThirdButtonReturn: return true
-            default: return false
+            default: return stay()
             }
         }
         return true
+    }
+
+    /// There has to be a window to go on in.
+    private func stay() -> Bool {
+        AppState.shared.window?.makeKeyAndOrderFront(nil)
+        return false
     }
 }

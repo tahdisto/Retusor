@@ -36,7 +36,8 @@ public enum BrowserSource: Hashable, Sendable {
     public private(set) var access = LibraryAccess.notAsked
     public private(set) var albums: [LibraryAlbum] = []
     public private(set) var source: BrowserSource?
-    public private(set) var state = State.nothingAdded
+    /// Until it's known what there is, it's being read.
+    public private(set) var state = State.reading
     public private(set) var list: any PhotoList = ItemList([])
     /// For all folders, and kept.
     public var sort: PhotoSort {
@@ -51,7 +52,14 @@ public enum BrowserSource: Hashable, Sendable {
         didSet {
             guard selection != oldValue, !isUpdating else { return }
             let added = selection.subtracting(oldValue)
-            if let current, let index = list.index(of: current), selection.contains(index), added.isEmpty { return }
+            gone = nil
+            if let current, let index = list.index(of: current), selection.contains(index) {
+                // Of a range the end that was clicked. With photos on both sides, or all of them, nobody pointed at another one.
+                guard let first = added.first, let last = added.last, first > index || last < index, selection.count < list.count else { return }
+                let clicked = first > index ? last : first
+                if clicked < list.count { self.current = list[clicked].id }
+                return
+            }
             current = (added.first ?? selection.first).flatMap { $0 < list.count ? list[$0].id : nil }
         }
     }
@@ -59,6 +67,8 @@ public enum BrowserSource: Hashable, Sendable {
     public private(set) var treeVersion = 0
     /// The photo that's open, or the one selected last.
     public private(set) var current: PhotoID?
+    /// The current photo that isn't in the list anymore, and whether the one that's current now came after it.
+    @ObservationIgnored private var gone: (id: PhotoID, isBefore: Bool)?
     /// A folder is at another path now, with everything in it.
     @ObservationIgnored public var folderMoved: ((_ from: URL, _ to: URL) -> Void)?
 
@@ -137,6 +147,8 @@ public enum BrowserSource: Hashable, Sendable {
             await show(.folder(last))
         } else if let first = savedFolders.first {
             await show(.folder(first.url))
+        } else {
+            state = .nothingAdded
         }
     }
 
@@ -146,7 +158,7 @@ public enum BrowserSource: Hashable, Sendable {
     }
 
     @discardableResult public func locateFolder(_ id: UUID, at url: URL) async -> String? {
-        await choose(url) { try await folders.locate(id, at: url); return id }
+        await choose(url) { try await folders.locate(id, at: url) }
     }
 
     private func choose(_ url: URL, _ remember: () async throws -> UUID) async -> String? {
@@ -237,15 +249,31 @@ public enum BrowserSource: Hashable, Sendable {
     public func select(_ id: PhotoID) {
         guard let index = list.index(of: id) else { return }
         current = id
+        gone = nil
         selection = [index]
     }
 
-    /// Selects the photo before or after the current one. Nil if there's none.
-    public func step(by offset: Int) -> PhotoItem? {
-        guard let current, let index = list.index(of: current), (0..<list.count).contains(index + offset) else { return nil }
-        let item = list[index + offset]
+    /// Selects the photo before or after `photo`, or the current one. Nil if there's none.
+    public func step(by offset: Int, from photo: PhotoID? = nil) -> PhotoItem? {
+        guard let from = photo ?? current, let item = neighbor(of: from, by: offset) else { return nil }
         select(item.id)
         return item
+    }
+
+    /// Whether there's a way on from a photo: it's in the list, or it was until it was deleted.
+    public func hasPlace(_ photo: PhotoID) -> Bool { list.index(of: photo) != nil || (gone?.id == photo && list.count > 0) }
+
+    public func neighbor(of photo: PhotoID, by offset: Int) -> PhotoItem? {
+        let place: Int
+        if let index = list.index(of: photo) {
+            place = index + offset
+        } else if let gone, gone.id == photo, let index = current.flatMap({ list.index(of: $0) }) {
+            // Between two photos, where one of them is the current one now.
+            place = (gone.isBefore ? index : index + 1) + (offset > 0 ? offset - 1 : offset)
+        } else {
+            return nil
+        }
+        return (0..<list.count).contains(place) ? list[place] : nil
     }
 
     /// For when something may have changed without a word: the app was in the background, or a disk came or went.
@@ -364,6 +392,7 @@ public enum BrowserSource: Hashable, Sendable {
         }
         if let place, let current, update.list.index(of: current) == nil {
             // Gone: the one that has its place now.
+            gone = (gone?.id ?? current, place < update.list.count)
             self.current = update.list.count == 0 ? nil : update.list[min(place, update.list.count - 1)].id
             if selection.isEmpty, let index = self.current.flatMap({ update.list.index(of: $0) }) { selection = [index] }
         }

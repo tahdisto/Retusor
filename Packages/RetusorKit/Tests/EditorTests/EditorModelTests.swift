@@ -987,6 +987,47 @@ import UniformTypeIdentifiers
         #expect(written.source.id != shown)
     }
 
+    @Test func stepsHaveNames() async throws {
+        let url = try photo("a.png")
+        await model.open(url, as: .file(url))
+        #expect(model.undoStep == nil && model.redoStep == nil)
+        model.change { $0.light.exposure = 1 }
+        #expect(model.undoStep == "Light" && model.redoStep == nil)
+        model.change { $0.film.isOn = true; $0.effects.texture = 10 }
+        #expect(model.undoStep == "Edits")
+        model.undo()
+        #expect(model.undoStep == "Light" && model.redoStep == "Edits")
+        // In the middle of a drag, that's what would be taken back.
+        model.beginDrag()
+        model.change { $0.detail.sharpenAmount = 30 }
+        #expect(model.undoStep == "Detail" && model.redoStep == nil)
+        model.endDrag()
+        #expect(model.undoStep == "Detail")
+    }
+
+    /// Chosen in the menu it stays, and a slider that seems to do nothing would be a riddle.
+    @Test func aChangeEndsLookingAtTheOriginal() async throws {
+        let url = try photo("a.png")
+        await model.open(url, as: .file(url))
+        model.showsOriginal = true
+        model.change { $0.light.exposure = 2 }
+        #expect(!model.showsOriginal && model.shownSettings.light.exposure == 2)
+    }
+
+    /// The system's picker gives a photo without the library behind it.
+    @Test func aPickedPhotoAsksForAccessToBeSaved() async throws {
+        let url = try photo("a.png")
+        await model.open(url, as: .photos("one"))
+        #expect(!model.needsAccessToSave)
+        model.change { $0.light.exposure = 1 }
+        #expect(model.needsAccessToSave && !model.canSaveToPhotos)
+        model.askForAccessToSave()
+        #expect(model.noticeAction == .allowAccess && model.notice != nil)
+        await model.open(url, as: .photos("unnamed a.png"))
+        model.change { $0.light.exposure = 1 }
+        #expect(!model.needsAccessToSave)
+    }
+
     /// Reopened under its sheet, it may be missing just then.
     @Test func exportWithNoPhotoSaysSo() async throws {
         await #expect(throws: (any Error).self) { try await model.export(ExportOptions(), to: folder.appending(path: "none.jpg"), replacing: true) }

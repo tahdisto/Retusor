@@ -34,10 +34,10 @@ struct GradingSection: View {
                     Text("\(title) Saturation")
                 }
             }
-            Text("H \(Int(wheel.hue.rounded()))°  S \(Int(wheel.saturation.rounded()))")
-                .help("Hue and saturation")
-                .font(.caption2.monospacedDigit())
-                .foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                number("H", "\(title) Hue", wheel.hue, 0...360) { hue in model.change { $0.grading[keyPath: path].hue = hue } }
+                number("S", "\(title) Saturation", wheel.saturation, 0...100) { saturation in model.change { $0.grading[keyPath: path].saturation = saturation } }
+            }
             SliderTrackView(fraction: SliderScale.linear.fraction(of: wheel.luminance, in: luminance.range), colors: [.black, .white], onBegin: model.beginDrag,
                             onChange: { fraction in model.change { $0[keyPath: luminance.path] = SliderScale.linear.value(at: fraction, in: luminance.range).rounded() } },
                             onEnd: model.endDrag, onReset: { model.change { $0[keyPath: luminance.path] = 0 } })
@@ -45,11 +45,20 @@ struct GradingSection: View {
                 .accessibilityLabel("\(title) Luminance")
                 .accessibilityValue(Text(wheel.luminance, format: .number.precision(.fractionLength(0))))
                 .accessibilityAdjustableAction { direction in model.change { $0[keyPath: luminance.path] += direction == .increment ? 5 : -5 } }
-            Text("L \(Int(wheel.luminance.rounded()))")
-                .help("Luminance")
-                .font(.caption2.monospacedDigit())
-                .foregroundStyle(.secondary)
+            number("L", "\(title) Luminance", wheel.luminance, luminance.range) { value in model.change { $0[keyPath: luminance.path] = value } }
         }
+    }
+
+    /// A letter and a field to type in, as the wheel alone takes a mouse.
+    private func number(_ letter: String, _ title: String, _ value: Double, _ range: ClosedRange<Double>, _ set: @escaping (Double) -> Void) -> some View {
+        HStack(spacing: 1) {
+            Text(letter).accessibilityHidden(true)
+            NumberField(title: title, value: value, decimals: 0, step: 1, visit: model.visit) { set(min(range.upperBound, max(range.lowerBound, $0))) }
+                .frame(width: 23)
+        }
+        .font(.caption2)
+        .foregroundStyle(.secondary)
+        .help(title)
     }
 }
 

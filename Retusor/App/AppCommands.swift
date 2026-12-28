@@ -30,21 +30,38 @@ private struct FileItems: View {
     let model: EditorModel
 
     var body: some View {
-        Button("Open…", systemImage: "folder") { state.openPanel() }
-            .keyboardShortcut("o")
-        Button("Open from Photos…", systemImage: "photo.on.rectangle") { state.picksFromPhotos = true }
-            .keyboardShortcut("o", modifiers: [.command, .shift])
-        Divider()
-        Button("Add Folder…", systemImage: "folder.badge.plus") { state.addFolderPanel() }
-        Button("Show in Finder", systemImage: "finder") { if case .file(let url) = state.shownPhoto { NSWorkspace.shared.activateFileViewerSelecting([url]) } }
-            .disabled({ if case .file = state.shownPhoto { false } else { true } }())
+        Group {
+            Button("Open…", systemImage: "folder") { state.openPanel() }
+                .keyboardShortcut("o")
+            RecentItems(state: state)
+            Button("Open from Photos…", systemImage: "photo.on.rectangle") { state.picksFromPhotos = true }
+                .keyboardShortcut("o", modifiers: [.command, .shift])
+            Divider()
+            Button("Add Folder…", systemImage: "folder.badge.plus") { state.addFolderPanel() }
+        }
+        .disabled(state.hasSheet)
+        Button("Show in Finder", systemImage: "finder") { NSWorkspace.shared.activateFileViewerSelecting(state.shownFiles) }
+            .disabled(state.shownFiles.isEmpty)
         Divider()
         Button("Save to Photos", systemImage: "photo.badge.checkmark") { state.saveToPhotos() }
             .keyboardShortcut("s")
-            .disabled(!state.canEdit || !model.canSaveToPhotos)
+            .disabled(!state.canEdit || !(model.canSaveToPhotos || model.needsAccessToSave))
         Button("Export…", systemImage: "square.and.arrow.up") { state.exports = true }
             .keyboardShortcut("e", modifiers: [.command, .shift])
             .disabled(!state.canEdit)
+    }
+}
+
+/// Photos opened one by one. The system makes this menu only for apps with documents.
+private struct RecentItems: View {
+    let state: AppState
+
+    var body: some View {
+        Menu("Open Recent", systemImage: "clock") {
+            ForEach(state.recents, id: \.self) { url in Button(url.lastPathComponent) { state.open([url]) } }
+            Divider()
+            Button("Clear Menu") { state.clearRecents() }.disabled(state.recents.isEmpty)
+        }
     }
 }
 
@@ -53,13 +70,13 @@ private struct EditItems: View {
     let model: EditorModel
 
     var body: some View {
-        Button(title("Undo", state.transfer.undoTitle(in: state.browser.source)), systemImage: "arrow.uturn.backward") {
+        Button(title("Undo", state.transfer.undoTitle(in: state.browser.source), model.undoStep), systemImage: "arrow.uturn.backward") {
             if !typing(#selector(UndoManager.undo)) { if state.canEdit { model.undo() } else if isInGrid { state.undoInGrid() } }
         }
             .keyboardShortcut("z")
             // What can be undone of typing, only the text knows.
             .disabled(!state.isTyping && !(state.canEdit ? model.canUndo : isInGrid && state.transfer.undoTitle(in: state.browser.source) != nil))
-        Button(title("Redo", state.transfer.redoTitle(in: state.browser.source)), systemImage: "arrow.uturn.forward") {
+        Button(title("Redo", state.transfer.redoTitle(in: state.browser.source), model.redoStep), systemImage: "arrow.uturn.forward") {
             if !typing(#selector(UndoManager.redo)) { if state.canEdit { model.redo() } else if isInGrid { state.redoInGrid() } }
         }
             .keyboardShortcut("z", modifiers: [.command, .shift])
@@ -70,7 +87,11 @@ private struct EditItems: View {
     }
 
     private var isInGrid: Bool { state.mode == .grid && !state.hasSheet }
-    private func title(_ word: String, _ step: String?) -> String { if isInGrid, let step { "\(word) \(step)" } else { word } }
+    private func title(_ word: String, _ inGrid: String?, _ inPhoto: String?) -> String {
+        // While typing it's about that.
+        guard !state.isTyping, let step = isInGrid ? inGrid : state.canEdit ? inPhoto : nil else { return word }
+        return "\(word) \(step)"
+    }
 
     /// While a number is being typed, undo is about the typing.
     private func typing(_ action: Selector) -> Bool {
@@ -137,8 +158,11 @@ private struct RetouchItems: View {
         }
         Menu("Retouching Strokes", systemImage: "scribble") {
             // ⌥ with an arrow and Delete do it too. Told to a menu, they'd be taken from text fields.
-            Button("Previous Stroke") { tool.step(by: -1) }
-            Button("Next Stroke") { tool.step(by: 1) }
+            Group {
+                Button("Previous Stroke") { tool.step(by: -1) }
+                Button("Next Stroke") { tool.step(by: 1) }
+            }
+            .disabled(tool.strokes.isEmpty)
             Button("Delete Stroke") { tool.deleteSelected() }.disabled(tool.selected == nil)
             Divider()
             Toggle("Show Marks", isOn: $tool.showsMarks).keyboardShortcut("h", modifiers: [])
@@ -154,12 +178,15 @@ private struct ViewItems: View {
         Group {
             Button("Zoom to Fit", systemImage: "arrow.up.left.and.down.right.and.arrow.up.right.and.down.left") { model.viewport.showAll() }
                 .keyboardShortcut("0")
+                .disabled(model.viewport.zoom == .fit)
             Button("Zoom to 100%", systemImage: "1.magnifyingglass") { model.viewport.zoom = .scale(1) }
                 .keyboardShortcut("1")
             Button("Zoom In", systemImage: "plus.magnifyingglass") { state.zoom(by: 1.5) }
                 .keyboardShortcut("+")
+                .disabled(state.isLargest)
             Button("Zoom Out", systemImage: "minus.magnifyingglass") { state.zoom(by: 1 / 1.5) }
                 .keyboardShortcut("-")
+                .disabled(model.viewport.zoom == .fit)
             Divider()
             // These keys do more than a menu can, held or in the Crop tab, so AppDelegate takes them first.
             Toggle("Show Original", systemImage: "square.split.2x1", isOn: Bindable(model).showsOriginal)
@@ -186,16 +213,16 @@ private struct ViewItems: View {
             .disabled(state.photoOnly)
         Button(state.showsFilmstrip ? "Hide Filmstrip" : "Show Filmstrip", systemImage: "rectangle.split.3x1") { state.showsFilmstrip.toggle() }
             .keyboardShortcut("s", modifiers: .option)
-            .disabled(state.mode != .photo || state.photoOnly || !state.hasNeighbors)
+            .disabled(state.mode != .photo || state.photoOnly || !state.hasNeighbors || state.hasSheet)
         Divider()
         // Esc and the arrows do it too. Told to a menu, those keys would be taken from everything else.
         Button("Back to Grid", systemImage: "square.grid.2x2") { state.goBack() }
             .disabled(state.mode != .photo || state.hasSheet)
         Group {
-            Button("Previous Photo", systemImage: "chevron.left") { state.step(by: -1) }
-            Button("Next Photo", systemImage: "chevron.right") { state.step(by: 1) }
+            Button("Previous Photo", systemImage: "chevron.left") { state.step(by: -1) }.disabled(!state.hasNeighbor(-1))
+            Button("Next Photo", systemImage: "chevron.right") { state.step(by: 1) }.disabled(!state.hasNeighbor(1))
         }
-        .disabled(state.mode != .photo || state.hasSheet || state.tab == .crop || !state.hasNeighbors)
+        .disabled(state.mode != .photo || state.hasSheet || state.tab == .crop)
         SortPicker(browser: state.browser)
             .disabled(state.mode != .grid || !state.browser.canSort)
         Divider()

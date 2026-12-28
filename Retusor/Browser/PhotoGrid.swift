@@ -69,7 +69,8 @@ final class GridKeeper: NSObject, NSCollectionViewDataSource, NSCollectionViewDe
         collection.delegate = self
         collection.isSelectable = true
         collection.allowsMultipleSelection = style == .grid
-        collection.allowsEmptySelection = true
+        // In the strip the frame shows which photo is open.
+        collection.allowsEmptySelection = style == .grid
         collection.backgroundColors = [.clear]
         collection.setAccessibilityLabel(style == .grid ? "Photos" : "Filmstrip")
         scroll.documentView = collection

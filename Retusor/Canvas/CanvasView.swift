@@ -108,6 +108,7 @@ final class CanvasView: NSView, CALayerDelegate {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        if let window { state.window = window }
         if isShown { window?.makeFirstResponder(self) }
         resized()
         followHeadroom()

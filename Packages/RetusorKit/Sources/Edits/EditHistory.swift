@@ -11,6 +11,10 @@ public struct EditHistory: Sendable {
     /// Not once a drag has moved: that forgets them.
     public var canRedo: Bool { !future.isEmpty && (dragStart == nil || dragStart == current) }
 
+    /// Where undo and redo lead.
+    public var previous: EditSettings? { dragStart.flatMap { $0 == current ? nil : $0 } ?? past.last }
+    public var next: EditSettings? { canRedo ? future.last : nil }
+
     public mutating func begin() {
         if dragStart == nil { dragStart = current }
     }

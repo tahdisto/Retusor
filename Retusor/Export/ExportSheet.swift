@@ -6,8 +6,6 @@ import SwiftUI
 struct ExportSheet: View {
     @Bindable var state: AppState
     let model: EditorModel
-    @State private var writing: Task<Void, Never>?
-    @State private var problem: String?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -51,22 +49,22 @@ struct ExportSheet: View {
             .formStyle(.grouped)
             .scrollDisabled(true)
             .fixedSize(horizontal: false, vertical: true)
-            .disabled(writing != nil)
+            .disabled(state.isWriting)
             HStack(spacing: 12) {
                 if let progress = model.exportProgress {
                     ProgressView(value: progress).accessibilityLabel("Exporting")
-                } else if let problem {
+                } else if let problem = state.exportProblem {
                     Label(problem, systemImage: "exclamationmark.triangle").font(.callout).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
                 Button("Cancel", role: .cancel) {
-                    if let writing { writing.cancel() } else { state.exports = false }
+                    if state.isWriting { state.cancelExport() } else { state.exports = false }
                 }
                 .keyboardShortcut(.cancelAction)
-                Button("Export…") { write() }
+                Button("Export…") { state.export() }
                     .keyboardShortcut(.defaultAction)
                     .buttonStyle(.glassProminent)
-                    .disabled(writing != nil || model.exportProgress != nil)
+                    .disabled(state.isWriting || model.exportProgress != nil || model.phase != .ready)
             }
             .buttonStyle(.glass)
             .buttonBorderShape(.capsule)
@@ -74,28 +72,9 @@ struct ExportSheet: View {
             .padding(EdgeInsets(top: 4, leading: 20, bottom: 20, trailing: 20))
         }
         .frame(width: 440)
-        .interactiveDismissDisabled(writing != nil)
-    }
-
-    private func write() {
-        problem = nil
-        let visit = model.visit
-        writing = Task {
-            defer { writing = nil }
-            // The name was for the photo that was open then.
-            guard let destination = await state.askWhereToExport(), visit == model.visit else { return }
-            do {
-                // The system has already asked about replacing a file.
-                try await model.export(state.exportOptions, to: destination, replacing: true)
-                // The sheet may be another photo's by now.
-                if visit == model.visit { state.exports = false }
-            } catch is CancellationError {
-                // Back to the choices, with nothing written.
-            } catch {
-                // Closed by another photo, the sheet can't say it.
-                if visit == model.visit, state.exports { problem = EditorModel.words(error) } else { state.say("The photo couldn't be exported. \(EditorModel.words(error))") }
-            }
-        }
+        .interactiveDismissDisabled(state.isWriting)
+        .onAppear { if !state.isWriting { state.exportProblem = nil } }
+        .onChange(of: state.exportProblem) { _, problem in if let problem { AccessibilityNotification.Announcement(problem).post() } }
     }
 }
 

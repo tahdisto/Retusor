@@ -12,6 +12,15 @@ import Testing
         #expect(curve.rgb[1] == CurvePoint(x: 0.4, y: 0.2) && curve.red == CurveSettings.linear)
     }
 
+    /// ⌘Z with the button still down takes the point away. The next one isn't what's held.
+    @Test func aPointThatIsGoneIsNotDragged() throws {
+        var curve = CurveSettings()
+        let drag = try #require(CurveDrag(at: CGPoint(x: 0.5, y: 0.7), page: .rgb, curve: &curve))
+        curve = CurveSettings()
+        drag.move(to: CGPoint(x: 0.4, y: 0.3), curve: &curve)
+        #expect(curve == CurveSettings())
+    }
+
     @Test func pointsKeepTheirOrderAndEndsTheirPlace() throws {
         var curve = CurveSettings()
         curve.red = [CurvePoint(x: 0, y: 0), CurvePoint(x: 0.3, y: 0.3), CurvePoint(x: 0.6, y: 0.6), CurvePoint(x: 1, y: 1)]

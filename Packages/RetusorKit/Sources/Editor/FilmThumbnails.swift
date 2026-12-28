@@ -47,13 +47,15 @@ import Observation
         guard wanted != shown else { return }
         work?.cancel()
         shown = wanted
-        let renderer = model.renderer, delay = delay
+        let renderer = model.renderer, delay = delay, push = settings.film.push
         work = Task {
             try? await Task.sleep(for: delay)
             let size = renderer.outputSize(settings, source: source), scale = min(1, Double(Self.side) / Double(size.longSide))
             for film in FilmCatalog.shared.films {
                 guard !Task.isCancelled else { return }
                 settings.film.film = film.id
+                // As it would be if it was chosen.
+                settings.film.push = min(push, EditorModel.pushRange(film).upperBound)
                 var request = RenderRequest(settings: settings, region: CGRect(origin: .zero, size: size.cgSize), scale: scale)
                 request.caching = .none
                 guard let frame = try? await renderer.render(request, source: source), !Task.isCancelled else { continue }

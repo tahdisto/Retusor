@@ -53,6 +53,55 @@ import os
         #expect(await browser.subfolders(of: trip).map(\.lastPathComponent) == ["Day 1"])
     }
 
+    /// Until it's known what there is, it isn't said that there's nothing.
+    @Test func whatIsThereIsLookedForFirst() async throws {
+        #expect(browser.state == .reading)
+        try three()
+        await browser.addFolder(trip)
+        let again = PhotoBrowser(folders: FolderAccess(storage: root.appending(path: "App/Folders.plist")), lister: FolderLister(cache: root.appending(path: "App/Headers")), store: store, storage: root.appending(path: "App/Browser.json"))
+        #expect(again.state == .reading)
+        await again.start()
+        #expect(again.state == .photos)
+    }
+
+    /// Copy and Return go by the photo that was clicked last. Of a range that's its far end.
+    @Test func theCurrentPhotoIsTheOneClickedLast() async throws {
+        for day in 1...8 { try photo("p\(9 - day).jpg", day: day) }
+        await browser.addFolder(trip)
+        #expect(names.first == "p1.jpg" && names.count == 8)
+        browser.selection = [2]
+        browser.selection = IndexSet(2...6)
+        #expect(browser.current == id("p7.jpg"))
+        browser.selection = [6]
+        browser.selection = IndexSet(1...6)
+        #expect(browser.current == id("p2.jpg"))
+        // All of them: nobody pointed at another one.
+        for place in [0, 5, 7] {
+            browser.selection = [place]
+            browser.selection = IndexSet(0..<8)
+            #expect(browser.current == id("p\(place + 1).jpg"))
+        }
+        browser.selection = [1, 4]
+        browser.selection = [1, 3, 4]
+        #expect(browser.current == id("p4.jpg"))
+    }
+
+    /// The open photo was deleted in Finder. From where it was, there's a way on in both directions.
+    @Test(arguments: [("c.jpg", [nil, "a.jpg"]), ("a.jpg", ["c.jpg", "b.jpg"]), ("b.jpg", ["a.jpg", nil])] as [(String, [String?])]) func aDeletedPhotoStillHasNeighbors(name: String, neighbors: [String?]) async throws {
+        try three()
+        await browser.addFolder(trip)
+        browser.select(id(name))
+        try files.removeItem(at: trip.appending(path: name))
+        #expect(await waits { names.count == 2 })
+        #expect(browser.hasPlace(id(name)) && !browser.hasPlace(id("other.jpg")))
+        for (offset, expected) in zip([1, -1], neighbors) {
+            #expect(browser.neighbor(of: id(name), by: offset)?.name == expected, "\(offset)")
+        }
+        // Once another is chosen, it's forgotten.
+        browser.select(browser.list[0].id)
+        #expect(!browser.hasPlace(id(name)))
+    }
+
     @Test func aNewPhotoAppears() async throws {
         try three()
         await browser.addFolder(trip)
