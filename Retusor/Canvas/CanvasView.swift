@@ -1,6 +1,7 @@
 import AppKit
 import Editor
 import Edits
+import Engine
 import Metal
 import QuartzCore
 import SwiftUI
@@ -136,7 +137,7 @@ final class CanvasView: NSView, CALayerDelegate {
     func followHeadroom() {
         let isHDR = model.isShownInHDR && window != nil && isShown
         metal.preferredDynamicRange = isHDR ? .high : .standard
-        metal.contentsHeadroom = isHDR ? min(Self.mostHeadroom, max(2, Double(model.photo?.source.headroom ?? 1))) : 1
+        metal.contentsHeadroom = isHDR ? min(RenderRequest.brightest, max(2, Double(model.photo?.source.headroom ?? 1))) : 1
         if isHDR, headroomWatch == nil {
             let watch = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.followHeadroom() } }
             RunLoop.main.add(watch, forMode: .common)
@@ -145,13 +146,10 @@ final class CanvasView: NSView, CALayerDelegate {
             headroomWatch?.invalidate()
             headroomWatch = nil
         }
-        let peak = isHDR ? min(Self.mostHeadroom, max(1, Double(window?.screen?.maximumExtendedDynamicRangeColorComponentValue ?? 1))) : 1
+        let peak = isHDR ? min(RenderRequest.brightest, max(1, Double(window?.screen?.maximumExtendedDynamicRangeColorComponentValue ?? 1))) : 1
         // Not for every flicker of it.
         if abs(peak / model.displayPeak - 1) > 0.02 || (peak == 1) != (model.displayPeak == 1) { model.displayPeak = peak }
     }
-
-    /// Photos from phones have no more.
-    private static let mostHeadroom = 8.0
 
     // MARK: Drawing
 

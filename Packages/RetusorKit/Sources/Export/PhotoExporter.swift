@@ -11,8 +11,6 @@ import Retouch
 public actor PhotoExporter {
     /// Pixels on a side of the pieces the picture is rendered in, so a large one doesn't hold up the screen.
     private static let tile = 2048
-    /// How many times brighter than white the HDR version may get, as on iPhones.
-    private static let peak = 8.0
 
     /// Lays strokes over the photo, for the screen as well.
     public nonisolated let retoucher: Retoucher
@@ -39,7 +37,7 @@ public actor PhotoExporter {
         let isHDR = photo.source.isHDR(settings) && options.format.keepsHDR, share = isHDR ? 0.4 : 0.8
         let size = options.size(of: renderer.outputSize(settings, source: photo.source))
         let picture = try finished(await render(source, settings, size: size, peak: 1, seed: seed) { progress($0 * share) }, options)
-        let bright = isHDR ? try finished(await render(source, settings, size: size, peak: Self.peak, seed: seed) { progress(share + $0 * share) }, options) : nil
+        let bright = isHDR ? try finished(await render(source, settings, size: size, peak: RenderRequest.brightest, seed: seed) { progress(share + $0 * share) }, options) : nil
         try Task.checkCancellation()
         var metadata = Self.metadata(photo.metadata, options, size)
         // Of a photo that isn't live, the old one would tie it to a video that isn't there.

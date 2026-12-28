@@ -800,24 +800,38 @@ import UniformTypeIdentifiers
         #expect(model.settings.isIdentity && !model.canUndo)
     }
 
-    /// The screen gets brighter a moment after an HDR photo appears.
-    @Test func theHistogramIsOfWhatTheScreenShows() async throws {
+    /// The screen gets brighter over a second or two after an HDR photo appears. The photo stays as it is, and so does its
+    /// file.
+    @Test func theHistogramIsOfThePhotoWhateverTheScreenCanShow() async throws {
         let url = folder.appending(path: "hdr.heic")
         try FixtureFiles.gainMapPhoto(at: url, type: .heic)
         await model.open(url, as: .file(url))
         await model.settle()
-        #expect(try #require(model.histogram).clippedHighlights > 0.4)
-        model.displayPeak = 8
+        let first = try #require(model.histogram)
+        #expect(first.clippedHighlights == 0)
+        for peak in [1.5, 2, 4, 8, 1] {
+            model.displayPeak = peak
+            await model.settle()
+            #expect(model.frame?.peak == peak && model.histogram == first, "\(peak)")
+        }
+        // Zoomed in too.
+        model.viewport.zoom = .scale(1)
         await model.settle()
-        #expect(try #require(model.histogram).clippedHighlights == 0)
+        #expect(model.histogram == first)
         model.change { $0.light.exposure = -2 }
         await model.settle()
         let edited = try #require(model.histogram)
+        #expect(edited != first)
         model.showsOriginal = true
         await model.settle()
         model.showsOriginal = false
         await model.settle()
-        #expect(model.histogram?.luminance == edited.luminance)
+        #expect(model.histogram == edited)
+        model.undo()
+        // As an ordinary photo its white is all there is.
+        model.setHDR(false)
+        await model.settle()
+        #expect(try #require(model.histogram).clippedHighlights > 0.4)
     }
 
     /// Back with its disk, the photo takes what it couldn't before.

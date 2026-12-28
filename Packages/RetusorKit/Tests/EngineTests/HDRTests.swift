@@ -93,6 +93,23 @@ import Testing
         #expect(try await renderer.histogram(frame(photo(1), peak: 4)).clippedHighlights == 0.5)
     }
 
+    /// What a screen can't show at the moment is still in the photo and in its file. The marks agree with the histogram.
+    @Test func whatIsClippedIsTheSameOnEveryScreen() async throws {
+        func marked(_ light: Float, peak: Double) async throws -> [Bool] {
+            let photo = photo(light)
+            var request = RenderRequest(settings: EditSettings(), region: CGRect(origin: .zero, size: size.cgSize), scale: 1, overlay: .clipping(highlights: true, shadows: true))
+            request.peak = peak
+            let picture = try await renderer.render(request, source: photo).read(), plain = try await frame(photo, peak: peak).read()
+            return [4, 28].map { picture[$0, 8] != plain[$0, 8] }
+        }
+        for peak in [1.0, 2, 4, 8] {
+            // White, and 4 where the map brightens it: neither is the end of what HDR holds.
+            #expect(try await marked(1, peak: peak) == [false, false], "\(peak)")
+            #expect(try await marked(2, peak: peak) == [false, true], "\(peak)")
+            #expect(try await marked(0, peak: peak) == [true, true], "\(peak)")
+        }
+    }
+
     /// Its map says how much brighter lights are, not how to bring back what was clipped: nothing was.
     @Test func aProRAWsMapIsForHDROnly() async throws {
         let size = PixelSize(width: 32, height: 16)

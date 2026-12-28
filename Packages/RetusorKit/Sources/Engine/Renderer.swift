@@ -32,7 +32,24 @@ public actor Renderer {
     public func render(_ request: RenderRequest, source: SourceImage) async throws -> RenderedFrame {
         let start = ContinuousClock.now
         let plan = try RenderPlan(request, source: source)
-        let result = try draw(plan, caching: request.caching)
+        let result = try await drawn(plan, caching: request.caching)
+        var image = result.image
+        if case .clipping(let highlights, let shadows) = request.overlay, highlights || shadows {
+            var judged = image, peak = plan.peak
+            if plan.isHDR, plan.peak != RenderRequest.brightest {
+                var bright = request
+                bright.peak = RenderRequest.brightest
+                (judged, peak) = (try await drawn(try RenderPlan(bright, source: source), caching: request.caching, keeps: false).image, bright.peak)
+            }
+            image = try await marked(image, by: judged, highlights: highlights, shadows: shadows, peak: peak)
+        }
+        return RenderedFrame(region: plan.region, scale: plan.scale, peak: plan.peak, milliseconds: (ContinuousClock.now - start) / .milliseconds(1),
+                             computed: result.computed, image: image)
+    }
+
+    /// Waits for the GPU as well.
+    private func drawn(_ plan: RenderPlan, caching: Caching, keeps: Bool = true) async throws -> (image: StageImage, computed: [Stage]) {
+        let result = try draw(plan, caching: caching, keeps: keeps)
         do {
             try await result.work.value
         } catch {
@@ -41,16 +58,12 @@ public actor Renderer {
             gpu.masks.removeAll()
             throw error
         }
-        var image = result.image
-        if case .clipping(let highlights, let shadows) = request.overlay, highlights || shadows {
-            image = try await marked(image, highlights: highlights, shadows: shadows, peak: plan.peak)
-        }
-        return RenderedFrame(region: plan.region, scale: plan.scale, peak: plan.peak, milliseconds: (ContinuousClock.now - start) / .milliseconds(1),
-                             computed: result.computed, image: image)
+        return (result.image, result.computed)
     }
 
-    /// Hands the GPU every stage that has something new to do. No other render can cut in: there's no `await` here.
-    private func draw(_ plan: RenderPlan, caching: Caching) throws -> (image: StageImage, work: Task<Void, any Error>, computed: [Stage]) {
+    /// Hands the GPU every stage that has something new to do. No other render can cut in: there's no `await` here. Without `keeps`
+    /// it takes what's in the cache, and leaves it as it is.
+    private func draw(_ plan: RenderPlan, caching: Caching, keeps: Bool = true) throws -> (image: StageImage, work: Task<Void, any Error>, computed: [Stage]) {
         let active = stages.compactMap { stage in stage.key(plan).map { (stage: stage, key: $0) } }
         // Each stage is given the pixels around its result that it and the ones after it look at.
         var grids = [plan.grid]
@@ -113,20 +126,20 @@ public actor Renderer {
         let work = submit(commands, holding: results.map(\.image), after: earlier + gpu.masks.earlier)
         gpu.masks.sent(work)
         if !hadLocal, let index = locals.firstIndex(where: { $0.version == version }) { locals[index].work = work }
-        if caching != .none {
+        if keeps, caching != .none {
             for result in results { caches[caching, default: StageCache()].store(.init(key: result.key, image: result.image, work: work), result.stage, photo: photo, version: version) }
         }
         return (results[results.count - 1].image, work, results.map(\.stage))
     }
 
-    /// Paints clipped pixels over a finished frame.
-    private func marked(_ image: StageImage, highlights: Bool, shadows: Bool, peak: Double) async throws -> StageImage {
+    /// Paints over a finished frame what's clipped in the same frame as bright as the photo is.
+    private func marked(_ image: StageImage, by judged: StageImage, highlights: Bool, shadows: Bool, peak: Double) async throws -> StageImage {
         guard let commands = gpu.queue.makeCommandBuffer(), let encoder = commands.makeComputeCommandEncoder() else { throw EngineError.allocation }
         struct Uniforms { var highlights, shadows: UInt32, peak: Float }
         let color: PooledTexture
         do {
             color = try gpu.pool.texture(image.grid.width, image.grid.height)
-            try gpu.run("overlay_clipping", on: encoder, textures: [image.color.texture, color.texture], uniforms: Uniforms(highlights: highlights ? 1 : 0, shadows: shadows ? 1 : 0, peak: Float(peak)),
+            try gpu.run("overlay_clipping", on: encoder, textures: [image.color.texture, judged.color.texture, color.texture], uniforms: Uniforms(highlights: highlights ? 1 : 0, shadows: shadows ? 1 : 0, peak: Float(peak)),
                         size: (image.grid.width, image.grid.height))
         } catch {
             encoder.endEncoding()
@@ -134,7 +147,7 @@ public actor Renderer {
         }
         encoder.endEncoding()
         let result = StageImage(color: color, surroundings: nil, grid: image.grid)
-        try await submit(commands, holding: [image, result]).value
+        try await submit(commands, holding: [image, judged, result]).value
         return result
     }
 

@@ -82,7 +82,7 @@ import Retouch
         peek ?? wash().map(Overlay.mask) ?? (showsClippedHighlights || showsClippedShadows ? .clipping(highlights: showsClippedHighlights, shadows: showsClippedShadows) : nil)
     }
     /// How many times brighter than white the screen can be now. It changes with the screen's brightness.
-    public var displayPeak = 1.0 { didSet { if displayPeak != oldValue, isShownInHDR { settingsVersion += 1; refresh() } } }
+    public var displayPeak = 1.0 { didSet { if displayPeak != oldValue, isShownInHDR { refresh() } } }
     /// Shows what the crop cuts off as well.
     public var showsWholeFrame = false { didSet { if showsWholeFrame != oldValue { viewport.showAll(); refresh() } } }
     /// Edits to look at on the canvas without taking them on, such as those of a preset that's pointed at.
@@ -932,7 +932,7 @@ import Retouch
 
     private func draw() async {
         guard phase == .ready, let source = shownSource else { return }
-        let picture = pictureSize, layout = viewport.layout(canvas: canvasSize, output: picture), isDraft = drafts, version = settingsVersion
+        let picture = pictureSize, layout = viewport.layout(canvas: canvasSize, output: picture), isDraft = drafts, version = settingsVersion, isHDR = isShownInHDR
         guard !layout.region.isEmpty else { return }
         var request = RenderRequest(settings: shownSettings, region: layout.region, scale: min(1, layout.scale) * (isDraft ? 0.5 : 1), overlay: overlay)
         request.showsWholeFrame = showsWholeFrame
@@ -953,13 +953,14 @@ import Retouch
                 if slowFrames >= 3 { drafts = true }
             }
             guard histogramVersion != version || histogram == nil else { return }
-            // Of the whole picture, whatever part is on screen, and without what's painted over it.
+            // Of the whole picture, whatever part is on screen, without what's painted over it, and as bright as its file, whatever
+            // the screen can show: that changes as an HDR photo appears.
             var counted = frame
-            if request.overlay != nil || showsWholeFrame || layout.region.size != picture.cgSize {
+            if request.overlay != nil || showsWholeFrame || layout.region.size != picture.cgSize || (isHDR && frame.peak != RenderRequest.brightest) {
                 let size = renderer.outputSize(request.settings, source: source)
                 var small = RenderRequest(settings: request.settings, region: CGRect(origin: .zero, size: size.cgSize), scale: min(1, 1024 / Double(size.longSide)))
                 small.caching = .histogram
-                small.peak = displayPeak
+                small.peak = RenderRequest.brightest
                 small.seed = document.seed
                 counted = try await renderer.render(small, source: source)
             }

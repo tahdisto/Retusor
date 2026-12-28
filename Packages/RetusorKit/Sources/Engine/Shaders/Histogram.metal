@@ -24,12 +24,13 @@ struct ClippingUniforms {
 };
 
 /// Paints what's clipped: too bright red, too dark blue.
-kernel void overlay_clipping(texture2d<float, access::read> source [[texture(0)]], texture2d<float, access::write> target [[texture(1)]],
-                             constant ClippingUniforms &u [[buffer(0)]], uint2 position [[thread_position_in_grid]]) {
+kernel void overlay_clipping(texture2d<float, access::read> source [[texture(0)]], texture2d<float, access::read> judged [[texture(1)]],
+                             texture2d<float, access::write> target [[texture(2)]], constant ClippingUniforms &u [[buffer(0)]], uint2 position [[thread_position_in_grid]]) {
     float4 pixel = source.read(position);
-    if (pixel.a > 0 && u.highlights && isClippedBright(pixel.rgb, u.peak)) {
+    float3 whole = judged.read(position).rgb;
+    if (pixel.a > 0 && u.highlights && isClippedBright(whole, u.peak)) {
         pixel.rgb = float3(0.8, 0.02, 0.02);
-    } else if (pixel.a > 0 && u.shadows && isClippedDark(pixel.rgb)) {
+    } else if (pixel.a > 0 && u.shadows && isClippedDark(whole)) {
         pixel.rgb = float3(0.02, 0.08, 0.9);
     }
     target.write(pixel, position);

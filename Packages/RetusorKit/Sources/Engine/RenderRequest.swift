@@ -36,6 +36,9 @@ public struct RenderRequest: Sendable {
     public var overlay: Overlay?
     /// How many times brighter than white the picture may get when it's in HDR: as much as the screen or the file can.
     public var peak = 1.0
+    /// As bright as HDR gets, in files too: photos from phones have no more. What the photo holds is judged by this, and not by what
+    /// the screen can show at the moment.
+    public static let brightest = 8.0
     /// Shows everything the crop cuts off, with clear corners. The region is in frame pixels then.
     public var showsWholeFrame = false
     /// Of what's rendered next to the photo it looks like, for a frame of its video: some blurs are given in the photo's

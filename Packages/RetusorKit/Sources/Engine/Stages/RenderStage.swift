@@ -21,6 +21,7 @@ struct RenderPlan {
     let masks: [Mask]
     /// The brightest the picture may be, 1 unless it's in HDR.
     let peak: Double
+    let isHDR: Bool
     /// What will be kept of the picture, in the same pixels as the region at full size.
     let crop: CGRect
     /// Where the picture begins on the turned photo, in rendered pixels. Crystals are counted from the photo's corner, so a
@@ -50,7 +51,8 @@ struct RenderPlan {
         let shown: Int? = if case .mask(let id) = request.overlay { id } else { nil }
         shownMask = shown
         masks = settings.masks.masks.filter { $0.acts || $0.id == shown }.sorted { $0.id < $1.id }
-        peak = source.isHDR(settings) && request.peak.isFinite ? min(16, max(1, request.peak)) : 1
+        isHDR = source.isHDR(settings)
+        peak = isHDR && request.peak.isFinite ? min(16, max(1, request.peak)) : 1
         emulsion = showsSharpenMask ? nil : Emulsion(settings, source: source.size, scale: scale)
         // Neighboring regions share their rounded edge, so tiles meet.
         let left = Int((region.minX * scale).rounded()), top = Int((region.minY * scale).rounded())
