@@ -53,6 +53,8 @@ import Retouch
     public internal(set) var saveProgress: Double?
     /// Which one that is.
     @ObservationIgnored var beingSaved: PhotoID?
+    /// While a batch saves photos to Apple Photos. One save after another is enough.
+    public internal(set) var savesMany = false
     /// What to say if the last save to the library failed.
     @ObservationIgnored var saveProblem: String?
     @ObservationIgnored var saveToLibrary: Task<Void, Never>?

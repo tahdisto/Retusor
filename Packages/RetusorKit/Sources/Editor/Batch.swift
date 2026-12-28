@@ -10,6 +10,8 @@ import Observation
 @MainActor @Observable public final class Batch {
     public enum Job: Equatable, Sendable {
         case folder(URL, ExportOptions)
+        /// Saves the edits of photos in Apple Photos there.
+        case photos
     }
 
     public struct Progress: Equatable, Sendable {
@@ -24,6 +26,8 @@ import Observation
         case viewOnly
         /// It was edited here and elsewhere, and nobody has said which edits to keep.
         case unanswered
+        /// Saving would replace someone else's edits, or join them.
+        case editedElsewhere
         case gone, offline
         case noSpace
         /// The one the files go to, by its name.
@@ -51,6 +55,9 @@ import Observation
                 }
             case DecodeError.missing, PhotoLibraryError.gone: .gone
             case PhotoLibraryError.offline: .offline
+            case PhotoLibraryError.changedElsewhere: .editedElsewhere
+            // Not stopped by anyone, it couldn't write what it has to before the library changes.
+            case is CancellationError: .failed("Its edits couldn't be written.")
             case PhotoLibraryError.noSpace, ExportError.noSpace: .noSpace
             case ExportError.folderGone(let name): .folderGone(name)
             case is DecodeError where item.isOffDisk: .offline
@@ -66,6 +73,8 @@ import Observation
         public var left: [PhotoID: Reason] = [:]
         /// What those that were left are called, as far as it's known.
         public var names: [PhotoID: String] = [:]
+        /// Photos whose edits the library has already, or without any.
+        public var unneeded = 0
         /// Photos whose turn never came.
         public var untouched = 0
         public var wasCanceled = false
@@ -85,6 +94,7 @@ import Observation
     @ObservationIgnored private(set) var isWaitingForNews = false
 
     @ObservationIgnored private let model: EditorModel
+    @ObservationIgnored private let exporter: PhotoExporter
     @ObservationIgnored private var items: [PhotoItem] = []
     @ObservationIgnored private var outcome = Outcome(job: .folder(URL(filePath: "/"), ExportOptions()))
     @ObservationIgnored private var work: Task<Void, Never>?
@@ -96,7 +106,7 @@ import Observation
 
     /// All of these are its own: the open photo's would forget what they have worked out for it.
     public init(model: EditorModel, exporter: PhotoExporter, decoder: PhotoDecoder, copies: URL) {
-        self.model = model
+        (self.model, self.exporter) = (model, exporter)
         preparer = PhotoPreparer(model: model, decoder: decoder, copies: copies)
         write = { try await exporter.export($0, settings: $1, options: $2, to: $3, seed: $4, progress: $5) }
     }
@@ -110,8 +120,12 @@ import Observation
         }
         progress = Progress(done: 0, total: items.count, name: "", part: 0)
         (self.items, outcome, lost) = (items, Outcome(job: job), [])
-        let activity = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "Exporting photos")
+        let activity = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "Going through many photos")
         preparer.clear()
+        if job == .photos {
+            await model.saveToLibrary?.value
+            model.savesMany = true
+        }
         let work = Task { await goThrough() }
         self.work = work
         await work.value
@@ -119,10 +133,21 @@ import Observation
         try? await ahead?.value.done()
         preparer.clear()
         ProcessInfo.processInfo.endActivity(activity)
-        outcome.wasCanceled = work.isCancelled && outcome.done.count + outcome.left.count < items.count
-        outcome.untouched = items.count - outcome.done.count - outcome.left.count
+        model.savesMany = false
+        outcome.untouched = items.count - outcome.done.count - outcome.left.count - outcome.unneeded
+        outcome.wasCanceled = work.isCancelled && outcome.untouched > 0
         (progress, self.work, ahead, self.items) = (nil, nil, nil, [])
         return outcome
+    }
+
+    /// Those of Apple Photos that have edits which are only in the app.
+    public func unsaved(among items: [PhotoItem]) async -> [PhotoItem] {
+        let names = await model.store.names()
+        return items.filter { item in
+            guard case .photos = item.id else { return false }
+            if item.id == model.openID, model.phase == .ready { return model.isWorthSaving || model.asksWhichEdits }
+            return names.contains(item.id) || model.unwrittenEdits(of: item.id) != nil
+        }
     }
 
     /// What's finished stays.
@@ -153,9 +178,11 @@ import Observation
                 let (photo, document) = try await take(index)
                 defer { photo.done() }
                 progress?.name = photo.name
-                if index + 1 < items.count { ahead = Task { try await preparer.prepare(items[index + 1], for: preparer.edits(of: items[index + 1])) } }
+                if index + 1 < items.count { ahead = Task { try await preparer.prepare(items[index + 1], for: edits(of: items[index + 1])) } }
                 try await put(photo, document, index)
                 outcome.done.append(items[index].id)
+            } catch is NothingToDo {
+                outcome.unneeded += 1
             } catch {
                 // Whatever it says: that's how it was stopped.
                 if Task.isCancelled { return }
@@ -165,6 +192,24 @@ import Observation
                 if reason.stopsAll { return }
             }
         }
+    }
+
+    private struct NothingToDo: Error {}
+
+    /// Before the photo itself is read, as there may be no need to.
+    private func edits(of item: PhotoItem) async throws -> ItemEdits {
+        guard outcome.job == .photos else { return try await preparer.edits(of: item) }
+        guard case .photos(let name) = item.id else { throw NothingToDo() }
+        let edits = try await preparer.edits(of: item)
+        guard edits.isUnsaved else { throw NothingToDo() }
+        guard let photo = edits.photo else {
+            // Asked again, it says why it can't be.
+            _ = try await model.library?.edits(of: name)
+            throw PhotoLibraryError.unavailable
+        }
+        guard photo.canSave else { throw PhotoLibraryError.readOnly }
+        guard !edits.coversOthers else { throw PhotoLibraryError.changedElsewhere }
+        return edits
     }
 
     private func name(of item: PhotoItem) async -> String? {
@@ -185,7 +230,7 @@ import Observation
                 try Task.checkCancellation()
                 let item = items[index]
                 do {
-                    let edits = try await preparer.edits(of: item)
+                    let edits = try await edits(of: item)
                     // None were found, if its folder was renamed just now.
                     if case .file(let url) = item.id, !FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) { throw DecodeError.missing }
                     if let ready, preparer.fits(ready, edits) { return (ready, edits.document ?? EditDocument(seed: 0)) }
@@ -196,7 +241,7 @@ import Observation
                     guard case .file(let url) = item.id, await isElsewhere(url.deletingLastPathComponent(), { self.items[index].id != item.id }) else { throw DecodeError.missing }
                 }
             }
-            throw PhotoLibraryError.changedElsewhere
+            throw PhotoLibraryError.refused("It was changed again and again while it was read.")
         } catch {
             ready?.done()
             throw error
@@ -204,12 +249,22 @@ import Observation
     }
 
     private func put(_ photo: PhotoPreparer.Prepared, _ document: EditDocument, _ index: Int) async throws {
+        let show: @Sendable (Double) -> Void = { part in Task { @MainActor in self.note(part, of: index) } }
+        if let there = photo.library?.photo, case .photos(let name) = there.item.id, outcome.job == .photos {
+            var document = document
+            document.decoder = photo.photo.decoderVersion ?? document.decoder
+            document.engine = EditDocument(seed: 0).engine
+            document.origin = LibraryOrigin(base: photo.base == .taken ? .taken : there.mark.format == StoredEdits.format ? .underOurs : .current, mark: there.mark)
+            model.beingSaved = there.item.id
+            let result: Result<Void, any Error>
+            do { result = .success(try await model.save(photo.photo, document, to: name, isLive: there.isLive, with: exporter, progress: show)) } catch { result = .failure(error) }
+            await model.isSaved(name)
+            return try result.get()
+        }
         while case .folder(let folder, let options) = outcome.job {
             let name = ExportOptions.freeName(options.fileName(for: photo.name), isTaken: taken.contains)
             do {
-                try await write(photo.photo, document.settings, options, folder.appending(path: name, directoryHint: .notDirectory), document.seed) { part in
-                    Task { @MainActor in self.note(part, of: index) }
-                }
+                try await write(photo.photo, document.settings, options, folder.appending(path: name, directoryHint: .notDirectory), document.seed, show)
                 return taken.insert(name)
             } catch ExportError.exists {
                 // It wasn't there a moment ago.

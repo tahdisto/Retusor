@@ -10,7 +10,9 @@ import Library
         let name: String, photo: DecodedPhoto
         /// For one in Apple Photos.
         let library: OpenedPhoto?
-        fileprivate let base: EditBase, options: DecodeOptions
+        /// The pixels it was read for.
+        let base: EditBase
+        fileprivate let options: DecodeOptions
         private var letGo: (() -> Void)?
 
         fileprivate init(_ name: String, _ photo: DecodedPhoto, _ library: OpenedPhoto?, _ base: EditBase, _ options: DecodeOptions, letGo: @escaping () -> Void) {

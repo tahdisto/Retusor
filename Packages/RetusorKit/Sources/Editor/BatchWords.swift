@@ -7,14 +7,19 @@ public enum BatchWords {
     private static let names = 5, reasons = 2
 
     public static func said(_ outcome: Batch.Outcome) -> String {
-        let done = outcome.done.count, total = done + outcome.left.count + outcome.untouched
+        let done = outcome.done.count, total = done + outcome.left.count + outcome.untouched, isSaving = outcome.job == .photos
+        if isSaving, total == 0 { return "There was nothing new to save." }
         var words = outcome.wasCanceled ? ["Canceled."] : []
+        let what = isSaving ? "saved to Apple Photos" : "exported"
         if done == 0 {
-            words.append("Nothing was exported.")
+            words.append("Nothing was \(what).")
         } else {
-            words.append("\(done == total ? done.formatted() : "\(done.formatted()) of \(total.formatted())") \(total == 1 ? "photo" : "photos") \(done == 1 ? "was" : "were") exported.")
+            words.append("\(done == total ? done.formatted() : "\(done.formatted()) of \(total.formatted())") \(total == 1 ? "photo" : "photos") \(done == 1 ? "was" : "were") \(what).")
         }
-        return (words + left(outcome)).joined(separator: " ")
+        words += left(outcome)
+        if outcome.unneeded > 0, isSaving { words.append("\(outcome.unneeded.formatted()) had nothing new to save.") }
+        if done < total, isSaving { words.append("What wasn't saved is kept in Retușor.") }
+        return words.joined(separator: " ")
     }
 
     private static func left(_ outcome: Batch.Outcome) -> [String] {
@@ -24,12 +29,13 @@ public enum BatchWords {
         var words: [String] = []
         if groups[.viewOnly] != nil { words.append("\(who(.viewOnly)) can only be viewed.") }
         if groups[.unanswered] != nil { words.append("\(who(.unanswered)) \(isOne(.unanswered) ? "was also edited elsewhere: open it" : "were also edited elsewhere: open them") to choose which edits to keep.") }
+        if groups[.editedElsewhere] != nil { words.append("\(who(.editedElsewhere)) \(isOne(.editedElsewhere) ? "has edits from another app: open it" : "have edits from another app: open them") to save yours over them.") }
         if groups[.gone] != nil { words.append("\(who(.gone)) \(isOne(.gone) ? "isn't" : "aren't") there anymore.") }
         if groups[.offline] != nil { words.append("\(who(.offline)) \(isOne(.offline) ? "is" : "are") in iCloud and can't be downloaded now.") }
         let failed = groups.compactMap { reason, photos in if case .failed(let why) = reason { (why, who(reason), photos.count) } else { nil } }.sorted { $0.1.localizedStandardCompare($1.1) == .orderedAscending }
         words += failed.prefix(reasons).map { "\($0.1): \($0.0)" }
         let more = failed.dropFirst(reasons).reduce(0) { $0 + $1.2 }
-        if more > 0 { words.append("\(more.formatted()) more \(more == 1 ? "photo" : "photos") couldn't be exported.") }
+        if more > 0 { words.append("\(more.formatted()) more \(more == 1 ? "photo" : "photos") couldn't be \(outcome.job == .photos ? "saved" : "exported").") }
         // Of these there's only one, as it ends there.
         if groups[.noSpace] != nil { words.append("There isn't enough space left on the disk.") }
         for case .folderGone(let name) in groups.keys { words.append("The folder “\(name)” isn't there anymore.") }

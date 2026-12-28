@@ -46,4 +46,19 @@ import Testing
         #expect(BatchWords.said(outcome(done: 2, [("IMG_3", .noSpace)], untouched: 3)) == "2 of 6 photos were exported. There isn't enough space left on the disk.")
         #expect(BatchWords.said(outcome(done: 0, [("IMG_3", .folderGone("Out"))], untouched: 3)) == "Nothing was exported. The folder “Out” isn't there anymore.")
     }
+
+    @Test func whatIsSaidOfSaves() {
+        func saved(_ done: Int, _ left: [(String, Batch.Reason)] = [], untouched: Int = 0, unneeded: Int = 0, wasCanceled: Bool = false) -> String {
+            var outcome = outcome(done: done, left, untouched: untouched, wasCanceled: wasCanceled)
+            (outcome.job, outcome.unneeded) = (.photos, unneeded)
+            return BatchWords.said(outcome)
+        }
+        #expect(saved(24) == "24 photos were saved to Apple Photos.")
+        #expect(saved(7, unneeded: 3) == "7 photos were saved to Apple Photos. 3 had nothing new to save.")
+        #expect(saved(0, unneeded: 3) == "There was nothing new to save.")
+        #expect(saved(1, [("IMG_3", .editedElsewhere)]) == "1 of 2 photos was saved to Apple Photos. IMG_3 has edits from another app: open it to save yours over them. What wasn't saved is kept in Retușor.")
+        #expect(saved(0, [("b", .editedElsewhere), ("a", .editedElsewhere)]) == "Nothing was saved to Apple Photos. a and b have edits from another app: open them to save yours over them. What wasn't saved is kept in Retușor.")
+        #expect(saved(2, untouched: 3, wasCanceled: true) == "Canceled. 2 of 5 photos were saved to Apple Photos. What wasn't saved is kept in Retușor.")
+        #expect(saved(1, (0..<4).map { ("IMG_\($0)", .failed("Reason \($0).")) }).contains("2 more photos couldn't be saved.") )
+    }
 }

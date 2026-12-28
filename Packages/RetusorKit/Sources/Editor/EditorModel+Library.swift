@@ -165,8 +165,11 @@ extension EditorModel {
     }
 
     public var canSaveToPhotos: Bool {
-        phase == .ready && !isReadOnly && !asksWhichEdits && saveProgress == nil && hasUnsavedEdits && libraryPhoto?.canSave == true && (canReset || coversOurs)
+        phase == .ready && !isReadOnly && !asksWhichEdits && saveProgress == nil && !savesMany && isWorthSaving && libraryPhoto?.canSave == true
     }
+
+    /// Whether a save would change what the library has.
+    var isWorthSaving: Bool { hasUnsavedEdits && (canReset || coversOurs) }
 
     /// A photo from the system's picker, with edits that only Retușor has. They could go to the library if it was allowed to see it.
     public var needsAccessToSave: Bool {
@@ -196,61 +199,70 @@ extension EditorModel {
 
     /// Saves the finished photo with its settings, to go on from later. It goes on when another photo is opened.
     public func saveToPhotos() async {
-        guard canSaveToPhotos, let library, let id, case .photos(let name) = id, var origin = document.origin, let read = photoForFile(settings) else { return }
+        guard canSaveToPhotos, let id, case .photos(let name) = id, let read = photoForFile(settings) else { return }
         (saveProgress, beingSaved) = (0, id)
-        var settings = settings
         let title = libraryName ?? "The photo", isLive = libraryPhoto?.isLive == true
         // By the time it's needed another photo may be open.
-        var kept = document
-        kept.settings = settings
+        var document = document
+        document.settings = settings
         let done = reads(url)
         defer { done() }
-        let work = Task {
+        let work = Task { [document] in
             do {
-                let photo = try await read()
-                // They may not be on screen yet, or never get there. With their sources, the library's edits are complete.
-                settings.retouch.strokes = try await exporter.retoucher.retouched(photo.source, settings.retouch.strokes).strokes
-                kept.settings = settings
-                // Known here before the library changes: if the app is closed in between, this tells that the save went through.
-                let revision = UUID()
-                origin.revision = revision
-                // Being opened again, it has nothing of its own yet to write.
-                let isOpen = self.id == id && phase == .ready
-                if isOpen { document.origin?.revision = revision }
-                kept.origin = origin
-                if isOpen {
-                    // By the usual way, so that no write that's still waiting comes after this one.
-                    isDirty = true
-                    guard await flush() else { throw CancellationError() }
-                } else {
-                    try await store.keep(kept, for: id)
+                try await save(read(), document, to: name, isLive: isLive, with: exporter) { progress in
+                    Task { @MainActor in if let shown = self.saveProgress { self.saveProgress = max(shown, progress) } }
                 }
-                var stored = kept
-                stored.origin = nil
-                let settings = settings, exporter = exporter, seed = kept.seed
-                let show: @Sendable (Double) -> Void = { progress in Task { @MainActor in if let shown = self.saveProgress { self.saveProgress = max(shown, progress) } } }
-                let content: PhotoSave.Content
-                if isLive {
-                    let look = try exporter.videoLook(photo, settings: settings, seed: seed)
-                    content = .live(size: look.stillSize, frame: { try look.blocking($0.image, seconds: $0.seconds, scale: $0.scale) }, still: { place, type, identifier in
-                        try await exporter.export(photo, settings: settings, options: .library(type), to: place, replacing: true, seed: seed, livePhotoIdentifier: identifier) { show(0.8 + $0 * 0.15) }
-                    })
-                } else {
-                    content = .still { place, type in try await exporter.export(photo, settings: settings, options: .library(type), to: place, replacing: true, seed: seed) { show($0 * 0.9) } }
-                }
-                let save = PhotoSave(edits: StoredEdits(revision: revision, base: origin.base, document: stored), expected: origin.mark, content: content)
-                let after = try await library.save(save, to: name, progress: show)
-                try? await store.noteSaved(id)
-                await saved(id, kept, save.edits, after)
             } catch {
                 await notSaved(id, title, error)
             }
         }
         saveToLibrary = work
         await work.value
-        (saveProgress, beingSaved, saveToLibrary) = (nil, nil, nil)
-        // Whatever was told meanwhile.
-        if self.id == id { changedElsewhere(name, await library.photo(name)) }
+        (saveProgress, saveToLibrary) = (nil, nil)
+        await isSaved(name)
+    }
+
+    /// Of any photo, open or not. While it lasts `beingSaved` has to say so, and `isSaved` ends it.
+    func save(_ photo: DecodedPhoto, _ document: EditDocument, to name: String, isLive: Bool, with exporter: PhotoExporter, progress: @escaping @Sendable (Double) -> Void) async throws {
+        guard let library, var origin = document.origin else { throw PhotoLibraryError.unavailable }
+        let id = PhotoID.photos(name)
+        var kept = document
+        // They may not be on screen yet, or never get there. With their sources, the library's edits are complete.
+        kept.settings.retouch.strokes = try await exporter.retoucher.retouched(photo.source, kept.settings.retouch.strokes).strokes
+        // Known here before the library changes: if the app is closed in between, this tells that the save went through.
+        let revision = UUID()
+        origin.revision = revision
+        kept.origin = origin
+        // Being opened again, it has nothing of its own yet to write.
+        if self.id == id, phase == .ready {
+            self.document.origin?.revision = revision
+            // By the usual way, so that no write that's still waiting comes after this one.
+            isDirty = true
+            guard await flush() else { throw CancellationError() }
+        } else {
+            try await store.keep(kept, for: id)
+        }
+        var stored = kept
+        stored.origin = nil
+        let settings = kept.settings, seed = kept.seed, content: PhotoSave.Content
+        if isLive {
+            let look = try exporter.videoLook(photo, settings: settings, seed: seed)
+            content = .live(size: look.stillSize, frame: { try look.blocking($0.image, seconds: $0.seconds, scale: $0.scale) }, still: { place, type, identifier in
+                try await exporter.export(photo, settings: settings, options: .library(type), to: place, replacing: true, seed: seed, livePhotoIdentifier: identifier) { progress(0.8 + $0 * 0.15) }
+            })
+        } else {
+            content = .still { place, type in try await exporter.export(photo, settings: settings, options: .library(type), to: place, replacing: true, seed: seed) { progress($0 * 0.9) } }
+        }
+        let save = PhotoSave(edits: StoredEdits(revision: revision, base: origin.base, document: stored), expected: origin.mark, content: content)
+        let after = try await library.save(save, to: name, progress: progress)
+        try? await store.noteSaved(id)
+        await saved(id, kept, save.edits, after)
+    }
+
+    /// Or not: whatever was told of the photo meanwhile is looked at now.
+    func isSaved(_ name: String) async {
+        beingSaved = nil
+        if id == .photos(name), let library { changedElsewhere(name, await library.photo(name)) }
     }
 
     /// The library has them now, so they needn't be here. Unless there are newer ones by now.
@@ -295,7 +307,7 @@ extension EditorModel {
 
     /// Adds the finished photo to the library as a new one, with the date and the place of this. This one stays as it is.
     public func saveAsNewPhoto() async {
-        guard phase == .ready, saveProgress == nil, let library, let id, case .photos(let name) = id, let read = photoForFile(settings) else { return }
+        guard phase == .ready, saveProgress == nil, !savesMany, let library, let id, case .photos(let name) = id, let read = photoForFile(settings) else { return }
         (saveProgress, beingSaved) = (0, id)
         let settings = settings, seed = document.seed, base = document.origin?.base ?? .current, isLive = libraryPhoto?.isLive == true, title = libraryName ?? "Photo"
         let folder = copies.appending(path: "New-\(UUID().uuidString)", directoryHint: .isDirectory)
