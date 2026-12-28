@@ -106,13 +106,18 @@ final class TexturePool: @unchecked Sendable {
     private struct Shape: Hashable { var width, height, slices: Int; var format: MTLPixelFormat }
     private let device: MTLDevice
     private let free = OSAllocatedUnfairLock(uncheckedState: [(shape: Shape, texture: MTLTexture)]())
-    /// Enough for two frames of every stage on screen and in the histogram's copy, after which the oldest go.
-    private static let limit = 24
+    /// Enough for two frames of every stage on screen and in the histogram's copy, after which the oldest go. A frame of a
+    /// video takes a few more, as nothing is known of it yet, and as long as they aren't large they stay too.
+    private static let limit = 24, most = 40
+    /// What's large, in bytes for all of them.
+    private let plenty: Int
+    /// Those that are ready, for tests.
+    var unused: Int { free.withLockUnchecked { $0.count } }
 
     private let pressure = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical])
 
-    init(device: MTLDevice) {
-        self.device = device
+    init(device: MTLDevice, plenty: Int = 1 << 30) {
+        (self.device, self.plenty) = (device, plenty)
         // They can take a gigabyte with a large photo.
         pressure.setEventHandler { [free] in free.withLockUnchecked { $0.removeAll() } }
         pressure.activate()
@@ -141,7 +146,7 @@ final class TexturePool: @unchecked Sendable {
         let shape = Shape(width: texture.width, height: texture.height, slices: texture.textureType == .type2DArray ? texture.arrayLength : 0, format: texture.pixelFormat)
         free.withLockUnchecked { free in
             free.append((shape, texture))
-            if free.count > Self.limit { free.removeFirst() }
+            while free.count > Self.limit, free.count > Self.most || free.reduce(0, { $0 + $1.texture.allocatedSize }) > plenty { free.removeFirst() }
         }
     }
 }
