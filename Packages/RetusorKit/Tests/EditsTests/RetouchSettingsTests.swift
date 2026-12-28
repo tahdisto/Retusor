@@ -112,4 +112,11 @@ import Testing
         geometry.angle = 1
         #expect(GeometryTransform(geometry, distortion: 0, source: size).alignment == .zero)
     }
+
+    /// A damaged file: they're looked for again.
+    @Test(arguments: ["64 0 \(Int.min) 0", "64 0 0 \(Int.min)"])
+    func sourcesFarBeyondThePhotoAreNone(from: String) throws {
+        let text = #"{"id":1,"path":"10 10","diameter":40,"hardness":50,"from":"\#(from)"}"#
+        #expect(try JSONDecoder().decode(RetouchStroke.self, from: Data(text.utf8)).sources == nil)
+    }
 }

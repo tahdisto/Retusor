@@ -125,7 +125,7 @@ private extension RetouchSources {
         let parts = text.split(separator: " "), numbers = parts.compactMap { Int($0) }
         guard numbers.count == parts.count, numbers.count % 3 == 1, [0, 64, 128].contains(numbers[0]) else { return nil }
         self.init(side: numbers[0], pieces: stride(from: 1, to: numbers.count, by: 3).map { Piece(index: numbers[$0], dx: numbers[$0 + 1], dy: numbers[$0 + 2]) })
-        guard pieces.allSatisfy({ $0.index >= 0 && abs($0.dx) < 100_000 && abs($0.dy) < 100_000 }) else { return nil }
+        guard pieces.allSatisfy({ $0.index >= 0 && $0.dx.magnitude < 100_000 && $0.dy.magnitude < 100_000 }) else { return nil }
     }
 }
 
