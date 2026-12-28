@@ -90,6 +90,16 @@ import Testing
         #expect(outcome.done == [items[0].id] && outcome.unneeded == 1 && stored("ours")?.document.settings.isIdentity == true && library.shown("none")?.edits == OpenedPhoto.Edits.none)
     }
 
+    @Test func clearOnesAreCounted() async throws {
+        let items = put("cut", "whole", "gone"), half = FoundMask(kind: .subject, size: PixelSize(width: 8, height: 4), weights: (0..<32).map { $0 % 8 < 4 ? 255 : 0 })
+        try await edit(items[0]) { $0.cutout = half }
+        try await edit(items[1])
+        try await edit(items[2]) { $0.cutout = half }
+        library.delete("gone")
+        let outcome = await batch.run(.photos, items)
+        #expect(outcome.done == [items[0].id, items[1].id] && outcome.clear == 1)
+    }
+
     @Test func aPhotoInAFolderIsNoneOfIts() async throws {
         let url = folder.appending(path: "a.png")
         spottedPhoto(at: url)

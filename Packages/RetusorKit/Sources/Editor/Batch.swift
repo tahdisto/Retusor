@@ -75,6 +75,8 @@ import Observation
         public var left: [PhotoID: Reason] = [:]
         /// What those that were left are called, as far as it's known.
         public var names: [PhotoID: String] = [:]
+        /// How many of those that are done have no background.
+        public var clear = 0
         /// Photos whose edits the library has already, or without any.
         public var unneeded = 0
         /// Photos whose turn never came.
@@ -194,6 +196,7 @@ import Observation
                 if index + 1 < items.count, !isEnding { ahead = Task { try await preparer.prepare(items[index + 1], for: edits(of: items[index + 1])) } }
                 try await put(photo, document, index)
                 outcome.done.append(items[index].id)
+                if photo.photo.source.hasAlpha || document.settings.cutout != nil { outcome.clear += 1 }
             } catch is NothingToDo {
                 outcome.unneeded += 1
             } catch {

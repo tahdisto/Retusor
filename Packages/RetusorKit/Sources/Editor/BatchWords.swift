@@ -29,6 +29,7 @@ public enum BatchWords {
         } else {
             words.append("\(done == total ? done.formatted() : "\(done.formatted()) of \(total.formatted())") \(total == 1 ? "photo" : "photos") \(done == 1 ? "was" : "were") \(what).")
         }
+        if outcome.clear > 0, isSaving { words.append("Photos shows \(outcome.clear < done ? "\(outcome.clear.formatted()) of them" : done == 1 ? "it" : "them") on white.") }
         words += left(outcome)
         if outcome.unneeded > 0, isSaving { words.append("\(outcome.unneeded.formatted()) had nothing new to save.") }
         if done < total, isSaving { words.append("What wasn't saved is kept in Retușor.") }
