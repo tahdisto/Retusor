@@ -12,9 +12,9 @@ It's free and open source, so you can download the Xcode project and add, remove
 
 ## Installation
 
-1. Download the zip file from the [latest release](https://github.com/tahdisto/Retusor/releases/latest) and double-click it to unpack the app.
-2. Move **Retusor** to your Applications folder.
-3. Open it. The first time, macOS says it can't check the app, because it isn't notarized by Apple. Click **Done**.
+1. Download the disk image (`.dmg`) from the [latest release](https://github.com/tahdisto/Retusor/releases/latest) and open it.
+2. Drag **Retusor** onto **Applications**, then eject the disk.
+3. Open Retusor from your Applications folder, not from the disk. The first time, macOS says it can't check the app, because it isn't notarized by Apple. Click **Done**.
 4. Within an hour, go to **System Settings → Privacy & Security**, scroll down to **Security** and click **Open Anyway**. Confirm with your password, then open the app.
 
 macOS asks again after each new version, and so does the app for access to your photos. It needs macOS 27.0 or later on a Mac with Apple silicon.
@@ -138,7 +138,7 @@ You can also build Retușor from source, see [Building](#building).
 
 ## Building
 
-Open `Retusor.xcodeproj` and run the **Retusor** scheme. `scripts/package.sh` builds the file that's offered for download.
+Open `Retusor.xcodeproj` and run the **Retusor** scheme. `scripts/package.sh` builds the disk image that's offered for download.
 
 The tests run from the command line. Some use real iPhone photos, which `scripts/fetch-samples.sh` downloads (see [docs/samples.md](docs/samples.md)).
 
