@@ -8,7 +8,7 @@ What sets it apart is film. The Film tab isn't a set of filters: the photo is ex
 
 It's free and open source, so you can download the Xcode project and add, remove or modify any feature to fit your workflow.
 
-![Retușor with a photo of a lake on Fujicolor Natura 1600, folders and presets on the left and the Film tab on the right](docs/images/window.jpg)
+![Retușor with a photo of a lake on Fujicolor Natura 1600, folders and presets on the left, and the Film tab with the same presets and the films on the right](docs/images/window.jpg)
 
 ## Installation
 
