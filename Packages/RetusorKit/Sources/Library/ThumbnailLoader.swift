@@ -48,6 +48,9 @@ import os
     public var edited: (@Sendable (PhotoItem) async -> ThumbnailPicture?)?
     /// Draws a photo's edits on a small picture of it, to look at until the real one is there. Nil if they're in it already.
     public var draft: (@Sendable (PhotoItem, ThumbnailPicture) async -> ThumbnailPicture?)?
+    /// Whether a photo is in HDR with its edits. Nil if there are none that can be read.
+    public var isHDR: (@Sendable (PhotoItem) async -> Bool?)?
+    private var inHDR: [PhotoID: Bool] = [:]
     /// Holds back what would slow down a photo that's being opened.
     public var isOpeningPhoto = false {
         didSet {
@@ -114,6 +117,21 @@ import os
     public func forget(_ id: PhotoID) {
         memory.removeObject(forKey: Key(id))
         for watcher in watchers.values { watcher(id) }
+    }
+
+    /// What's told of a photo. HDR is as its edits have it, once that was found out.
+    public func marks(_ item: PhotoItem) -> PhotoMarks {
+        guard item.marks.contains(.edited), let isHDR = inHDR[item.id] else { return item.marks }
+        return isHDR ? item.marks.union(.hdr) : item.marks.subtracting(.hdr)
+    }
+
+    /// The same, found out anew.
+    public func findMarks(_ item: PhotoItem) async -> PhotoMarks {
+        guard item.marks.contains(.edited), let isHDR else { return item.marks }
+        let found = await isHDR(item)
+        // Asked again since.
+        if !Task.isCancelled { inHDR[item.id] = found }
+        return marks(item)
     }
 
     /// `changed` is called until `stopWatching` with what this returns.

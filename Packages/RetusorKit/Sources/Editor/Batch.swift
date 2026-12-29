@@ -52,7 +52,8 @@ import Observation
             self = switch error {
             case let left as EditTransfer.Left:
                 switch left.reason {
-                case .viewOnly: .viewOnly
+                // The latter is only said when HDR is switched.
+                case .viewOnly, .onFilm: .viewOnly
                 case .unanswered: .unanswered
                 case .gone: .gone
                 case .offline: .offline

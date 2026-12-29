@@ -31,6 +31,7 @@ public enum TransferWords {
         case .unanswered: "It was also edited elsewhere. Open it to choose which edits to keep."
         case .gone: "It isn't there anymore."
         case .offline: "It's in iCloud and can't be reached now."
+        case .onFilm: "It's on film, which has no HDR."
         case .failed(let words): words
         }
     }
@@ -48,8 +49,17 @@ public enum TransferWords {
         if !outcome.withoutFound.isEmpty { words.append(foundOnly) }
         if !outcome.withoutStrokes.isEmpty { words.append("Retouching was left out on \(photos(outcome.withoutStrokes.count)) of another shape.") }
         if !outcome.shownLater.isEmpty { words.append("\(photos(outcome.shownLater.count)) \(outcome.shownLater.count == 1 ? "shows the new edits once it's opened" : "show the new edits once they're opened").") }
-        if !outcome.damaged.isEmpty { words.append("The old edits of \(photos(outcome.damaged.count)) were damaged and are kept as \(outcome.damaged.count == 1 ? "a .bak file" : ".bak files").") }
-        return words.joined(separator: " ")
+        return (words + damaged(outcome)).joined(separator: " ")
+    }
+
+    private static func damaged(_ outcome: EditTransfer.Outcome) -> [String] {
+        outcome.damaged.isEmpty ? [] : ["The old edits of \(photos(outcome.damaged.count)) were damaged and are kept as \(outcome.damaged.count == 1 ? "a .bak file" : ".bak files")."]
+    }
+
+    public static func hdr(_ isOn: Bool, _ outcome: EditTransfer.Outcome) -> String {
+        let word = isOn ? "on" : "off"
+        let first = !outcome.changed.isEmpty ? "HDR turned \(word) for \(photos(outcome.changed.count))." : outcome.left.isEmpty ? "HDR is \(word) there already." : "Nothing was changed."
+        return ([first] + left(outcome) + damaged(outcome)).joined(separator: " ")
     }
 
     public static func reverted(_ outcome: EditTransfer.Outcome) -> String {
@@ -72,18 +82,19 @@ public enum TransferWords {
 
     private static func left(_ outcome: EditTransfer.Outcome) -> [String] {
         guard !outcome.left.isEmpty else { return [] }
-        var counts = (viewOnly: 0, unanswered: 0, gone: 0, offline: 0, failed: 0), why: String?
+        var counts = (viewOnly: 0, unanswered: 0, gone: 0, offline: 0, onFilm: 0, failed: 0), why: String?
         for reason in outcome.left.values {
             switch reason {
             case .viewOnly: counts.viewOnly += 1
             case .unanswered: counts.unanswered += 1
             case .gone: counts.gone += 1
             case .offline: counts.offline += 1
+            case .onFilm: counts.onFilm += 1
             case .failed(let words): (counts.failed, why) = (counts.failed + 1, words)
             }
         }
         let parts = [(counts.viewOnly, "can only be viewed", "can only be viewed"), (counts.unanswered, "was also edited elsewhere", "were also edited elsewhere"), (counts.gone, "isn't there anymore", "aren't there anymore"),
-                     (counts.offline, "is in iCloud and can't be reached now", "are in iCloud and can't be reached now"), (counts.failed, "couldn't be saved", "couldn't be saved")]
+                     (counts.offline, "is in iCloud and can't be reached now", "are in iCloud and can't be reached now"), (counts.onFilm, "is on film, which has no HDR", "are on film, which has no HDR"), (counts.failed, "couldn't be saved", "couldn't be saved")]
             .filter { $0.0 > 0 }.map { "\($0.0.formatted()) \($0.0 == 1 ? $0.1 : $0.2)" }
         let count = outcome.left.count
         return ["\(count == 1 ? "1 photo was left as it was" : "\(count.formatted()) were left as they were"): \(parts.joined(separator: ", "))."] + [why].compactMap(\.self)

@@ -22,9 +22,9 @@ struct EditTab: View {
         switch section {
         case .light:
             VStack(spacing: 4) {
-                SwitchRow(title: "HDR", help: model.isOnFilm ? "A print has a white of its own, so there's no HDR with film."
+                SwitchRow(title: "HDR", help: model.isOnFilm ? EditorModel.noHDROnFilm
                               : "Lets bright light shine brighter than white, where the screen can. HEIC and JPEG files keep it.",
-                          isOn: Binding(get: { model.isHDR }, set: { model.setHDR($0) }))
+                          isOn: model.hdrSwitch)
                     .disabled(model.isOnFilm)
                 SettingSliders([\.light.exposure, \.light.contrast, \.light.highlights, \.light.shadows, \.light.whites, \.light.blacks], model: model)
             }

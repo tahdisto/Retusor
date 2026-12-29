@@ -194,6 +194,7 @@ enum CenterMode { case grid, photo }
                 guard case .file(let url) = item.id else { return nil }
                 return await edited.picture(of: url, from: store)
             }
+            loader.isHDR = { [edited] item in await edited.isHDR(item, from: store) }
             thumbnails.trim()
             // The last run's.
             for old in [copies, Self.batchCopies] { try? files.removeItem(at: old) }

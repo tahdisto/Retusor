@@ -337,6 +337,22 @@ public actor EditStore {
 
     private var savedList: URL { appData.appending(path: "Saved.json", directoryHint: .notDirectory) }
 
+    /// What's known of a photo that was just saved there, for its mark: the library can't tell.
+    public struct SavedHDR: Sendable {
+        /// Of the library's item. With another one it has other edits by now.
+        public var version: String
+        public var isOn: Bool
+        /// Without a choice in the edits.
+        public var opensOn: Bool
+
+        public init(version: String, isOn: Bool, opensOn: Bool) { (self.version, self.isOn, self.opensOn) = (version, isOn, opensOn) }
+    }
+
+    /// Until the app quits.
+    private var savedHDR: [PhotoID: SavedHDR] = [:]
+    public func noteHDR(_ hdr: SavedHDR, of photo: PhotoID) { savedHDR[photo] = hdr }
+    public func savedHDR(of photo: PhotoID) -> SavedHDR? { savedHDR[photo] }
+
     /// Remembers that the library has edits of ours in this photo, for when it can't be asked.
     public func noteSaved(_ photo: PhotoID) throws {
         var all = Set((try? JSONDecoder().decode([String].self, from: Data(contentsOf: savedList))) ?? [])

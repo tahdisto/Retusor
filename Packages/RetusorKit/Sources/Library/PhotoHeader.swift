@@ -8,6 +8,11 @@ public struct PhotoHeader: Codable, Equatable, Sendable {
     /// Upright.
     public var size: PixelSize?
     public var isHDR = false
+    /// 1 since every kind of HDR is known. Headers kept by earlier versions have none.
+    private var format: Int? = Self.currentFormat
+    private static let currentFormat = 1
+    /// To be read again when the file is there. Until then it's better than nothing.
+    var isOld: Bool { format != Self.currentFormat }
 
     /// Nil if it can't be read, as while it's still being copied.
     public static func read(_ url: URL) -> PhotoHeader? {
@@ -21,7 +26,7 @@ public struct PhotoHeader: Codable, Equatable, Sendable {
         header.taken = (exif?[kCGImagePropertyExifDateTimeOriginal] as? String).flatMap { date($0, offset: exif?[kCGImagePropertyExifOffsetTimeOriginal] as? String) }
         // Or by itself, as `ImageDecoder` sees by its color space.
         let profile = properties[kCGImagePropertyProfileName] as? String ?? ""
-        header.isHDR = hasGainMap(source, index) || profile.hasSuffix("BT.2100 PQ") || profile.hasSuffix("BT.2100 HLG")
+        header.isHDR = hasGainMap(source, index) || profile.hasSuffix(" PQ") || profile.hasSuffix(" HLG")
         return header
     }
 

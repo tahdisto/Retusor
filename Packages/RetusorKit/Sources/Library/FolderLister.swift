@@ -66,7 +66,7 @@ public actor FolderLister {
     /// The same listing with what the headers say, in the order that gives.
     public func headers(of listing: FolderListing, in folder: URL) async -> FolderListing {
         var headers = headers(for: folder), result = listing
-        let missing = listing.photos.filter { headers[$0.version] == nil && !$0.marks.contains(.inCloud) }
+        let missing = listing.photos.filter { headers[$0.version]?.isOld ?? true && !$0.marks.contains(.inCloud) }
         var isNew = false
         if !missing.isEmpty {
             headersRead += missing.count

@@ -193,8 +193,10 @@ struct MainWindow: View {
                     .disabled(model.phase != .ready).help("Show or hide the panel (⌥⌘I)")
             }
             ToolbarSpacer(.fixed, placement: .primaryAction)
-            ToolbarItem(placement: .primaryAction) {
+            ToolbarItemGroup(placement: .primaryAction) {
                 BackgroundButton(tool: state.background)
+                    .disabled(model.phase != .ready || model.isReadOnly)
+                HDRButton(model: model)
                     .disabled(model.phase != .ready || model.isReadOnly)
             }
             ToolbarSpacer(.fixed, placement: .primaryAction)
@@ -264,6 +266,31 @@ private struct BackgroundButton: View {
         // Found, that is: when nothing was, a notice says so.
         .onChange(of: tool.isSearching) { _, isSearching in if !isSearching, tool.isRemoved { AccessibilityNotification.Announcement("Background removed").post() } }
     }
+}
+
+private struct HDRButton: View {
+    let model: EditorModel
+    /// Of the photo before, while the next one opens. Without it the button would blink at every step.
+    @State private var wasHDR = false
+
+    private var isHDR: Bool { model.phase == .loading ? wasHDR : model.isHDR }
+
+    var body: some View {
+        // There's no symbol for it, and everyone knows it by these letters.
+        Toggle(isOn: Binding(get: { isHDR }, set: { model.setHDR($0) })) { Text("HDR") }
+            .toggleStyle(.button)
+            // Blue is for Export, the one that matters most.
+            .tint(.secondary)
+            .disabled(model.isOnFilm)
+            .help(model.isOnFilm ? EditorModel.noHDROnFilm : isHDR ? "Show the photo without HDR" : "Let bright light shine brighter than white")
+            .onChange(of: isHDR, initial: true) { wasHDR = $1 }
+    }
+}
+
+/// Of the Image menu and the Edit tab.
+extension EditorModel {
+    var hdrSwitch: Binding<Bool> { Binding(get: { self.isHDR }, set: { self.setHDR($0) }) }
+    static let noHDROnFilm = "A print has a white of its own, so there's no HDR with film."
 }
 
 extension BackgroundTool {

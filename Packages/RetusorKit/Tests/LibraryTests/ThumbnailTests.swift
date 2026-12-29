@@ -274,4 +274,41 @@ import os
         }
         #expect(loader.picture(item) == nil)
     }
+
+    // MARK: Marks
+
+    @Test func theMarkForHDRFollowsTheEdits() async throws {
+        let answer = OSAllocatedUnfairLock<Bool?>(initialState: false)
+        loader.isHDR = { _ in answer.withLock { $0 } }
+        let id = PhotoID.photos("a"), edited = PhotoItem(id: id, marks: [.hdr, .edited, .live])
+        // Until it's found out, as the file is.
+        #expect(loader.marks(edited) == edited.marks)
+        #expect(await loader.findMarks(edited) == [.edited, .live] && loader.marks(edited) == [.edited, .live])
+        // Without edits they have no say.
+        #expect(loader.marks(PhotoItem(id: id, marks: .hdr)) == .hdr)
+        #expect(await loader.findMarks(PhotoItem(id: id, marks: .hdr)) == .hdr)
+        answer.withLock { $0 = true }
+        #expect(await loader.findMarks(PhotoItem(id: id, marks: .edited)) == [.edited, .hdr])
+        // Edits that can't be read.
+        answer.withLock { $0 = nil }
+        #expect(await loader.findMarks(edited) == edited.marks)
+    }
+
+    /// Switched and at once taken back: what was asked first may be answered last.
+    @Test func anOvertakenMarkIsNotKept() async throws {
+        let (gate, opens) = AsyncStream<Void>.makeStream(), asked = OSAllocatedUnfairLock(initialState: 0)
+        loader.isHDR = { _ in
+            guard asked.withLock({ $0 += 1; return $0 }) == 1 else { return true }
+            // Held back, also when it's canceled.
+            await Task { for await _ in gate {} }.value
+            return false
+        }
+        let loader = loader, item = PhotoItem(id: .photos("a"), marks: .edited), first = Task { await loader.findMarks(item) }
+        while asked.withLock({ $0 }) == 0 { await Task.yield() }
+        first.cancel()
+        #expect(await loader.findMarks(item) == [.edited, .hdr])
+        opens.finish()
+        _ = await first.value
+        #expect(loader.marks(item) == [.edited, .hdr])
+    }
 }

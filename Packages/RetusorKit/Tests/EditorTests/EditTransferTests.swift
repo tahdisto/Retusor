@@ -1,4 +1,5 @@
 import CoreGraphics
+import CoreImage
 import Decode
 import Edits
 import Engine
@@ -108,6 +109,77 @@ import UniformTypeIdentifiers
         #expect(await transfer.redo(in: here)?.isRevert == true)
         #expect(await store.peek(items[0].id) == nil && model.settings.isIdentity)
         #expect(await transfer.revert(items, in: here) == .init(isRevert: true))
+    }
+
+    private func bright(_ name: String) throws -> PhotoItem {
+        let url = trip.appending(path: name, directoryHint: .notDirectory)
+        try FixtureFiles.gainMapPhoto(at: url, type: .heic)
+        return PhotoItem(id: .file(url), name: name, size: PixelSize(width: 1024, height: 512), marks: .hdr)
+    }
+
+    @Test func hdrIsSwitchedOnManyInOneStep() async throws {
+        let bright = try bright("bright.heic"), plain = try file("plain.png"), onFilm = try file("film.png")
+        var own = EditDocument(seed: 42), filmed = EditDocument(seed: 7)
+        own.settings.light.exposure = 1
+        filmed.settings.film.isOn = true
+        try await store.save(own, for: bright.id)
+        try await store.save(filmed, for: onFilm.id)
+        let items = [bright, plain, onFilm]
+        // One without HDR has nothing to turn off, and film has none.
+        let off = await transfer.setHDR(false, on: items, in: here)
+        #expect(off.changed == [bright.id] && off.left == [onFilm.id: .onFilm])
+        let settings = try #require(await store.peek(bright.id)).settings
+        #expect(settings.hdr == false && settings.light.exposure == 1 && !exists(sidecar(plain)))
+        #expect(await store.peek(onFilm.id)?.settings == filmed.settings)
+        #expect(transfer.undoTitle(in: here) == "Turn HDR Off")
+        // On again, the first is as it opens by itself.
+        #expect(Set(await transfer.setHDR(true, on: items, in: here).changed) == [bright.id, plain.id])
+        #expect(await store.peek(bright.id)?.settings == own.settings)
+        #expect(await store.peek(plain.id)?.settings.hdr == true && transfer.undoTitle(in: here) == "Turn HDR On")
+        _ = try #require(await transfer.undo(in: here))
+        #expect(await store.peek(bright.id)?.settings.hdr == false && !exists(sidecar(plain)))
+        _ = try #require(await transfer.undo(in: here))
+        #expect(await store.peek(bright.id)?.settings == own.settings)
+    }
+
+    @Test func hdrIsSwitchedOnThePhotoBehindTheGrid() async throws {
+        let item = try bright("bright.heic")
+        await model.open(url(item), as: item.id)
+        #expect(await transfer.setHDR(true, on: [item], in: here) == .init())
+        #expect(await transfer.setHDR(false, on: [item], in: here).changed == [item.id])
+        #expect(!model.isHDR && model.settings.hdr == false && model.canUndo)
+        model.change { $0.film.isOn = true }
+        #expect(await transfer.setHDR(true, on: [item], in: here).left == [item.id: .onFilm])
+        #expect(model.settings.hdr == false)
+    }
+
+    /// Its header may not have been read yet, and that of one in iCloud can't be. The library doesn't say either.
+    @Test func hdrIsSwitchedWhereTheListDoesNotKnowOfIt() async throws {
+        var unread = try bright("unread.heic"), away = try bright("away.heic")
+        (unread.marks, unread.size) = ([], nil)
+        (away.marks, away.size) = (.inCloud, nil)
+        guard case .file(let picture) = try bright("library.heic").id else { return }
+        library.put("a", picture)
+        let kept = PhotoItem(id: .photos("a"))
+        #expect(await transfer.setHDR(true, on: [unread], in: here) == .init())
+        #expect(Set(await transfer.setHDR(false, on: [unread, away, kept], in: here).changed) == [unread.id, away.id, kept.id])
+        for item in [unread, away, kept] { #expect(await store.peek(item.id)?.settings.hdr == false) }
+        await model.open(library: "a")
+        #expect(!model.isHDR && model.canUndo)
+    }
+
+    /// HDR is switched by what the header tells, without opening the photo.
+    @Test func theHeaderTellsHowAPhotoOpens() async throws {
+        let decoder = PhotoDecoder(device: TestGPU.device), linear = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3)!
+        let light = CIImage(color: CIColor(red: 3, green: 3, blue: 3, colorSpace: linear)!).cropped(to: CGRect(x: 0, y: 0, width: 64, height: 64))
+        for (index, space) in [CGColorSpace.itur_2100_PQ, CGColorSpace.itur_2100_HLG, CGColorSpace.displayP3_PQ, CGColorSpace.displayP3_HLG, CGColorSpace.displayP3].enumerated() {
+            let url = trip.appending(path: "\(index).heic", directoryHint: .notDirectory)
+            try CIContext().writeHEIF10Representation(of: light, to: url, colorSpace: CGColorSpace(name: space)!)
+            let opensInHDR = try await decoder.decode(url).source.opensInHDR
+            #expect(opensInHDR == (index < 4) && PhotoHeader.read(url)?.isHDR == opensInHDR, "\(space)")
+            let item = PhotoItem(id: .file(url), name: url.lastPathComponent)
+            #expect(await transfer.setHDR(false, on: [item], in: here).changed == (opensInHDR ? [item.id] : []), "\(space)")
+        }
     }
 
     /// The library keeps what was saved there until the photo is saved again, and others' edits stay.

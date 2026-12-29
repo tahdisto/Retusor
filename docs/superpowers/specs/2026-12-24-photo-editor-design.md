@@ -123,7 +123,7 @@ The reference is Photomator: dark, calm, the photo takes the main place. One win
   - Glass is only for what floats over the photo: the toolbar, the panel, the zoom control, notices. Inside the panel, buttons are glass too, and a slider's knob turns to glass while it's held **[user's decision, 2026-12-25]**; the histogram and the curve are not.
   - The system's own toolbar, inspector, sheets and popovers are used, without backgrounds of ours.
   - The photo lies under the toolbar and the panel. Fitted to the window, it takes the part they leave free; enlarged, it runs underneath.
-  - The toolbar holds icons in at most three groups, with one prominent button, Export. Everything in it is also in the menus.
+  - The toolbar holds icons, and HDR in letters, with one prominent button, Export. Everything in it is also in the menus.
 - **Two center modes:** a thumbnail grid and a single frame with a filmstrip. Space, Return or a double click opens a frame, Esc returns to the grid. With a photo open, Space stays the hand **[my decision]**. The arrows step from photo to photo. In the grid nothing can change a photo that isn't on screen.
 - **Viewing:** fit to window, 100%, smooth zoom, the `\` key shows the original while held.
 - **Panels are hidden** with keys; `F` leaves only the photo on screen.
@@ -259,6 +259,9 @@ Working space: linear Rec.2020, 16-bit floating point, highlights brighter than 
   - On screen the map is applied as far as the screen can go above white at the moment, as ISO 21496-1 describes. The last stages (curve, grading) give brighter light what they give white, and its extra brightness back.
   - HEIC and JPEG are exported with the ordinary picture and a gain map, which has a channel for each color so that bright colored lights stay as they were. TIFF and PNG get the ordinary picture.
   - With film on there is no HDR **[my decision]**: paper and a slide on a light table have a white of their own. The switch is dimmed, the setting is kept. Halation and grain without film leave HDR as it is.
+  - The same switch is a button in the toolbar, seen from every tab, and an item in the Image menu. The button says "HDR", as there's no symbol for it, and is gray when it's on: blue is for Export **[user's decision, 2026-12-29]**.
+  - For all photos selected in the grid it's in the right-click menu and the Image menu, as "Turn On" and "Turn Off": what they're at now is in their edits, which a menu can't wait for. It's one step that can be undone. Photos on film are left as they are, and a message says so **[user's decision, 2026-12-29]**.
+  - The "HDR" mark on a thumbnail follows the edits: it goes when HDR is turned off or the photo is put on film. The library can't tell it of a photo in Apple Photos: there it's known while the edits here have HDR switched on, and of a photo saved there from here, until the app quits or it's edited elsewhere **[2026-12-29]**.
   - ProRAW shows no HDR until it is switched on. Then its lights are taken from the system's extended rendering, and the tones under white stay as they were.
 - **The gain map is the basis of film for HEIC.** It holds the brightness of lights and sky that the SDR version clipped. If there is no map (PNG, old JPEG), the brightness of clipped sources is set by the Highlight Recovery parameter.
 - **RAW** is decoded by the system into linear light: without a tone curve, without gamut compression, preserving highlight headroom. ProRAW without film opens looking similar to its appearance in Photos, with the tone map and the tone curve from the file. With film, both are removed, and the film is exposed so that the photo is as light as Photos shows it **[my decision]**: the phone underexposes to spare the sky.
@@ -273,7 +276,7 @@ Working space: linear Rec.2020, 16-bit floating point, highlights brighter than 
 - **Neutral development** for RAW: an S-curve with a soft roll-off into white, middle gray stays in place.
 - When film is on, the tone curve is set by the film and paper, and neutral development is not applied.
 - **Masks** are worked out for each rendered pixel from its place on the photo, so they are the same on the canvas, in tiles of a file and in a thumbnail. All of them are applied in the one pass of light and color.
-- **The histogram and the clipping marks** of an HDR photo are those of the photo itself, as bright as a file can have it, and not of what the screen can show at the moment **[2026-12-28]**.
+- **The histogram and the clipping marks** of an HDR photo are those of the photo itself, as bright as a file can have it, and not of what the screen can show at the moment **[2026-12-28]**. Red, green and blue are drawn on one scale, as light brighter than white, all of it at the right end, isn't the same share of each **[2026-12-29]**.
 
 ### Speed
 
@@ -427,7 +430,7 @@ Edits are a set of settings, not pixels. The original is never changed.
 - Masks are pasted only onto photos of the same shape, and found subjects and people never, as they are elsewhere there; a message says so **[2026-12-28]**.
 - The copy is forgotten when the app quits; presets are for keeping.
 - Revert to Original, in a photo's right-click menu and for those selected in the grid also in the Edit menu, takes all edits away, with crop, retouching, masks and a removed background. It's one step that can be undone, and the original file is never touched. What's saved in Apple Photos stays there until the photo is saved again, and a message says so; edits made by other apps are left alone **[2026-12-28]**.
-- Undo in the grid takes back the last paste, preset or revert made in the folder or album on screen, group by group: what was changed since stays. It lasts until the app quits.
+- Undo in the grid takes back the last paste, preset, HDR switch or revert made in the folder or album on screen, group by group: what was changed since stays. It lasts until the app quits.
 - Photos that can only be viewed, or were also edited elsewhere and wait for an answer, are left alone, and a message says how many. For Apple Photos the edits stay in the app until Save to Photos.
 - Presets are in the sidebar under Folders, by name, and on the Film tab as pictures of the open photo. Resting the pointer on one shows it on the photo without changing anything. The examples are ordinary presets that can be changed and deleted.
 

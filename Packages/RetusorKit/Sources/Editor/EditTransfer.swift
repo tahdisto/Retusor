@@ -1,6 +1,7 @@
 import Decode
 import Edits
 import Engine
+import Film
 import Foundation
 import Library
 import Observation
@@ -16,6 +17,8 @@ import Observation
         case gone
         /// Its edits are in iCloud, or in Apple Photos, which doesn't have them on this Mac.
         case offline
+        /// Film has no HDR to switch.
+        case onFilm
         /// With words for the person.
         case failed(String)
     }
@@ -175,7 +178,7 @@ import Observation
     /// `source` is what's on screen: a step is only taken back where it was made.
     public func apply(_ copy: EditCopy, title: String, to items: [PhotoItem], in source: BrowserSource?) async -> Outcome {
         await inTurn { [self] in
-            var (outcome, changes, sizes) = await change(items.map { ($0, nil) }) { copy.applied(to: $0, isRaw: $1, size: $2) }
+            var (outcome, changes, sizes) = await change(items.map { ($0, nil) }) { copy.applied(to: $0, isRaw: $1.isRaw, size: $1.size) }
             outcome.noteLeftOut(copy, sizes)
             note(Step(title: title, source: source, changes: changes))
             return outcome
@@ -185,7 +188,7 @@ import Observation
     /// Takes all edits away, also those that are never copied. What the library has stays until it's saved there.
     public func revert(_ items: [PhotoItem], in source: BrowserSource?) async -> Outcome {
         await inTurn { [self] in
-            var (outcome, changes, _) = await change(items.map { ($0, nil) }) { _, _, _ in EditSettings() }
+            var (outcome, changes, _) = await change(items.map { ($0, nil) }) { _, _ in EditSettings() }
             outcome.isRevert = true
             note(Step(title: Self.revertTitle, source: source, changes: changes, isRevert: true))
             return outcome
@@ -193,6 +196,22 @@ import Observation
     }
 
     public nonisolated static let revertTitle = "Revert to Original"
+
+    /// What's on film is left as it is, as its switch is dimmed when it's open.
+    public func setHDR(_ isOn: Bool, on items: [PhotoItem], in source: BrowserSource?) async -> Outcome {
+        await inTurn { [self] in
+            let (outcome, changes, _) = await change(items.map { ($0, nil) }) { settings, facts throws(Left) in
+                guard FilmCatalog.shared.film(for: settings.film) == nil else { throw Left(reason: .onFilm) }
+                var settings = settings
+                settings.hdr = isOn == facts.opensInHDR ? nil : isOn
+                return settings
+            }
+            note(Step(title: Self.hdrTitle(isOn), source: source, changes: changes))
+            return outcome
+        }
+    }
+
+    public nonisolated static func hdrTitle(_ isOn: Bool) -> String { "Turn HDR \(isOn ? "On" : "Off")" }
 
     private func note(_ step: Step) {
         if !step.changes.isEmpty { steps = (steps.past + [step], steps.future.filter { $0.source != step.source }) }
@@ -259,7 +278,7 @@ import Observation
     }
 
     private func go(_ step: Step, isBack: Bool) async -> Outcome {
-        var outcome = await change(step.changes.map { ($0.item, isBack ? Change(item: $0.item, seed: $0.seed, base: $0.base, before: $0.after, after: $0.before) : $0) }) { now, _, _ in now }.0
+        var outcome = await change(step.changes.map { ($0.item, isBack ? Change(item: $0.item, seed: $0.seed, base: $0.base, before: $0.after, after: $0.before) : $0) }) { now, _ in now }.0
         outcome.isRevert = step.isRevert
         return outcome
     }
@@ -311,11 +330,17 @@ import Observation
 
     // MARK: Changing
 
-    private typealias Body = @Sendable (EditSettings, _ isRaw: Bool, PixelSize?) -> EditSettings
+    /// What's known of a photo without decoding it.
+    private struct Facts {
+        var isRaw: Bool, size: PixelSize?
+        /// By itself, with no edits. Nil if that isn't known.
+        var opensInHDR: Bool?
+    }
+    private typealias Body = @Sendable (EditSettings, Facts) throws(Left) -> EditSettings
 
     /// With a change for a photo, only what's still as that found it goes along.
-    private nonisolated static func result(_ now: EditSettings, _ again: Change?, _ isRaw: Bool, _ size: PixelSize?, _ body: Body) -> EditSettings {
-        if let again { now.undoing(from: again.after, to: again.before) } else { body(now, isRaw, size) }
+    private nonisolated static func result(_ now: EditSettings, _ again: Change?, _ facts: Facts, _ body: Body) throws(Left) -> EditSettings {
+        if let again { now.undoing(from: again.after, to: again.before) } else { try body(now, facts) }
     }
 
     private func change(_ items: [(item: PhotoItem, again: Change?)], _ body: @escaping Body) async -> (Outcome, [Change], [PhotoID: PixelSize?]) {
@@ -328,7 +353,10 @@ import Observation
                 let before = model.settings
                 // Made on the photo as it was taken, they'd be something else on what another app made of it.
                 let isElsewhere = again?.base == .taken && model.document.origin?.base != .taken
-                let after = isElsewhere ? before : Self.result(before, again, source.asShot != nil, source.size, body)
+                var after = before
+                if !isElsewhere {
+                    do throws(Left) { after = try Self.result(before, again, Facts(isRaw: source.asShot != nil, size: source.size, opensInHDR: source.opensInHDR), body) } catch { outcome.left[item.id] = error.reason }
+                }
                 sizes[item.id] = source.size
                 if after != before {
                     model.go(to: after)
@@ -399,7 +427,7 @@ import Observation
 
     /// By the same rules as when it's opened.
     private nonisolated static func one(_ item: PhotoItem, _ again: Change?, _ store: EditStore, _ library: (any PhotoLibrary)?, _ decoder: PhotoDecoder, _ body: @escaping Body) async throws -> Done {
-        var stamp: PhotoStamp?, size = item.size, there: (photo: LibraryPhoto, edits: OpenedPhoto.Edits)?
+        var stamp: PhotoStamp?, size = item.size, opensInHDR: Bool?, there: (photo: LibraryPhoto, edits: OpenedPhoto.Edits)?
         switch item.id {
         case .file(let url):
             guard FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) else { throw Left(reason: .gone) }
@@ -407,13 +435,15 @@ import Observation
             // Reading its header would bring it back from iCloud.
             if !item.marks.contains(.inCloud) {
                 stamp = await decoder.stamp(url)
+                // The list has both from the header, once that's read.
+                opensInHDR = !item.marks.contains(.raw) && (size == nil ? PhotoHeader.read(url)?.isHDR == true : item.marks.contains(.hdr))
                 if size == nil { size = await decoder.size(of: url) }
             }
         case .photos(let id):
             do { there = try await library?.edits(of: id) } catch { throw Left(error) }
             guard there != nil else { throw Left(reason: .gone) }
         }
-        let library = there, known = size
+        let library = there, known = size, isBright = opensInHDR
         let done = try await store.change(item.id, stamp: stamp) { found in
             var document: EditDocument, done = Done(size: known)
             if let library {
@@ -446,7 +476,7 @@ import Observation
             let before = document.settings
             // One in Apple Photos may be a RAW. A shift does the same there as kelvins.
             let isRaw = if case .file = item.id { item.marks.contains(.raw) } else { false }
-            document.settings = result(before, again, isRaw, done.size, body)
+            document.settings = try result(before, again, Facts(isRaw: isRaw, size: done.size, opensInHDR: isBright), body)
             done.settings = document.settings
             guard document.settings != before else { return (nil, done) }
             done.change = Change(item: item, seed: document.seed, base: document.origin?.base, before: before, after: document.settings)

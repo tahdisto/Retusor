@@ -109,6 +109,25 @@ extension AppState {
         }
     }
 
+    // MARK: HDR
+
+    func setHDR(_ isOn: Bool) { setHDR(isOn, on: chosen) }
+
+    func setHDR(_ isOn: Bool, on items: [PhotoItem]) {
+        guard !hasSheet, !items.isEmpty else { return }
+        endTyping()
+        // On the one on screen it's a step like any other, and can be seen.
+        if mode == .photo, items.count == 1, items[0].id == model.openID, model.phase == .ready {
+            if model.isReadOnly { return say(TransferWords.viewOnly) }
+            return model.isOnFilm ? say(TransferWords.hdr(isOn, .init(left: [items[0].id: .onFilm]))) : model.setHDR(isOn)
+        }
+        let source = browser.source
+        Task {
+            let outcome = await transfer.setHDR(isOn, on: items, in: source)
+            await show(outcome, TransferWords.hdr(isOn, outcome), of: source)
+        }
+    }
+
     // MARK: Reverting
 
     /// Of the open photo the list only knows once it's written.

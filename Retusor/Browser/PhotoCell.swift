@@ -7,6 +7,7 @@ final class PhotoCell: NSCollectionViewItem {
 
     private(set) var photo: PhotoItem?
     private var request: ThumbnailLoader.Request?
+    private var marking: Task<Void, Never>?
     private var picture: PhotoCellView { view as! PhotoCellView }
 
     override func loadView() { view = PhotoCellView() }
@@ -22,6 +23,7 @@ final class PhotoCell: NSCollectionViewItem {
         if kept != nil || !isSame { picture.picture = kept }
         picture.showsMarks = showsMarks
         picture.describe(item, open: open)
+        mark(item, from: loader)
         guard kept?.isDraft ?? true else { return }
         load(item, from: loader)
     }
@@ -30,9 +32,21 @@ final class PhotoCell: NSCollectionViewItem {
         request = loader.load(item, failed: { [weak self] in self?.picture.isBroken = true }) { [weak self] picture in self?.picture.picture = picture }
     }
 
+    private func mark(_ item: PhotoItem, from loader: ThumbnailLoader) {
+        marking?.cancel()
+        marking = nil
+        picture.mark(loader.marks(item))
+        guard item.marks.contains(.edited) else { return }
+        marking = Task { [weak self] in
+            let marks = await loader.findMarks(item)
+            if !Task.isCancelled { self?.picture.mark(marks) }
+        }
+    }
+
     /// The same photo looks different now.
     func refresh(from loader: ThumbnailLoader) {
         guard let item = photo else { return }
+        mark(item, from: loader)
         request?.cancel()
         if let kept = loader.picture(item) { picture.picture = kept }
         guard loader.picture(item)?.isDraft ?? true else { return }
@@ -42,7 +56,8 @@ final class PhotoCell: NSCollectionViewItem {
     /// Off the screen.
     func letGo() {
         request?.cancel()
-        (request, photo) = (nil, nil)
+        marking?.cancel()
+        (request, marking, photo) = (nil, nil, nil)
         picture.picture = nil
     }
 
@@ -162,7 +177,11 @@ final class PhotoCellView: NSView {
 
     func describe(_ item: PhotoItem, open: @escaping () -> Void) {
         (self.item, self.open) = (item, open)
-        showMarks(item)
+    }
+
+    func mark(_ marks: PhotoMarks) {
+        item?.marks = marks
+        if let item { showMarks(item) }
     }
 
     // MARK: For VoiceOver

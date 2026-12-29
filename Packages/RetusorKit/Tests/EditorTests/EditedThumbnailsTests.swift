@@ -157,4 +157,18 @@ import Testing
         #expect(picture.size == read.size && abs(mean(picture).y - mean(read).y) < 1)
         #expect(await thumbnails.picture(url, document { $0.light.exposure = -1 }) == nil)
     }
+
+    @Test func theEditsTellWhetherAPhotoIsInHDR() async throws {
+        let store = EditStore(appData: folder.appending(path: "App"))
+        let bright = PhotoItem(id: .file(try photo()), marks: [.hdr, .edited]), plain = PhotoItem(id: .photos("a"), marks: .edited)
+        #expect(await thumbnails.isHDR(bright, from: store) == nil)
+        let cases: [(PhotoItem, EditDocument, Bool)] = [
+            (bright, document { $0.light.exposure = 1 }, true), (bright, document { $0.hdr = false }, false), (bright, document { $0.hdr = true; $0.film.isOn = true }, false),
+            (plain, document { $0.light.exposure = 1 }, false), (plain, document { $0.hdr = true }, true)
+        ]
+        for (item, document, isHDR) in cases {
+            try await store.save(document, for: item.id)
+            #expect(await thumbnails.isHDR(item, from: store) == isHDR)
+        }
+    }
 }

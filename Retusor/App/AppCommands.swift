@@ -135,8 +135,10 @@ private struct ImageItems: View {
                 .disabled(state.heldBrush == nil)
             Divider()
             BackgroundItem(tool: state.background)
-            Toggle("HDR", systemImage: "sun.max", isOn: Binding(get: { model.isHDR }, set: { model.setHDR($0) }))
-                .disabled(model.isOnFilm)
+            if state.mode == .photo {
+                Toggle("HDR", systemImage: "sun.max", isOn: model.hdrSwitch)
+                    .disabled(model.isOnFilm)
+            }
             Button("Start from Original", systemImage: "arrow.counterclockwise.circle") { state.startFromOriginal() }
                 .disabled(!model.canStartFromOriginal)
             Divider()
@@ -150,6 +152,13 @@ private struct ImageItems: View {
         .disabled(!state.canEdit || model.isReadOnly)
         Divider()
         // In the grid for all that are selected.
+        if state.mode == .grid {
+            Menu("HDR", systemImage: "sun.max") {
+                Button("Turn On") { state.setHDR(true) }
+                Button("Turn Off") { state.setHDR(false) }
+            }
+            .disabled(!state.canPasteEdits)
+        }
         Menu("Apply Preset", systemImage: "camera.filters") { PresetItems(state: state, shelf: state.presets) }
             .disabled(!state.canPasteEdits || state.presets.presets.isEmpty)
         Button("Save as Preset…", systemImage: "plus.square.on.square") { state.askForPreset() }

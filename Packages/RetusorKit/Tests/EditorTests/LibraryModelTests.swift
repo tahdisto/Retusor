@@ -416,6 +416,36 @@ import os
         #expect(isClose(try await shown("one"), 0.5))
     }
 
+    /// The edits aren't here anymore then.
+    @Test func theMarkForHDRStaysAfterASave() async throws {
+        let edited = EditedThumbnails(renderer: Self.renderer, decoder: PhotoDecoder(device: TestGPU.device), retoucher: try Retoucher(device: TestGPU.device))
+        func isMarked(_ id: String) async throws -> Bool? { await edited.isHDR(try #require(await library.photo(id)).item, from: model.store) }
+        await openedAndChanged()
+        for isOn in [true, false, true] {
+            model.setHDR(isOn)
+            await model.saveToPhotos()
+            #expect(await model.store.peek(.photos("one")) == nil)
+            #expect(try await isMarked("one") == isOn)
+        }
+        // One that opens in HDR, also with edits made since.
+        let bright = folder.appending(path: "bright.heic")
+        try FixtureFiles.gainMapPhoto(at: bright, type: .heic)
+        library.put("bright", bright)
+        await model.open(library: "bright")
+        model.change { $0.light.exposure = 1 }
+        await model.saveToPhotos()
+        #expect(try await isMarked("bright") == true)
+        for (isOn, exposure) in [(true, 2.0), (false, 3)] {
+            model.setHDR(isOn)
+            model.change { $0.light.exposure = exposure }
+            await model.flush()
+            #expect(try await isMarked("bright") == isOn)
+        }
+        // Of edits made elsewhere it isn't known.
+        library.editElsewhere("one", picture: try photo("theirs.png", gray: 0.8))
+        #expect(try await isMarked("one") == nil)
+    }
+
     /// Found ones and strokes too, and what's put into the library is drawn with them.
     @Test func masksGoToTheLibraryAndBack() async throws {
         await openedAndChanged()

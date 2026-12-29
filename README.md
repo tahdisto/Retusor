@@ -82,7 +82,8 @@ You can also build Retușor from source, see [Building](#building).
 - Vertical and horizontal perspective, and guides you draw along walls to straighten the photo
 
 ### HDR
-- Switched on or off for each photo, and shown as bright as the screen can
+- Switched on or off with a button over the photo, or for all photos selected in the grid
+- Shown as bright as the screen can
 - HEIC and JPEG files keep it
 
 ### Files

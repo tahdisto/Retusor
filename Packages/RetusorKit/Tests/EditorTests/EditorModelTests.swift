@@ -869,6 +869,17 @@ import UniformTypeIdentifiers
         #expect(model.isShownInHDR)
     }
 
+    /// The button is seen from every tab, and the eye of Light isn't.
+    @Test func switchingHDRShowsLightAgain() async throws {
+        let url = folder.appending(path: "hdr.heic")
+        try FixtureFiles.gainMapPhoto(at: url, type: .heic)
+        await model.open(url, as: .file(url))
+        model.change { ($0.light.exposure, $0.color.vibrance) = (1, 20) }
+        model.hiddenSections = [.light, .color]
+        model.setHDR(false)
+        #expect(!model.isShownInHDR && model.hiddenSections == [.color])
+    }
+
     @Test func editsFollowTheFolder() async throws {
         let old = folder.appending(path: "Old", directoryHint: .isDirectory), new = folder.appending(path: "New", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: old, withIntermediateDirectories: true)

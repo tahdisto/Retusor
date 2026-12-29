@@ -730,6 +730,8 @@ import Retouch
 
     public func setHDR(_ isOn: Bool) {
         guard let source = photo?.source else { return }
+        // Hidden, it would look as if nothing had happened.
+        hiddenSections.remove(.light)
         change { $0.hdr = isOn == source.opensInHDR ? nil : isOn }
     }
 

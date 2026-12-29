@@ -63,6 +63,16 @@ public actor EditedThumbnails {
         return await draft(small, document)
     }
 
+    /// Whether a photo is in HDR with the edits kept for it, or with those just saved to the library. Nil without any.
+    public func isHDR(_ item: PhotoItem, from store: EditStore) async -> Bool? {
+        guard !store.isInCloud(item.id) else { return nil }
+        var stamp: PhotoStamp?
+        if case .file(let url) = item.id, !item.marks.contains(.inCloud) { stamp = await decoder.stamp(url) }
+        let saved = await store.savedHDR(of: item.id)
+        guard let settings = await store.peek(item.id, stamp: stamp)?.settings else { return saved?.version == item.version ? saved?.isOn : nil }
+        return FilmCatalog.shared.film(for: settings.film) == nil && (settings.hdr ?? (item.marks.contains(.hdr) || saved?.opensOn == true))
+    }
+
     static func areMadeOnWhatIsShown(_ document: EditDocument) -> Bool {
         guard let origin = document.origin, let format = origin.mark.format else { return true }
         return format != StoredEdits.format && origin.base != .taken

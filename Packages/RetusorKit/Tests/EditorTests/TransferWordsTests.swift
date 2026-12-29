@@ -77,4 +77,12 @@ import Testing
         #expect(TransferWords.copied(.copiedForRawOnly, name: "a.DNG") == "Edits of a.DNG copied. Its white balance goes only onto RAW files. To take it along to others, open the photo and copy from there.")
         #expect(TransferWords.copied(.onlyPlaces, name: "a") == "Only the crop, masks or retouching were changed here. Press ⇧⌘C to copy those.")
     }
+
+    @Test func switchingHDRIsTold() {
+        #expect(TransferWords.hdr(true, .init(changed: ids(0..<12))) == "HDR turned on for 12 photos.")
+        #expect(TransferWords.hdr(false, .init(changed: ids(0..<1), left: [ids(5..<6)[0]: .onFilm])) == "HDR turned off for 1 photo. 1 photo was left as it was: 1 is on film, which has no HDR.")
+        #expect(TransferWords.hdr(false, .init()) == "HDR is off there already.")
+        #expect(TransferWords.hdr(true, .init(left: [ids(0..<1)[0]: .onFilm, ids(1..<2)[0]: .onFilm])) == "Nothing was changed. 2 were left as they were: 2 are on film, which has no HDR.")
+        #expect(TransferWords.hdr(true, .init(changed: ids(0..<2), shownLater: ids(0..<1))) == "HDR turned on for 2 photos.")
+    }
 }

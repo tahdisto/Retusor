@@ -108,6 +108,28 @@ import UniformTypeIdentifiers
         #expect(names(try await FolderLister(cache: cache).list(folder, sort: .taken)) == names(dated))
     }
 
+    /// Earlier versions didn't know every kind of HDR.
+    @Test func headersOfEarlierVersionsAreReadAgain() async throws {
+        try FixtureFiles.gainMapPhoto(at: file("bright.heic"), type: .heic)
+        _ = await lister.headers(of: try await lister.list(folder, sort: .name), in: folder)
+        let kept = try #require(try files.contentsOfDirectory(at: cache, includingPropertiesForKeys: nil).first)
+        // They said nothing of their format.
+        try String(contentsOf: kept, encoding: .utf8).replacing(/"\w+":true/, with: "\"isHDR\":false").replacing("\"format\"", with: "\"none\"").write(to: kept, atomically: true, encoding: .utf8)
+        let again = FolderLister(cache: cache), size = PixelSize(width: 1024, height: 512)
+        var listing = try await again.list(folder, sort: .name)
+        #expect(listing.photos[0].size == size && listing.photos[0].marks.isEmpty)
+        // What's in iCloud only can't be read, and stays as it's known.
+        listing.photos[0].marks = .inCloud
+        listing = await again.headers(of: listing, in: folder)
+        #expect(await again.headersRead == 0)
+        #expect(listing.photos[0].size == size)
+        listing = await again.headers(of: try await again.list(folder, sort: .name), in: folder)
+        #expect(await again.headersRead == 1)
+        #expect(listing.photos[0].size == size && listing.photos[0].marks == .hdr)
+        _ = await again.headers(of: listing, in: folder)
+        #expect(await again.headersRead == 1)
+    }
+
     @Test func aHalfCopiedPhotoIsTriedAgain() async throws {
         try photo("whole.jpg", taken: "2026:01:01 10:00:00", offset: "+00:00")
         let data = try Data(contentsOf: file("whole.jpg"))
@@ -165,7 +187,7 @@ import UniformTypeIdentifiers
         #expect(header.isHDR && header.size == PixelSize(width: 512, height: 1024))
         #expect(PhotoHeader.read(plain)?.isHDR == false)
         // HDR by itself, without a map.
-        for space in [CGColorSpace.itur_2100_PQ, CGColorSpace.itur_2100_HLG] {
+        for space in [CGColorSpace.itur_2100_PQ, CGColorSpace.itur_2100_HLG, CGColorSpace.displayP3_PQ, CGColorSpace.displayP3_HLG] {
             let url = plain.deletingLastPathComponent().appending(path: "itself.heic")
             try CIContext().writeHEIF10Representation(of: CIImage(color: .white).cropped(to: CGRect(x: 0, y: 0, width: 64, height: 64)), to: url, colorSpace: CGColorSpace(name: space)!)
             #expect(PhotoHeader.read(url)?.isHDR == true, "\(space)")

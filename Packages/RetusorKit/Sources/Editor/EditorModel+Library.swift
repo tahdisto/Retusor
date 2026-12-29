@@ -258,6 +258,7 @@ extension EditorModel {
         let save = PhotoSave(edits: StoredEdits(revision: revision, base: origin.base, document: stored), expected: origin.mark, content: content)
         let after = try await library.save(save, to: name, progress: progress)
         try? await store.noteSaved(id)
+        await store.noteHDR(.init(version: after.item.version, isOn: photo.source.isHDR(settings), opensOn: photo.source.opensInHDR), of: id)
         await saved(id, kept, save.edits, after)
     }
 
