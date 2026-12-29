@@ -127,6 +127,7 @@ The reference is Photomator: dark, calm, the photo takes the main place. One win
 - **Two center modes:** a thumbnail grid and a single frame with a filmstrip. Space, Return or a double click opens a frame, Esc returns to the grid. With a photo open, Space stays the hand **[my decision]**. The arrows step from photo to photo. In the grid nothing can change a photo that isn't on screen.
 - **Viewing:** fit to window, 100%, smooth zoom, the `\` key shows the original while held.
 - **Panels are hidden** with keys; `F` leaves only the photo on screen.
+- **Hints [user's decision, 2026-12-29]:** a small ⓘ beside every tool, and beside the rows of the export sheets and Settings, says what the tool does when pointed at, also while the tool is off. The text appears beside the panel, so it covers none of the tools and doesn't take the keyboard. Show Hints in Settings removes the marks and the hints. Tooltips that name a button without a title or give its key stay **[my decision]**. VoiceOver reads the text with the tool, whether the marks are shown or not.
 - **Language [user's decision]:** English only. No translation or string catalogs are made.
 - **Undo:** each photo has its own edit history within a session. One slider drag is one step.
 
@@ -149,7 +150,9 @@ Camera calibration, Point Color and Glow are removed. Grain and halation move to
 
 ### The Film tab (Film)
 
-Three sections are enabled independently. If film is off, halation and grain are computed on a neutral virtual emulsion: the physics is the same, but the color and tone of the photo do not change.
+At the top are the presets as thumbnails of the current frame, three in a row, with a button that saves one **[user's decision, 2026-12-29]**. They are the same presets as in the sidebar and work the same way.
+
+The three sections below are enabled independently. If film is off, halation and grain are computed on a neutral virtual emulsion: the physics is the same, but the color and tone of the photo do not change.
 
 1. **Film**
    - film selection: a grid of thumbnails with the current frame, one group at a time: Negative, Slide, B&W
@@ -426,7 +429,7 @@ Edits are a set of settings, not pixels. The original is never changed.
 - Revert to Original, in a photo's right-click menu and for those selected in the grid also in the Edit menu, takes all edits away, with crop, retouching, masks and a removed background. It's one step that can be undone, and the original file is never touched. What's saved in Apple Photos stays there until the photo is saved again, and a message says so; edits made by other apps are left alone **[2026-12-28]**.
 - Undo in the grid takes back the last paste, preset or revert made in the folder or album on screen, group by group: what was changed since stays. It lasts until the app quits.
 - Photos that can only be viewed, or were also edited elsewhere and wait for an answer, are left alone, and a message says how many. For Apple Photos the edits stay in the app until Save to Photos.
-- Presets are in the sidebar under Folders, by name. Resting the pointer on one shows it on the photo without changing anything. The examples are ordinary presets that can be changed and deleted.
+- Presets are in the sidebar under Folders, by name, and on the Film tab as pictures of the open photo. Resting the pointer on one shows it on the photo without changing anything. The examples are ordinary presets that can be changed and deleted.
 
 ## 10. Export
 

@@ -39,7 +39,8 @@ You can also build Retușor from source, see [Building](#building).
 - Curves: a parametric one, and point curves for RGB and for each channel
 - A mixer with the hue, saturation and luminance of eight colors
 - Color grading with wheels for shadows, midtones and highlights
-- A histogram with marks for clipped highlights and shadows
+- A histogram whose triangles light up when highlights or shadows are clipped, and mark where on the photo
+- An ⓘ beside every tool says what it does. Settings can hide them
 
 ### Film
 - 15 color negatives, 4 slide films and Tri-X from Kodak, Fuji and Agfa, each with a preview of your own photo
@@ -69,7 +70,7 @@ You can also build Retușor from source, see [Building](#building).
 - Copy the edits of one photo (⌘C) and paste them onto another, or onto hundreds selected in the grid. One undo takes it all back, and leaves what you changed since
 - ⇧⌘C asks which groups to copy, from white balance to grain
 - Revert to Original in a photo's right-click menu takes all edits off the selected photos, in one step you can undo
-- Presets in the sidebar: rest the pointer on one to see it on your photo, click to apply it. Eight looks on film come along, and any photo's look can be saved as another
+- Presets as thumbnails of your photo on the Film tab, and by name in the sidebar: rest the pointer on one to see it on the photo, click to apply it. Eight looks on film come along, and any photo's look can be saved as another
 
 ### Effects, detail and optics
 - Texture, clarity, dehaze and vignette

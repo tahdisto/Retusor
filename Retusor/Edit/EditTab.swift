@@ -45,7 +45,7 @@ private struct EffectsSection: View {
 
     var body: some View {
         SettingSliders([\.effects.texture, \.effects.clarity, \.effects.dehaze], model: model)
-        Subheading("Vignette")
+        Subheading("Vignette", help: "Darkens or lightens the edges, to lead the eye to the middle.")
         VStack(spacing: 4) {
             SettingSlider(\.effects.vignetteAmount, model: model)
             SettingSliders([\.effects.vignetteMidpoint, \.effects.vignetteRoundness, \.effects.vignetteFeather, \.effects.vignetteHighlights], model: model)
@@ -58,13 +58,13 @@ private struct DetailSection: View {
     let model: EditorModel
 
     var body: some View {
-        Subheading("Sharpening")
+        Subheading("Sharpening", help: "Makes edges crisper by raising the contrast right beside them.")
         VStack(spacing: 4) {
             SettingSlider(\.detail.sharpenAmount, model: model)
             SettingSliders([\.detail.sharpenRadius, \.detail.sharpenMasking], model: model)
                 .disabled(!model.value(\.detail.adjustsSharpening))
         }
-        Subheading("Noise Reduction")
+        Subheading("Noise Reduction", help: "Smooths the speckles of photos taken in little light. Too much takes fine detail with it.")
         SettingSliders([\.detail.noiseLuminance, \.detail.noiseColor], model: model)
     }
 }
@@ -75,14 +75,18 @@ private struct ColorSection: View {
 
     var body: some View {
         let scale = WhiteBalanceScale(model.value(\.color.whiteBalance), asShot: model.photo?.source.asShot)
+        let help = "Makes white look white in the light the photo was taken in. Auto finds that light by what's nearly gray; with the eyedropper you click something that should be gray."
         VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Text("White Balance")
+                HStack(spacing: 3) {
+                    Text("White Balance").accessibilityHint(help)
+                    InfoMark(help)
+                }
                 Spacer()
                 Button("Auto") { Task { await model.autoWhiteBalance() } }
                     .buttonStyle(.glass)
                     .buttonBorderShape(.capsule)
-                    .help("Finds the light by what's nearly gray in the photo.")
+                    .hint("Finds the light by what's nearly gray in the photo.")
                 GlassToggle(title: "Pick Gray", systemImage: "eyedropper", isOn: $state.picksWhite)
                     .help("Click something in the photo that should be gray.")
             }
@@ -111,7 +115,7 @@ private struct OpticsSection: View {
             }
             SwitchRow(title: "Remove Chromatic Aberration", help: "Lines up the colors along edges near the corners.", isOn: binding(\.removeChromaticAberration))
             SettingSlider(\.optics.distortion, model: model)
-            Subheading("Defringe")
+            Subheading("Defringe", help: "Takes purple and green seams away from bright edges, such as branches against the sky.")
             SettingSlider(\.optics.purpleAmount, model: model)
             SettingSliders([\.optics.purpleHueLow, \.optics.purpleHueHigh], model: model)
                 .disabled(model.value(\.optics.purpleAmount) == 0)
@@ -130,7 +134,7 @@ private struct OpticsSection: View {
                 .buttonBorderShape(.capsule)
                 .controlSize(.small)
                 .disabled(isDownloading)
-                .help("Apple has a newer way to decode this RAW. It's downloaded from Apple once.")
+                .hint("Apple has a newer way to decode this RAW. It's downloaded from Apple once.")
                 .padding(.top, 6)
             }
         }

@@ -8,6 +8,7 @@ struct MasksTab: View {
     @Bindable var tool: MaskTool
     let model: EditorModel
     @State private var isSlow = false
+    @Environment(\.showsHints) private var showsHints
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -38,7 +39,7 @@ struct MasksTab: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            Text("Masks").font(.headline)
+            GroupTitle("Masks", help: EditSection.masks.help)
             Spacer(minLength: 0)
             if model.changedSections.contains(.masks) {
                 let isHidden = model.hiddenSections.contains(.masks)
@@ -55,7 +56,7 @@ struct MasksTab: View {
             Menu("Add Mask", systemImage: "plus") { AddMaskItems(tool: tool) }
                 .menuStyle(.button).buttonStyle(.glass).buttonBorderShape(.capsule).fixedSize()
                 .disabled(!tool.canAdd)
-                .help(tool.rows.count < MaskSettings.most ? "Change only a part of the photo" : "A photo can have \(MaskSettings.most) masks.")
+                .help(tool.rows.count >= MaskSettings.most ? "A photo can have \(MaskSettings.most) masks." : showsHints ? "Change only a part of the photo" : "")
                 .popover(isPresented: Binding(get: { choices != nil }, set: { if !$0 { tool.choose([]) } }), arrowEdge: .leading) {
                     if let choices { FoundPicker(found: choices, cutouts: tool.cutouts) { tool.choose($0) } }
                 }
@@ -147,10 +148,10 @@ private struct SelectedMask: View {
         if let row = tool.rows.first(where: { $0.id == tool.selected }) {
             VStack(alignment: .leading, spacing: 18) {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(row.name).font(.headline)
+                    GroupTitle(row.name, help: "Invert changes everything but what the mask covers. Show Mask paints it red on the photo, to see how far it goes.")
                     HStack {
                         GlassToggle(title: "Invert", systemImage: "circle.righthalf.filled.inverse", showsTitle: true, isOn: Binding(get: { row.isInverted }, set: { _ in tool.invert(row.id) }))
-                            .help("Change everything but what the mask covers")
+                            .hint("Change everything but what the mask covers")
                         GlassToggle(title: "Show Mask", systemImage: "circle.dashed", showsTitle: true, isOn: $tool.showsMask).help("Show in red what the mask covers (O)")
                         Spacer(minLength: 0)
                         Button("Delete Mask", systemImage: "trash") { tool.delete(row.id) }.iconButtons().help("Delete this mask (Delete)")
@@ -162,7 +163,7 @@ private struct SelectedMask: View {
                 }
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
-                        Text("Brush").font(.headline)
+                        GroupTitle("Brush", help: "Adds to the mask where you paint, or takes away with the eraser.")
                         Spacer(minLength: 0)
                         GlassToggle(title: "Eraser", systemImage: "eraser", showsTitle: true, isOn: $tool.brush.isErasing).help("Take away from the mask (X). Hold Option for one stroke.")
                     }
@@ -176,16 +177,16 @@ private struct SelectedMask: View {
                     Text(row.kind == .brush ? "Paint over the part of the photo to change. Hold Shift for a straight line." : "Paint to add to the mask, or erase from it.")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
-                group("Light", SliderList.maskLight)
-                group("Color", SliderList.maskColor)
-                group("Effects", SliderList.maskEffects)
+                group("Light", help: "How bright the photo is inside the mask.", SliderList.maskLight)
+                group("Color", help: "The colors inside the mask.", SliderList.maskColor)
+                group("Effects", help: "Detail, haze and sharpness inside the mask.", SliderList.maskEffects)
             }
         }
     }
 
-    private func group(_ title: String, _ items: [SliderList.MaskItem]) -> some View {
+    private func group(_ title: String, help: String, _ items: [SliderList.MaskItem]) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.headline)
+            GroupTitle(title, help: help)
             VStack(spacing: 4) { ForEach(items) { MaskSlider(item: $0, tool: tool, model: model) } }
         }
     }

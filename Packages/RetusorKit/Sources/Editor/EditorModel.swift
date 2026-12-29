@@ -89,6 +89,8 @@ import Retouch
     public var showsWholeFrame = false { didSet { if showsWholeFrame != oldValue { viewport.showAll(); refresh() } } }
     /// Edits to look at on the canvas without taking them on, such as those of a preset that's pointed at.
     public var tried: EditCopy? { didSet { if tried != oldValue { settingsChanged() } } }
+    /// A ProRAW is read another way while a preset on film or the original is looked at. Pictures made of it wait for that to end.
+    public var isReadForALook: Bool { (tried != nil || showsOriginal) && photo?.format == .proRAW }
     /// Sections left out of the picture on the canvas. Files are written with them.
     public var hiddenSections: Set<EditSection> = [] { didSet { if hiddenSections != oldValue { settingsChanged() } } }
 

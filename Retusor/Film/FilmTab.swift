@@ -4,12 +4,14 @@ import SwiftUI
 
 /// The film the photo is on, the light that comes back through it, and its crystals.
 struct FilmTab: View {
+    let state: AppState
     let model: EditorModel
-    let thumbnails: FilmThumbnails
     @AppStorage("openFilmSections") private var open = "Film"
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            Divider().padding(.horizontal, 14)
+            PresetSection(state: state, model: model, shelf: state.presets)
             ForEach(EditSection.onFilm) { section in
                 Divider().padding(.horizontal, 14)
                 SectionView(section: section, model: model, hasSwitch: true, isOpen: $open.contains(section)) { controls(section).disabled(model.isReadOnly) }
@@ -21,7 +23,7 @@ struct FilmTab: View {
 
     @ViewBuilder private func controls(_ section: EditSection) -> some View {
         switch section {
-        case .film: FilmSection(model: model, thumbnails: thumbnails)
+        case .film: FilmSection(model: model, thumbnails: state.thumbnails)
         case .halation:
             VStack(spacing: 4) {
                 FormatRow(model: model)
@@ -46,7 +48,7 @@ struct FormatRow: View {
     let model: EditorModel
 
     var body: some View {
-        ChoiceRow(title: "Format", help: "The size of the film. On a larger one the grain is finer and the halo smaller.",
+        ChoiceRow(title: "Format", help: "The size of the film the photo is taken on. A small one is enlarged more, so its grain is coarser, its halos are usually wider and, with Film on, the photo is softer. Colors stay as they are.",
                   choices: FilmFormat.allCases.map { ($0, $0.title) }, choice: Binding(get: { model.value(\.film.format) }, set: { model.choose(format: $0) }))
     }
 }
@@ -66,6 +68,9 @@ private struct FilmSection: View {
             FilmGrid(model: model, thumbnails: thumbnails)
             VStack(alignment: .leading, spacing: 4) {
                 FormatRow(model: model)
+                if !model.isOn(.halation), !model.isOn(.grain) {
+                    Text("The format also shows in halation and grain, which are both off.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
                 SettingSlider(\.film.exposure, model: model)
                 SwitchRow(title: "Compensate in Print", help: "The print makes up for the exposure, so it's as light as usual and only the film's own response changes.",
                           isOn: Binding(get: { model.value(\.film.compensates) }, set: { value in model.change { $0.film.compensates = value } }))
@@ -73,7 +78,7 @@ private struct FilmSection: View {
                 SettingSlider(\.film.push, range: model.pushRange, model: model)
                 if let note = model.filmNote { Text(note).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
                 if model.film?.group != .bw { SettingSlider(\.film.separation, model: model) }
-                Subheading("Print")
+                Subheading("Print", help: "A negative becomes a photo when it's printed, and the paper adds its own contrast and, in color, its own tint. A slide is a photo already, and can be looked at on a light table.")
                 PrintControls(model: model)
             }
             .disabled(!model.isOnFilm)

@@ -73,10 +73,16 @@ enum CenterMode { case grid, photo }
     /// The same for Masks, which Crop and Retouch go back to as well.
     @ObservationIgnored private var beforeMasks = PanelTab.edit
     let thumbnails = FilmThumbnails()
+    let presetThumbnails = PresetThumbnails()
     /// The next click on the photo picks what should be gray.
     var picksWhite = false
     /// What the person chose. Whether there's a place for it is `hasPanel`.
-    var showsPanel = AppState.isShown("panel") { didSet { Self.keep(showsPanel, "panel") } }
+    var showsPanel = AppState.isShown("panel") {
+        didSet {
+            Self.keep(showsPanel, "panel")
+            if !showsPanel { stopTrying() }
+        }
+    }
     var photoOnly = false { didSet { if photoOnly { stopTrying() } } }
     /// From one photo to the next the panel stays. Before the first it waits: a photo that fails at once would leave it
     /// open.

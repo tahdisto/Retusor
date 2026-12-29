@@ -338,6 +338,19 @@ import UniformTypeIdentifiers
         #expect(after.0 < before.0 - 20 && abs(after.1 - before.1) <= 1, "\(before) \(after)")
     }
 
+    @Test(.timeLimit(.minutes(1))) func filmsDrawnBeforeTheyWereHiddenAreKept() async throws {
+        _ = try await open()
+        await model.settle()
+        let thumbnails = FilmThumbnails(delay: .milliseconds(1))
+        thumbnails.update(from: model)
+        while thumbnails.drawn < 3 { try await Task.sleep(for: .milliseconds(1)) }
+        thumbnails.stop()
+        thumbnails.update(from: model)
+        await thumbnails.settle()
+        // The one that was being drawn doesn't count.
+        #expect(thumbnails.drawn == FilmCatalog.shared.films.count && FilmCatalog.shared.films.allSatisfy { thumbnails[$0.id] != nil })
+    }
+
     @Test func thumbnailsFollowTheSliders() async throws {
         _ = try await open()
         await model.settle()

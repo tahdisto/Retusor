@@ -23,7 +23,7 @@ struct CurveEditor: View {
                 .onChange(of: page.points(of: curve)) { if drag == nil { selected = nil } }
             graph
                 .aspectRatio(1.6, contentMode: .fit)
-                .help(page == .parametric ? "Drag up or down to lift or lower the tones under the pointer. Drag a mark along the bottom to change where they end."
+                .hint(page == .parametric ? "Drag up or down to lift or lower the tones under the pointer. Drag a mark along the bottom to change where they end."
                                           : "Click to add a point and drag it. Double-click a point to remove it.")
             if page == .parametric {
                 SettingSliders([\.curve.highlights, \.curve.lights, \.curve.darks, \.curve.shadows], model: model)

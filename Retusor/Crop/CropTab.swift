@@ -13,14 +13,14 @@ struct CropTab: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            group("Aspect Ratio") {
+            group("Aspect Ratio", help: "The shape of the crop. Drag its corners and edges on the photo.") {
                 HStack {
                     shapes.menuStyle(.button).buttonStyle(.glass).buttonBorderShape(.capsule).fixedSize()
                     Button("Swap Sides", systemImage: "rectangle.portrait.rotate") { tool.swapSides() }
                         .iconButtons().help("Make a wide crop tall, or a tall one wide")
                 }
             }
-            group("Rotate and Flip") {
+            group("Rotate and Flip", help: "Turns the photo by a quarter or mirrors it. Straighten levels a tilted horizon.") {
                 HStack {
                     Button("Rotate Left", systemImage: "rotate.left") { tool.turn(clockwise: false) }.help("Rotate left (⌘[)")
                     Button("Rotate Right", systemImage: "rotate.right") { tool.turn(clockwise: true) }.help("Rotate right (⌘])")
@@ -30,11 +30,11 @@ struct CropTab: View {
                 .iconButtons()
                 SettingSlider(\.geometry.angle, model: model)
             }
-            group("Perspective") {
+            group("Perspective", help: "Straightens buildings that seem to lean, with the sliders or by lines you draw along what should be upright or level.") {
                 SettingSliders([\.geometry.vertical, \.geometry.horizontal], model: model)
                 HStack {
                     GlassToggle(title: "Draw Guides", systemImage: "line.diagonal", showsTitle: true, isOn: Bindable(tool).drawsGuides)
-                        .help("Draw lines along things that should stand upright or lie level, and the photo is straightened by them.")
+                        .hint("Drag along a wall or the horizon, and the photo is straightened by it.")
                     if !geometry.guides.isEmpty { Button("Remove Guides") { tool.removeGuides() }.buttonStyle(.glass).buttonBorderShape(.capsule) }
                 }
                 if tool.drawsGuides {
@@ -49,9 +49,9 @@ struct CropTab: View {
         .disabled(model.isReadOnly)
     }
 
-    private func group(_ title: String, @ViewBuilder _ content: () -> some View) -> some View {
+    private func group(_ title: String, help: String, @ViewBuilder _ content: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.headline)
+            GroupTitle(title, help: help)
             content()
         }
     }
@@ -116,7 +116,7 @@ struct CropButtons: View {
         HStack {
             Button("Reset") { model.reset(.geometry) }
                 .disabled(!model.changedSections.contains(.geometry) || model.isReadOnly)
-                .help("The whole photo, not turned and not cropped")
+                .hint("The whole photo, not turned and not cropped")
             Spacer()
             Button("Cancel") { state.cancelCrop() }.help("Leave the crop as it was (Esc)")
             Button("Done") { state.leaveTool() }.buttonStyle(.glassProminent).help("Go back to editing (Return)")

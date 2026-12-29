@@ -48,23 +48,28 @@ struct SliderRow: View {
     @State private var isDragging = false
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.labelWidth) private var labelWidth
+    @Environment(\.showsHints) private var showsHints
 
     var body: some View {
         HStack(spacing: 8) {
-            Text(title)
-                .foregroundStyle(isEnabled ? .primary : .tertiary)
-                .lineLimit(1)
-                .frame(width: labelWidth, alignment: .leading)
-                .onTapGesture(count: 2, perform: reset)
-                .scrubbable(value, step: step, onBegin: begin, onChange: { set(clamped($0)) }, onEnd: end)
+            HStack(spacing: 3) {
+                Text(title)
+                    .foregroundStyle(isEnabled ? .primary : .tertiary)
+                    .lineLimit(1)
+                InfoMark(help)
+            }
+            .frame(width: labelWidth + (showsHints ? InfoMark.room : 0), alignment: .leading)
+            .contentShape(Rectangle())
+            .onTapGesture(count: 2, perform: reset)
+            .scrubbable(value, step: step, onBegin: begin, onChange: { set(clamped($0)) }, onEnd: end)
             SliderTrackView(fraction: scale.fraction(of: value, in: range), origin: hasMiddle && range.lowerBound < 0 ? scale.fraction(of: 0, in: range) : nil, colors: track.colors?.map { Color(nsColor: $0) },
                             onBegin: begin, onChange: { set(clamped((scale.value(at: $0, in: range) / step).rounded() * step)) }, onEnd: end, onReset: reset)
                 .spokenAsSlider(title, value: value, in: range, format: format, set: { set(clamped($0)) }, step: { set(scale.stepped(value, up: $0, in: range, step: step)) })
+                .accessibilityHint(help)
             NumberField(title: title, value: value, decimals: decimals, step: decimals == 2 ? 0.1 : step, visit: model.visit) { set(clamped($0)) }
                 .frame(width: 44)
         }
         .font(.callout)
-        .help(help)
         .onModifierKeysChanged(mask: .option) { _, keys in
             if isDragging { model.peek = keys.contains(.option) ? peek : nil }
         }

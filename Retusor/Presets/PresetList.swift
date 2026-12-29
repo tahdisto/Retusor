@@ -43,12 +43,27 @@ private struct PresetRow: View {
         .foregroundStyle(preset.isUsable ? .primary : .tertiary)
         .disabled(!preset.isUsable || !state.canPasteEdits)
         .onHover { state.point(at: preset, $0) }
-        .help(preset.isUsable ? [preset.name, preset.note].compactMap(\.self).joined(separator: "\n") : "This version of Retușor doesn't have its film.")
-        .accessibilityHint(preset.note ?? "")
-        .contextMenu {
-            Button("Rename…", systemImage: "pencil") { state.presetSheet = .rename(preset) }
-            Button("Delete", systemImage: "trash", role: .destructive) { state.delete(preset) }
-        }
+        .presetHelp(preset)
+        .contextMenu { PresetActions(state: state, preset: preset) }
+    }
+}
+
+extension View {
+    /// What it's for, or why it can't be used.
+    func presetHelp(_ preset: Preset) -> some View {
+        help(preset.isUsable ? [preset.name, preset.note].compactMap(\.self).joined(separator: "\n") : "This version of Retușor doesn't have its film.")
+            .accessibilityHint(preset.note ?? "")
+    }
+}
+
+/// In the menu a right click on a preset opens.
+struct PresetActions: View {
+    let state: AppState
+    let preset: Preset
+
+    var body: some View {
+        Button("Rename…", systemImage: "pencil") { state.presetSheet = .rename(preset) }
+        Button("Delete", systemImage: "trash", role: .destructive) { state.delete(preset) }
     }
 }
 

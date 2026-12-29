@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 struct MainWindow: View {
     @Bindable var state: AppState
     let model: EditorModel
+    @AppStorage(Hints.defaultsKey) private var showsHints = true
     @State private var isTargeted = false
     /// The photo has been opening long enough to say so.
     @State private var isSlow = false
@@ -54,6 +55,7 @@ struct MainWindow: View {
             .frame(width: 900, height: 620)
         }
         .task { await state.browser.start() }
+        .environment(\.showsHints, showsHints)
     }
 
     private static func url(_ provider: NSItemProvider) async -> URL? {
@@ -293,7 +295,7 @@ struct SidePanel: View {
             switch state.tab {
             case .edit: EditTab(state: state, model: model)
             case .masks: MasksTab(tool: state.masks, model: model)
-            case .film: FilmTab(model: model, thumbnails: state.thumbnails)
+            case .film: FilmTab(state: state, model: model)
             case .crop: CropTab(state: state, model: model)
             case .retouch: RetouchTab(tool: state.retouch, model: model)
             }

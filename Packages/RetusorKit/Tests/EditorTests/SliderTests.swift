@@ -25,6 +25,12 @@ import Testing
         }
     }
 
+    /// Beside each title is a mark that explains it.
+    @Test func everySectionIsExplained() {
+        for section in EditSection.allCases { #expect(section.help.hasSuffix(".") && section.help.count > 20 && section.help.count < 260, "\(section)") }
+        #expect(Set(EditSection.allCases.map(\.help)).count == EditSection.allCases.count)
+    }
+
     /// VoiceOver moves a slider a step at a time, both ways, however few steps it has.
     @Test func everySliderMovesOneStepAtATime() {
         for item in SliderList.all {

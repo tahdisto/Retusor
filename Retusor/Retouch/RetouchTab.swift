@@ -10,7 +10,7 @@ struct RetouchTab: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 8) {
-                Text("Brush").font(.headline)
+                GroupTitle("Brush", help: EditSection.retouch.help)
                 VStack(spacing: 4) {
                     SliderRow(title: "Size", help: "How wide the brush is on the screen. Zoom in to paint more finely. ([ and ])", value: tool.brush.size, range: RetouchTool.Brush.sizes, scale: .logarithmic, hasMiddle: false, model: model,
                               set: { tool.brush.size = $0 }, reset: { tool.brush.size = RetouchTool.Brush().size })
@@ -26,7 +26,7 @@ struct RetouchTab: View {
             }
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 10) {
-                    Text("Strokes").font(.headline)
+                    GroupTitle("Strokes", help: "Everything painted over so far. A stroke can be selected and deleted at any time. Show Marks shows where they are on the photo.")
                     Spacer(minLength: 0)
                     if model.changedSections.contains(.retouch) {
                         let isHidden = model.hiddenSections.contains(.retouch)

@@ -41,7 +41,7 @@ struct GradingSection: View {
             SliderTrackView(fraction: SliderScale.linear.fraction(of: wheel.luminance, in: luminance.range), colors: [.black, .white], onBegin: model.beginDrag,
                             onChange: { fraction in model.change { $0[keyPath: luminance.path] = SliderScale.linear.value(at: fraction, in: luminance.range).rounded() } },
                             onEnd: model.endDrag, onReset: { model.change { $0[keyPath: luminance.path] = 0 } })
-                .help(luminance.help)
+                .hint(luminance.help)
                 .spokenAsSlider("\(title) Luminance", value: wheel.luminance, in: luminance.range, set: { value in model.change { $0[keyPath: luminance.path] = value } },
                                 step: { up in model.change { $0[keyPath: luminance.path] = SliderScale.linear.stepped(wheel.luminance, up: up, in: luminance.range, step: 1) } })
             number("L", "\(title) Luminance", wheel.luminance, luminance.range) { value in model.change { $0[keyPath: luminance.path] = value } }
@@ -102,7 +102,7 @@ private struct ColorWheel: View {
                 .onEnded { _ in end() })
             .onDisappear { end() }
         }
-        .help("Drag to lay in a color. Double-click to take it out.")
+        .hint("Drag to lay in a color. Double-click to take it out.")
     }
 
     private func end() {

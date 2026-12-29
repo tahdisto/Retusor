@@ -29,12 +29,18 @@ struct SwitchRow: View {
     @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
-        Toggle(isOn: $isOn) { Text(title).foregroundStyle(isEnabled ? .primary : .tertiary).frame(maxWidth: .infinity, alignment: .leading) }
+        Toggle(isOn: $isOn) {
+            HStack(spacing: 3) {
+                Text(title).foregroundStyle(isEnabled ? .primary : .tertiary)
+                InfoMark(help)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
             .toggleStyle(.switch)
             .controlSize(.mini)
             .font(.callout)
             .frame(height: 22)
-            .help(help)
+            .accessibilityHint(help)
     }
 }
 

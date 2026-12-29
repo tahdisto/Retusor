@@ -15,20 +15,7 @@ struct SectionView<Controls: View>: View {
         let isHidden = model.hiddenSections.contains(section)
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
-                Button { isOpen.toggle() } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "chevron.right")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .rotationEffect(.degrees(isOpen ? 90 : 0))
-                            .frame(width: 12)
-                        Text(section.title).font(.headline)
-                        Spacer(minLength: 0)
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityValue(isOpen ? "Open" : "Closed")
+                SectionTitle(title: section.title, help: section.help, isOpen: $isOpen)
                 if model.changedSections.contains(section) {
                     Button("Reset \(section.title)", systemImage: "arrow.counterclockwise") { model.reset(section) }
                         .disabled(model.isReadOnly)
@@ -57,6 +44,53 @@ struct SectionView<Controls: View>: View {
     }
 }
 
+/// Opens and closes what's under it.
+struct SectionTitle: View {
+    let title: String
+    let help: String
+    @Binding var isOpen: Bool
+
+    var body: some View {
+        HStack(spacing: 3) {
+            Button { isOpen.toggle() } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(isOpen ? 90 : 0))
+                        .frame(width: 12)
+                    Text(title).font(.headline)
+                }
+                .frame(maxHeight: .infinity)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(isOpen ? "Open" : "Closed")
+            .accessibilityHint(help)
+            InfoMark(help)
+            Spacer(minLength: 0)
+        }
+        // The rest of the line opens it too.
+        .contentShape(Rectangle())
+        .onTapGesture { isOpen.toggle() }
+    }
+}
+
+/// The name of a group of tools that's always open.
+struct GroupTitle: View {
+    private let title: String
+    private let help: String
+
+    init(_ title: String, help: String) { (self.title, self.help) = (title, help) }
+
+    var body: some View {
+        HStack(spacing: 3) {
+            Text(title).font(.headline).accessibilityHint(help)
+            InfoMark(help)
+        }
+    }
+}
+
 struct SettingSliders: View {
     private let paths: [WritableKeyPath<EditSettings, Double>]
     private let model: EditorModel
@@ -73,12 +107,17 @@ struct SettingSliders: View {
 
 struct Subheading: View {
     private let title: String
+    private let help: String
     @Environment(\.isEnabled) private var isEnabled
 
-    init(_ title: String) { self.title = title }
+    init(_ title: String, help: String) { (self.title, self.help) = (title, help) }
 
     var body: some View {
-        Text(title).font(.subheadline.weight(.medium)).foregroundStyle(isEnabled ? .secondary : .quaternary).padding(.top, 6)
+        HStack(spacing: 3) {
+            Text(title).font(.subheadline.weight(.medium)).foregroundStyle(isEnabled ? .secondary : .quaternary).accessibilityHint(help)
+            InfoMark(help)
+        }
+        .padding(.top, 6)
     }
 }
 
@@ -101,7 +140,10 @@ struct ChoiceRow<Value: Hashable>: View {
 
     var body: some View {
         HStack {
-            Text(title).foregroundStyle(isEnabled ? .primary : .tertiary)
+            HStack(spacing: 3) {
+                Text(title).foregroundStyle(isEnabled ? .primary : .tertiary)
+                InfoMark(help)
+            }
             Spacer()
             Menu(choices.first { $0.value == choice }?.title ?? "") {
                 Picker(title, selection: $choice) { ForEach(choices, id: \.value) { Text($0.title).tag($0.value) } }
@@ -115,9 +157,9 @@ struct ChoiceRow<Value: Hashable>: View {
             .fixedSize()
             .accessibilityLabel(title)
             .accessibilityValue(choices.first { $0.value == choice }?.title ?? "")
+            .accessibilityHint(help)
         }
         .font(.callout)
         .frame(minHeight: 24)
-        .help(help)
     }
 }
